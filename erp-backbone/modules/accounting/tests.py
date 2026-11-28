@@ -23,6 +23,8 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
             ModuleState.objects.create(module_id=module, enabled=True)
         with connections["default"].schema_editor() as editor:
             import_module("accounting.migrations.0002_default_ledger").seed(apps, editor)
+            import_module("accounting.migrations.0014_multi_currency_core").backfill_multi_currency(apps, editor)
+            import_module("accounting.migrations.0015_multi_currency_ap").seed_ap_fx(apps, editor)
         self.unit, _ = Unit.objects.get_or_create(code="PC", defaults={"name": "Piece"})
         self.item = Item.objects.create(code="SEAL", name="Seal", base_unit=self.unit)
         self.location = Location.objects.create(code="A1", name="Shelf", warehouse=Warehouse.objects.create(
@@ -240,3 +242,85 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
                 (detail_acc, Decimal("-100.00"), None, None),
             ])
         self.assertEqual(ctx.exception.code, "finance_account_unavailable")
+
+    def test_backfill_all_existing_entries_aed(self):
+        from accounting.models import Currency, Line
+        self.approve()
+        self.movement("receipt", "125.50")
+        codes = set(Currency.objects.values_list("code", flat=True))
+        self.assertTrue({"AED", "USD", "EUR", "SAR", "GBP", "EGP"}.issubset(codes))
+        for line in Line.objects.all():
+            self.assertEqual(line.entry.currency, "AED")
+            self.assertEqual(line.entry.exchange_rate, Decimal("1.00000000"))
+            self.assertEqual(line.transaction_amount, line.amount)
+
+    def test_currency_and_exchange_rate_api_and_resolution(self):
+        from accounting.models import ExchangeRate, Ledger
+        from accounting.services import resolve_rate
+        from backbone.http import Problem
+
+        ledger = Ledger.objects.get(pk=1)
+        self.assertEqual(resolve_rate(ledger, "AED", date(2026, 11, 15)), Decimal("1.00000000"))
+
+        with self.assertRaises(Problem) as missing_ctx:
+            resolve_rate(ledger, "USD", date(2026, 11, 15))
+        self.assertEqual(missing_ctx.exception.code, "finance_exchange_rate_missing")
+
+        res_spot = self.post("/api/accounting/exchange-rates", {
+            "from_currency": "USD", "to_currency": "AED",
+            "effective_date": "2026-11-01", "rate_type": "spot", "rate": "3.67250000",
+        })
+        self.assertEqual(res_spot.status_code, 201, res_spot.content)
+
+        res_closing = self.post("/api/accounting/exchange-rates", {
+            "from_currency": "USD", "to_currency": "AED",
+            "effective_date": "2026-11-30", "rate_type": "closing", "rate": "3.68000000",
+        })
+        self.assertEqual(res_closing.status_code, 201, res_closing.content)
+
+        self.assertEqual(resolve_rate(ledger, "USD", date(2026, 11, 30), ExchangeRate.RateType.SPOT), Decimal("3.67250000"))
+        self.assertEqual(resolve_rate(ledger, "USD", date(2026, 11, 30), ExchangeRate.RateType.CLOSING), Decimal("3.68000000"))
+
+        deact = self.post("/api/accounting/currencies", {
+            "code": "EGP", "name": "Egyptian Pound", "symbol": "EGP", "decimal_places": 2, "active": False,
+        })
+        self.assertEqual(deact.status_code, 200)
+        with self.assertRaises(Problem) as inactive_ctx:
+            resolve_rate(ledger, "EGP", date(2026, 11, 15))
+        self.assertEqual(inactive_ctx.exception.code, "finance_currency_inactive")
+
+    def test_dual_currency_journal_entry_balance(self):
+        from accounting.models import Account, Ledger, Line, Period
+        from accounting.services import convert_to_base, posted_entry, resolve_rate
+        from backbone.http import Problem
+
+        ledger = Ledger.objects.get(pk=1)
+        period = Period.objects.get(pk=self.period)
+        self.post("/api/accounting/exchange-rates", {
+            "from_currency": "USD", "effective_date": "2026-11-01", "rate_type": "spot", "rate": "3.6725",
+        })
+        rate = resolve_rate(ledger, "USD", date(2026, 11, 10))
+        tx_amt = Decimal("100.00")
+        base_amt = convert_to_base(tx_amt, rate)
+        self.assertEqual(base_amt, Decimal("367.25"))
+
+        acc_debit = Account.objects.get(pk=self.accounts["1100"])
+        acc_credit = Account.objects.get(pk=self.accounts["4100"])
+        entry = posted_entry(
+            ledger, period, date(2026, 11, 10), "admin", "USD Dual Currency Entry", "manual",
+            [(acc_debit, base_amt, None, None, tx_amt), (acc_credit, -base_amt, None, None, -tx_amt)],
+            currency="USD", exchange_rate=rate,
+        )
+        lines = list(Line.objects.filter(entry=entry).order_by("pk"))
+        self.assertEqual(lines[0].amount, Decimal("367.25"))
+        self.assertEqual(lines[0].transaction_amount, Decimal("100.0000"))
+        self.assertEqual(lines[1].amount, Decimal("-367.25"))
+        self.assertEqual(lines[1].transaction_amount, Decimal("-100.0000"))
+
+        with self.assertRaises(Problem) as unbal_ctx:
+            posted_entry(
+                ledger, period, date(2026, 11, 10), "admin", "Unbalanced Tx", "manual",
+                [(acc_debit, base_amt, None, None, Decimal("100.00")), (acc_credit, -base_amt, None, None, Decimal("-90.00"))],
+                currency="USD", exchange_rate=rate,
+            )
+        self.assertEqual(unbal_ctx.exception.code, "finance_unbalanced")

@@ -1,4 +1,52 @@
+from decimal import Decimal
 from django.db import models
+
+
+class Currency(models.Model):
+    code = models.CharField(max_length=3, unique=True)
+    name = models.CharField(max_length=64)
+    symbol = models.CharField(max_length=8, blank=True)
+    decimal_places = models.PositiveSmallIntegerField(default=2)
+    active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["code"]
+
+
+class ExchangeRate(models.Model):
+    class RateType(models.TextChoices):
+        SPOT = "spot", "Spot"
+        AVERAGE = "average", "Average"
+        HISTORICAL = "historical", "Historical"
+        CLOSING = "closing", "Closing"
+
+    ledger = models.ForeignKey("Ledger", on_delete=models.PROTECT)
+    from_currency = models.CharField(max_length=3)
+    to_currency = models.CharField(max_length=3)
+    effective_date = models.DateField()
+    rate_type = models.CharField(max_length=16, choices=RateType.choices, default=RateType.SPOT)
+    rate = models.DecimalField(max_digits=18, decimal_places=8)
+    source = models.CharField(max_length=24, default="manual")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["ledger", "from_currency", "to_currency", "rate_type", "effective_date"],
+                name="rpt_fx_rate_lookup",
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["ledger", "from_currency", "to_currency", "effective_date", "rate_type"],
+                name="finance_exchange_rate_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(rate__gt=0),
+                name="finance_exchange_rate_positive",
+            ),
+        ]
 
 
 class Ledger(models.Model):
@@ -40,6 +88,7 @@ class Rule(models.Model):
     offset = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="+")
     variance = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="+", null=True)
     revenue = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="+", null=True)
+    fx_gain_loss = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="+", null=True)
     created_by = models.CharField(max_length=150)
 
     class Meta:
@@ -64,6 +113,8 @@ class Reference(models.Model):
 class Entry(models.Model):
     ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT)
     period = models.ForeignKey(Period, on_delete=models.PROTECT, null=True)
+    currency = models.CharField(max_length=3, default="AED")
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
     date = models.DateField()
     source_date = models.DateField(null=True)
     description = models.TextField()
@@ -92,6 +143,7 @@ class Line(models.Model):
     entry = models.ForeignKey(Entry, on_delete=models.PROTECT, related_name="lines")
     account = models.ForeignKey(Account, on_delete=models.PROTECT)
     amount = models.DecimalField(max_digits=26, decimal_places=2)
+    transaction_amount = models.DecimalField(max_digits=26, decimal_places=4, default=Decimal("0.0000"))
     site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True)
     cost_center = models.ForeignKey(Reference, on_delete=models.PROTECT, null=True)
 
@@ -139,9 +191,12 @@ class SupplierInvoice(models.Model):
     created_by = models.ForeignKey("auth.User", on_delete=models.PROTECT)
     status = models.CharField(max_length=12, default="draft")
     revision = models.PositiveIntegerField(default=1)
+    currency = models.CharField(max_length=3, default="AED")
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
     draft_lines = models.JSONField()
     declared_total = models.DecimalField(max_digits=26, decimal_places=2)
     snapshot = models.JSONField(default=dict)
+    transaction_total = models.DecimalField(max_digits=26, decimal_places=2, default=0)
     total = models.DecimalField(max_digits=26, decimal_places=2, default=0)
     entry = models.OneToOneField(Entry, on_delete=models.PROTECT, null=True, related_name="supplier_invoice")
     reversal_entry = models.OneToOneField(Entry, on_delete=models.PROTECT, null=True, related_name="ap_invoice_reversal")
@@ -163,6 +218,7 @@ class InvoiceMatch(models.Model):
     invoice = models.ForeignKey(SupplierInvoice, on_delete=models.PROTECT, related_name="matches")
     accrual = models.ForeignKey(Accrual, on_delete=models.PROTECT)
     quantity = models.DecimalField(max_digits=18, decimal_places=3)
+    transaction_amount = models.DecimalField(max_digits=26, decimal_places=2, default=0)
     amount = models.DecimalField(max_digits=26, decimal_places=2)
 
     class Meta:
@@ -175,7 +231,10 @@ class SupplierSettlement(models.Model):
     kind = models.CharField(max_length=12)
     reference = models.CharField(max_length=100)
     reason = models.CharField(max_length=1000, blank=True)
+    currency = models.CharField(max_length=3, default="AED")
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
     entry = models.OneToOneField(Entry, on_delete=models.PROTECT, related_name="supplier_settlement")
+    transaction_total = models.DecimalField(max_digits=26, decimal_places=2, default=0)
     total = models.DecimalField(max_digits=26, decimal_places=2)
 
     class Meta:
@@ -186,6 +245,7 @@ class SupplierSettlement(models.Model):
 class SettlementAllocation(models.Model):
     settlement = models.ForeignKey(SupplierSettlement, on_delete=models.PROTECT, related_name="allocations")
     invoice = models.ForeignKey(SupplierInvoice, on_delete=models.PROTECT, related_name="allocations")
+    transaction_amount = models.DecimalField(max_digits=26, decimal_places=2, default=0)
     amount = models.DecimalField(max_digits=26, decimal_places=2)
     return_movement = models.ForeignKey("inventory.Movement", on_delete=models.PROTECT, null=True)
     match = models.ForeignKey(InvoiceMatch, on_delete=models.PROTECT, null=True)

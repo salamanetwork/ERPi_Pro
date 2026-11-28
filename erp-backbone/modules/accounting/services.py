@@ -2,7 +2,7 @@ import calendar
 import hashlib
 import json
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import transaction
 from django.utils import timezone
@@ -21,7 +21,7 @@ def receipt_reference(move):
     order = move.receipt.order
     return {"receipt": move.receipt.number, "order": order.number,
             "supplier": order.snapshot["supplier"]["name"]}
-from .models import Account, Accrual, Entry, Ledger, Line, Period, Posting, Reference, Rule
+from .models import Account, Accrual, Currency, Entry, ExchangeRate, Ledger, Line, Period, Posting, Reference, Rule
 
 
 def ledger_lock():
@@ -45,15 +45,62 @@ def rule_for(ledger, kind, day):
     return rule
 
 
+def resolve_rate(ledger, currency_code, on_date, rate_type=ExchangeRate.RateType.SPOT):
+    code = (currency_code or "").upper()
+    if not code:
+        raise Problem("invalid_currency", 400)
+    if code == ledger.currency:
+        return Decimal("1.00000000")
+    cur = Currency.objects.filter(code=code).first()
+    if cur is not None and not cur.active:
+        raise Problem("finance_currency_inactive", 409)
+    rate_row = (
+        ExchangeRate.objects.filter(
+            ledger=ledger,
+            from_currency=code,
+            to_currency=ledger.currency,
+            rate_type=rate_type,
+            effective_date__lte=on_date,
+        )
+        .order_by("-effective_date", "-pk")
+        .first()
+    )
+    if rate_row is None:
+        raise Problem("finance_exchange_rate_missing", 409)
+    return rate_row.rate
+
+
+def convert_to_base(transaction_amount, rate, places=2):
+    quantum = Decimal(10) ** -places
+    return (Decimal(transaction_amount) * Decimal(rate)).quantize(quantum, rounding=ROUND_HALF_UP)
+
+
 def write_lines(entry, values):
-    values = [(account, amount, site, center) for account, amount, site, center in values if amount]
-    if not values or sum(amount for _, amount, _, _ in values) or any(abs(amount) >= 10**24 for _, amount, _, _ in values):
+    normalized = []
+    for item in values:
+        if len(item) == 4:
+            account, amount, site, center = item
+            tx_amount = amount
+        elif len(item) == 5:
+            account, amount, site, center, tx_amount = item
+        else:
+            raise Problem("finance_unbalanced", 409)
+        if amount or tx_amount:
+            normalized.append((account, amount, site, center, tx_amount))
+    if (
+        not normalized
+        or sum(amount for _, amount, _, _, _ in normalized)
+        or sum(tx_amount for _, _, _, _, tx_amount in normalized)
+        or any(abs(amount) >= 10**24 or abs(tx_amount) >= 10**24 for _, amount, _, _, tx_amount in normalized)
+    ):
         raise Problem("finance_unbalanced", 409)
-    for account, _, _, _ in values:
+    for account, _, _, _, _ in normalized:
         if not account.active or not account.detail or account.ledger_id != entry.ledger_id:
             raise Problem("finance_account_unavailable", 409)
-    Line.objects.bulk_create([Line(entry=entry, account=account, amount=amount, site_id=site, cost_center=center)
-                              for account, amount, site, center in values])
+    Line.objects.bulk_create([
+        Line(entry=entry, account=account, amount=amount, transaction_amount=tx_amount, site_id=site, cost_center=center)
+        for account, amount, site, center, tx_amount in normalized
+    ])
 
 
 def posted_entry(ledger, period, day, user, description, kind, values, **extra):
@@ -251,3 +298,81 @@ def activate(ledger, cutoff, token, user):
 
 def month_end(day):
     return day.replace(day=calendar.monthrange(day.year, day.month)[1])
+
+
+def revalue_period_fx(ledger, period, as_of_date, actor, dry_run=False):
+    from .models import SupplierInvoice
+    from .payables import ZERO, control, exposure, transaction_exposure
+
+    if as_of_date < period.start or as_of_date > period.end:
+        raise Problem("finance_date_outside_period", 409)
+    if period.closed_at:
+        raise Problem("finance_period_closed", 409)
+
+    open_invoices = (
+        SupplierInvoice.objects.select_for_update()
+        .filter(status="posted", entry__date__lte=as_of_date)
+        .exclude(currency=ledger.currency)
+        .order_by("site_id", "currency", "pk")
+    )
+    items = []
+    values = []
+    ap_control = None
+    fx_unrealized = None
+
+    for inv in open_invoices:
+        if inv.reversal_entry_id and inv.reversal_entry.date <= as_of_date:
+            continue
+        tx_rem = transaction_exposure(inv, as_of_date)[2]
+        if tx_rem <= ZERO:
+            continue
+        carrying_base = exposure(inv, as_of_date)[2]
+        closing_rate = resolve_rate(ledger, inv.currency, as_of_date, rate_type=ExchangeRate.RateType.CLOSING)
+        revalued_base = convert_to_base(tx_rem, closing_rate)
+        # Positive diff => liability increased in functional currency => unrealized FX loss (debit FX-UNREALIZED, credit AP)
+        diff = revalued_base - carrying_base
+        items.append({
+            "invoice_id": inv.pk,
+            "number": inv.document_number,
+            "site_id": inv.site_id,
+            "currency": inv.currency,
+            "open_tx_amount": str(tx_rem),
+            "carrying_base_amount": str(carrying_base),
+            "closing_rate": str(closing_rate),
+            "revalued_base_amount": str(revalued_base),
+            "unrealized_fx_diff": str(diff),
+        })
+        if diff:
+            if ap_control is None:
+                ap_control = control(ledger, "AP-CONTROL", "liability")
+                fx_unrealized = control(ledger, "FX-UNREALIZED", "expense")
+            values.append((fx_unrealized, diff, inv.site_id, None, ZERO))
+            values.append((ap_control, -diff, inv.site_id, None, ZERO))
+
+    total_diff = sum((Decimal(item["unrealized_fx_diff"]) for item in items), ZERO)
+    entry_id = None
+    entry_number = None
+    if not dry_run and values:
+        entry = posted_entry(
+            ledger,
+            period,
+            as_of_date,
+            actor.get_username() if hasattr(actor, "get_username") else str(actor),
+            f"IAS 21 Period-End FX Revaluation ({as_of_date.isoformat()})",
+            "fx_revaluation",
+            values,
+            source_date=as_of_date,
+        )
+        entry_id = entry.pk
+        entry_number = entry.number
+        audit(actor, "accounting.fx.revalue", f"{as_of_date.isoformat()} / {entry.number} / {total_diff}")
+
+    return {
+        "as_of_date": as_of_date.isoformat(),
+        "period_id": period.pk,
+        "dry_run": dry_run,
+        "entry_id": entry_id,
+        "entry_number": entry_number,
+        "total_unrealized_fx_diff": str(total_diff),
+        "items": items,
+    }
