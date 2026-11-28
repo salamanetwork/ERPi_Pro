@@ -24,6 +24,8 @@ class PayablesTests(PurchaseOrderFixture, TransactionTestCase):
         with connections["default"].schema_editor() as editor:
             import_module("accounting.migrations.0002_default_ledger").seed(apps, editor)
             import_module("accounting.migrations.0006_payable_accounts").seed(apps, editor)
+            import_module("accounting.migrations.0014_multi_currency_core").backfill_multi_currency(apps, editor)
+            import_module("accounting.migrations.0015_multi_currency_ap").seed_ap_fx(apps, editor)
         for day in ("2026-11-01", "2026-12-01"):
             response = self.post("/api/accounting/periods", {"start": day})
             self.assertEqual(response.status_code, 201, response.content)
@@ -181,3 +183,119 @@ class PayablesTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(Accrual.objects.get(receipt_movement_id=move).remaining, 100)
         self.assertEqual(self.aging("2026-11-19")["total"], "100.00")
         self.assertEqual(self.aging("2026-11-20")["total"], "0.00")
+
+    def test_multi_currency_po_grn_invoice_payment_and_realized_fx(self):
+        self.activate()
+        from purchasing.models import Requisition
+
+        cur_res = self.post("/api/accounting/currencies", {"code": "USD", "name": "US Dollar", "symbol": "$", "decimal_places": 2})
+        self.assertIn(cur_res.status_code, (200, 201), cur_res.content)
+        for day, rate in (("2026-11-02", "3.67000000"), ("2026-11-10", "3.68000000"), ("2026-11-20", "3.66000000")):
+            r = self.post("/api/accounting/exchange-rates", {"from_currency": "USD", "to_currency": "AED", "rate": rate, "effective_date": day})
+            self.assertEqual(r.status_code, 201, r.content)
+
+        req = Requisition.objects.create(
+            number="PR-USD-01", site=self.east, currency="USD", total=Decimal("1000.00"), status="approved",
+            lines=[{"line_id": 1, "description": "Valve", "quantity": "10", "unit_price": "100.00"}],
+        )
+        po_res = self.convert(source=req, key="conv-usd-1")
+        self.assertEqual(po_res.status_code, 201, po_res.content)
+        po_draft = po_res.json()
+        po_usd = self.post(f"/api/purchase-orders/{po_draft['id']}/issue", {"revision": po_draft["revision"]}).json()
+        self.assertEqual(po_usd["currency"], "USD")
+
+        rec_res = self.post("/api/inventory/receipts", {
+            "order_id": po_usd["id"], "warehouse_id": self.warehouse.pk,
+            "lines": [{"order_line_id": 1, "quantity": "10", "item_id": self.item.pk, "unit_id": self.unit.pk, "location_id": self.location.pk}],
+        }, HTTP_IDEMPOTENCY_KEY="usd-grn-create")
+        self.assertEqual(rec_res.status_code, 201, rec_res.content)
+        rec = rec_res.json()
+        with patch("inventory.stock.business_date", return_value=date(2026, 11, 2)):
+            conf = self.post(f"/api/inventory/receipts/{rec['id']}/confirm", {"revision": rec["revision"]}, HTTP_IDEMPOTENCY_KEY="usd-grn")
+        self.assertEqual(conf.status_code, 201, conf.content)
+        move_id = conf.json()["lines"][0]["movement_id"]
+        accrual = Accrual.objects.get(receipt_movement_id=move_id)
+        self.assertEqual(accrual.remaining, Decimal("3670.00"))
+
+        inv_draft = self.post("/api/ap/invoices", {
+            "order_id": po_usd["id"], "supplier_number": "USD-INV-01",
+            "invoice_date": "2026-11-10", "due_date": "2026-11-25", "declared_total": "1000.00",
+            "lines": [{"movement_id": move_id, "quantity": "10", "unit_price": "100.00"}],
+        }, HTTP_IDEMPOTENCY_KEY="usd-inv").json()
+        self.assertEqual(inv_draft["currency"], "USD")
+
+        inv_posted = self.post(f"/api/ap/invoices/{inv_draft['id']}/post", {
+            "revision": inv_draft["revision"], "posting_date": "2026-11-10",
+        }, self.poster, HTTP_IDEMPOTENCY_KEY="usd-inv-post")
+        self.assertEqual(inv_posted.status_code, 201, inv_posted.content)
+        inv_data = inv_posted.json()
+        self.assertEqual(inv_data["transaction_total"], "1000.00")
+        self.assertEqual(inv_data["total"], "3680.00")
+        self.assertEqual(Accrual.objects.get(receipt_movement_id=move_id).remaining, Decimal("0.00"))
+
+        pay = self.post("/api/ap/payments", {
+            "posting_date": "2026-11-20", "reference": "USD-WIRE-01",
+            "allocations": [{"invoice_id": inv_data["id"], "amount": "1000.00"}],
+        }, self.poster, HTTP_IDEMPOTENCY_KEY="usd-pay")
+        self.assertEqual(pay.status_code, 201, pay.content)
+        self.assertEqual(pay.json()["transaction_total"], "1000.00")
+        self.assertEqual(pay.json()["total"], "3660.00")
+
+        accounts = {row["code"]: Decimal(row["closing"]) for row in self.client.get(
+            "/api/accounting/reports/trial?start=2026-11-01&end=2026-11-25").json()["items"]}
+        self.assertEqual(accounts["2100"], Decimal("0.00"))
+        self.assertEqual(accounts["AP-CONTROL"], Decimal("0.00"))
+        self.assertEqual(accounts["FX-REALIZED"], Decimal("-10.00"))
+        self.assertEqual(sum(accounts.values()), Decimal("0.00"))
+
+    def test_ias21_period_end_unrealized_fx_revaluation(self):
+        self.activate()
+        from purchasing.models import Requisition
+
+        self.post("/api/accounting/currencies", {"code": "USD", "name": "US Dollar", "symbol": "$", "decimal_places": 2})
+        self.post("/api/accounting/exchange-rates", {"from_currency": "USD", "to_currency": "AED", "rate": "3.67000000", "effective_date": "2026-11-05"})
+        self.post("/api/accounting/exchange-rates", {"from_currency": "USD", "to_currency": "AED", "rate": "3.70000000", "effective_date": "2026-11-30", "rate_type": "closing"})
+
+        req = Requisition.objects.create(
+            number="PR-USD-02", site=self.east, currency="USD", total=Decimal("1000.00"), status="approved",
+            lines=[{"line_id": 1, "description": "Sensor", "quantity": "10", "unit_price": "100.00"}],
+        )
+        po_res = self.convert(source=req, key="conv-usd-2")
+        self.assertEqual(po_res.status_code, 201, po_res.content)
+        po_draft = po_res.json()
+        po_usd = self.post(f"/api/purchase-orders/{po_draft['id']}/issue", {"revision": po_draft["revision"]}).json()
+
+        rec_res = self.post("/api/inventory/receipts", {
+            "order_id": po_usd["id"], "warehouse_id": self.warehouse.pk,
+            "lines": [{"order_line_id": 1, "quantity": "10", "item_id": self.item.pk, "unit_id": self.unit.pk, "location_id": self.location.pk}],
+        }, HTTP_IDEMPOTENCY_KEY="usd-grn-2-create")
+        self.assertEqual(rec_res.status_code, 201, rec_res.content)
+        rec = rec_res.json()
+        with patch("inventory.stock.business_date", return_value=date(2026, 11, 5)):
+            conf = self.post(f"/api/inventory/receipts/{rec['id']}/confirm", {"revision": rec["revision"]}, HTTP_IDEMPOTENCY_KEY="usd-grn-2")
+        move_id = conf.json()["lines"][0]["movement_id"]
+
+        inv_draft = self.post("/api/ap/invoices", {
+            "order_id": po_usd["id"], "supplier_number": "USD-INV-02",
+            "invoice_date": "2026-11-05", "due_date": "2026-12-15", "declared_total": "1000.00",
+            "lines": [{"movement_id": move_id, "quantity": "10", "unit_price": "100.00"}],
+        }, HTTP_IDEMPOTENCY_KEY="usd-inv-2").json()
+        self.post(f"/api/ap/invoices/{inv_draft['id']}/post", {
+            "revision": inv_draft["revision"], "posting_date": "2026-11-05",
+        }, self.poster, HTTP_IDEMPOTENCY_KEY="usd-inv-2-post")
+
+        preview = self.post("/api/accounting/revalue-fx", {"as_of_date": "2026-11-30", "dry_run": True})
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual(preview.json()["total_unrealized_fx_diff"], "30.00")
+        self.assertIsNone(preview.json()["entry_id"])
+
+        posted = self.post("/api/accounting/revalue-fx", {"as_of_date": "2026-11-30", "dry_run": False})
+        self.assertEqual(posted.status_code, 200, posted.content)
+        self.assertEqual(posted.json()["total_unrealized_fx_diff"], "30.00")
+        self.assertIsNotNone(posted.json()["entry_id"])
+
+        accounts = {row["code"]: Decimal(row["closing"]) for row in self.client.get(
+            "/api/accounting/reports/trial?start=2026-11-01&end=2026-11-30").json()["items"]}
+        self.assertEqual(accounts["AP-CONTROL"], Decimal("-3700.00"))
+        self.assertEqual(accounts["FX-UNREALIZED"], Decimal("30.00"))
+        self.assertEqual(sum(accounts.values()), Decimal("0.00"))
