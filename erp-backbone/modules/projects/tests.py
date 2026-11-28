@@ -211,3 +211,10 @@ class ProjectTests(SupplyFixture, TestCase):
         self.run_api(f"ap/invoices/{invoice['id']}/reverse",{"revision":invoice["revision"]+1,
                      "posting_date":self.day,"reason":"Supplier requested correction"},"reverse",client=poster)
         self.assertEqual(self.client.get(path).json()["committed"],"1000.00")
+
+    def test_demoting_last_active_manager_rejected(self):
+        from projects.models import Project
+        project=Project.objects.get(code=self.project["code"])
+        mgr_id=project.memberships.get(role="manager",active=True).user_id
+        res=self.run_api(f"{self.path}/member",{"revision":project.revision,"user_id":mgr_id,"role":"member","active":True},"demote-last-mgr",status=409)
+        self.assertEqual(res["error"],"project_needs_manager")

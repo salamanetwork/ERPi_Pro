@@ -186,6 +186,8 @@ def convert(request, pk):
         if source.status != Requisition.Status.APPROVED:
             raise Problem("purchase_request_not_approved", 409)
         reject_archived("pr", source)
+        if source.reviews.filter(status="pending").exists():
+            raise Problem("purchase_request_in_review", 409)
         if PurchaseOrder.objects.filter(source_pr=source).exists():
             raise Problem("purchase_request_already_converted", 409)
         selected = active_supplier(supplier_id)
@@ -318,10 +320,17 @@ def issue(request, pk):
 
 def register_receipt(order_id, receipt_reference):
     """Call in the transaction confirming a receipt, before writing its stock movements."""
+    from backbone.site_admin import require_active_site
     with transaction.atomic():
         row = PurchaseOrder.objects.select_for_update().get(pk=order_id)
+        require_active_site(row.site_id, lock=True)
         if row.status != PurchaseOrder.Status.ISSUED:
             raise Problem("purchase_order_not_issued", 409)
+        existing = PurchaseReceiptLink.objects.select_for_update().filter(receipt_reference=receipt_reference).first()
+        if existing is not None:
+            if existing.order_id != row.pk:
+                raise Problem("receipt_reference_conflict", 409)
+            return existing
         link, _ = PurchaseReceiptLink.objects.get_or_create(
             receipt_reference=receipt_reference, defaults={"order": row},
         )

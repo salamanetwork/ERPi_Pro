@@ -204,6 +204,8 @@ def submit(request, pk):
         check_revision(data, row)
         if row.status != Requisition.Status.DRAFT:
             raise Problem("not_draft", 409)
+        if row.reviews.filter(status="pending").exists():
+            raise Problem("review_already_pending", 409)
         if row.total <= 0:
             raise Problem("invalid_total")
         template = Template.objects.filter(currency=row.currency).order_by("-version").first()

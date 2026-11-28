@@ -211,3 +211,89 @@ class PurchaseOrderTests(PurchaseOrderFixture, TransactionTestCase):
             self.assertIn(res_issue.status_code, (403, 409))
         finally:
             Site.objects.filter(pk=self.east.pk).update(active=True)
+
+    def test_70_duplicate_po_issue_rejected_on_stale_revision(self):
+        row = self.convert(client=self.buyer).json()
+        path = f"/api/purchase-orders/{row['id']}"
+        first = self.post(path + "/issue", {"revision": row["revision"]}, self.issuer)
+        self.assertEqual(first.status_code, 200)
+        dup_stale = self.post(path + "/issue", {"revision": row["revision"]}, self.issuer)
+        self.assertEqual(dup_stale.status_code, 409)
+        self.assertEqual(dup_stale.json()["error"], "revision_conflict")
+        dup_current = self.post(path + "/issue", {"revision": first.json()["revision"]}, self.issuer)
+        self.assertEqual(dup_current.status_code, 409)
+        self.assertEqual(dup_current.json()["error"], "purchase_order_not_draft")
+
+    def test_71_receipt_on_cancelled_or_draft_po_rejected(self):
+        from backbone.http import Problem
+
+        row = self.convert(client=self.buyer).json()
+        with self.assertRaises(Problem) as draft_ctx:
+            register_receipt(row["id"], "fixture:GRN-draft")
+        self.assertEqual(draft_ctx.exception.code, "purchase_order_not_issued")
+
+        path = f"/api/purchase-orders/{row['id']}"
+        issued = self.post(path + "/issue", {"revision": row["revision"]}, self.issuer).json()
+        self.post(path + "/void", {"revision": issued["revision"], "reason": "Cancelled before delivery"}, self.issuer)
+
+        with self.assertRaises(Problem) as cancelled_ctx:
+            register_receipt(row["id"], "fixture:GRN-cancelled")
+        self.assertEqual(cancelled_ctx.exception.code, "purchase_order_not_issued")
+
+    def test_72_receipt_on_inactive_site_rejected(self):
+        from backbone.http import Problem
+
+        row = self.convert(client=self.buyer).json()
+        path = f"/api/purchase-orders/{row['id']}"
+        self.post(path + "/issue", {"revision": row["revision"]}, self.issuer)
+        Site.objects.filter(pk=self.east.pk).update(active=False)
+        try:
+            with self.assertRaises(Problem) as ctx:
+                register_receipt(row["id"], "fixture:GRN-inactive-site")
+            self.assertEqual(ctx.exception.status, 409)
+        finally:
+            Site.objects.filter(pk=self.east.pk).update(active=True)
+
+    def test_73_receipt_reference_conflict_across_orders_rejected(self):
+        from backbone.http import Problem
+
+        po1 = self.convert(key="po1-ref", client=self.buyer).json()
+        po2 = self.convert(source=self.source(self.east), key="po2-ref", client=self.buyer).json()
+        self.post(f"/api/purchase-orders/{po1['id']}/issue", {"revision": po1["revision"]}, self.issuer)
+        self.post(f"/api/purchase-orders/{po2['id']}/issue", {"revision": po2["revision"]}, self.issuer)
+
+        register_receipt(po1["id"], "fixture:GRN-SHARED")
+        with self.assertRaises(Problem) as ctx:
+            register_receipt(po2["id"], "fixture:GRN-SHARED")
+        self.assertEqual(ctx.exception.code, "receipt_reference_conflict")
+
+    def test_74_convert_pr_with_pending_review_rejected(self):
+        from purchasing.models import Review, Template
+
+        tpl = Template.objects.create(
+            currency="AED", version=1, threshold=Decimal("500.00"),
+            steps=[{"id": "manager", "label": "Manager"}],
+        )
+        Review.objects.create(
+            requisition=self.pr, template=tpl, submitter=self.admin,
+            steps=tpl.steps, total=self.pr.total, status="pending",
+        )
+        res = self.convert(key="pending-rev-conv", client=self.buyer)
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.json()["error"], "purchase_request_in_review")
+
+    def test_75_submit_pr_with_existing_pending_review_rejected(self):
+        from purchasing.models import Review, Template
+
+        draft_pr = self.source(self.east, status="draft")
+        tpl = Template.objects.create(
+            currency="AED", version=1, threshold=Decimal("500.00"),
+            steps=[{"id": "manager", "label": "Manager"}],
+        )
+        Review.objects.create(
+            requisition=draft_pr, template=tpl, submitter=self.admin,
+            steps=tpl.steps, total=draft_pr.total, status="pending",
+        )
+        res = self.post(f"/api/purchase-requests/{draft_pr.pk}/submit", {"revision": draft_pr.revision})
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.json()["error"], "review_already_pending")

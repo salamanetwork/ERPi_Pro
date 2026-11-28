@@ -258,3 +258,15 @@ class MaintenanceTests(TransactionTestCase):
         )
         self.assertEqual(issue_del.status_code, 409)
         self.assertEqual(issue_del.json()["error"], "maintenance_part_unavailable")
+
+    def test_execution_transition_on_inactive_site_rejected(self):
+        wo = WorkOrder.objects.create(title="Inactive site maint", site=self.site, status="submitted")
+        from workorders.models import MaintenanceJob
+        MaintenanceJob.objects.create(order=wo, asset=self.asset, checklist=["Check"])
+        Site.objects.filter(pk=self.site.pk).update(active=False)
+        try:
+            res = self.post(f"/api/maintenance/orders/{wo.pk}", {"action": "authorize", "revision": wo.revision})
+            self.assertEqual(res.status_code, 409)
+            self.assertEqual(res.json()["error"], "site_inactive")
+        finally:
+            Site.objects.filter(pk=self.site.pk).update(active=True)

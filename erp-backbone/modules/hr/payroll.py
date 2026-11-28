@@ -146,7 +146,7 @@ def inputs(request, pk):
                 run.save(update_fields=["digest"])
                 audit(user, "payroll.input.remove", pk)
                 return result
-            employee = one(Employee.objects.filter(site_id=run.site_id, archived_at__isnull=True), identifier(data.get("employee_id"), "employee"))
+            employee = one(Employee.objects.select_for_update().filter(site_id=run.site_id, archived_at__isnull=True), identifier(data.get("employee_id"), "employee"))
             kind = data.get("kind")
             amount = decimal_value(data.get("amount"), 14, 2, "amount")
             if kind not in EARNINGS + DEDUCTIONS + ("review",) or (kind == "review" and amount != ZERO) or (kind != "review" and amount <= ZERO):
@@ -283,6 +283,12 @@ def advance(request, pk):
                 return {**run_data(row, user), "issues": issues, "preview": row.preview}
             if issues or not row.digest or digest != row.digest:
                 raise Problem("payroll_recalculate",409)
+            from datetime import datetime, time, UTC
+            from .models import AttendanceSession
+            month_end_day = row.month.replace(day=calendar.monthrange(row.month.year, row.month.month)[1])
+            month_end_dt = datetime.combine(month_end_day, time.max, tzinfo=UTC)
+            if AttendanceSession.objects.filter(site_id=row.site_id, ended_at__isnull=True, started_at__lte=month_end_dt).exists():
+                raise Problem("payroll_open_attendance_session", 409)
             if action == "submit":
                 row.state = "submitted"
             else:
@@ -292,6 +298,8 @@ def advance(request, pk):
                 row.approved_by, row.state = user, "approved"
                 row.review_note = string(data, "reason", 500, required=False)
         elif action == "post":
+            if row.entry_id is not None or not row.slips.exists():
+                raise Problem("hr_invalid_state", 409)
             row.entry, row.state = payroll_entry(row,user,data), "posted"
         elif action == "pay":
             from backbone.site_admin import require_active_site

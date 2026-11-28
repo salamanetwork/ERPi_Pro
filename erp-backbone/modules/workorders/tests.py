@@ -133,3 +133,19 @@ class ApprovalTests(TestCase):
         self.assertNotIn("review_routing", self.client.get(path).json())
         self.assertEqual(reviewer.get("/api/inbox").json()["items"], [])
         self.assertEqual(reviewer.get("/api/notifications").json()["items"], [])
+
+    def test_review_on_inactive_site_rejected(self):
+        site_x = Site.objects.create(name="Inactive Site WO")
+        manager = get_user_model().objects.create_user(username="wo_mgr_inactive")
+        reviewer = self.client_for(manager, self.first, site_x)
+        self.publish(self.first)
+        order = WorkOrder.objects.create(title="Pump check", site=site_x)
+        path = f"/api/work-orders/{order.pk}"
+        pending = self.submit(path)
+        Site.objects.filter(pk=site_x.pk).update(active=False)
+        try:
+            res = self.decision(reviewer, path, pending["revision"])
+            self.assertEqual(res.status_code, 409)
+            self.assertEqual(res.json()["error"], "site_inactive")
+        finally:
+            Site.objects.filter(pk=site_x.pk).update(active=True)

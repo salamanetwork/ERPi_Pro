@@ -93,7 +93,7 @@ def apply_decision(user, order, data):
         raise Problem("revision_conflict", 409)
     if order.status != WorkOrder.Status.IN_REVIEW:
         raise Problem("not_in_review", 409)
-    run = order.approval_runs.select_related("template").get(outcome=ApprovalRun.Outcome.PENDING)
+    run = order.approval_runs.select_for_update().select_related("template").get(outcome=ApprovalRun.Outcome.PENDING)
     allowed, grant = review_authority(user, run, reviewer_scopes(user))
     if not allowed:
         raise Problem("forbidden", 403)

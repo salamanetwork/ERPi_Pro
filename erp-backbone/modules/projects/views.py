@@ -177,6 +177,7 @@ def mutate(request,pk,operation):
                 if not active and TimeAllocation.objects.filter(task__project=row,sheet__employee__user=account).exclude(
                         sheet__state="approved").exists():
                     raise Problem("project_open_time",409)
+                list(row.memberships.select_for_update().values_list("pk", flat=True))
                 if (role!="manager" or not active) and not row.memberships.filter(role="manager",active=True).exclude(user=account).exists():
                     raise Problem("project_needs_manager",409)
                 Membership.objects.update_or_create(project=row,user=account,defaults={"role":role,"active":active})

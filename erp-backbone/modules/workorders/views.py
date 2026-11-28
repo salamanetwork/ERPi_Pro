@@ -142,6 +142,9 @@ def submit(request, pk):
 def review(request, pk):
     data = body(request)
     with transaction.atomic():
+        from backbone.site_admin import require_active_site
         row = get_order(request.user, pk, lock=True)
+        if row.site_id is not None:
+            require_active_site(row.site_id, lock=True)
         apply_decision(request.user, row, data)
         return {**serialize(row), **review_details(request.user, row)}

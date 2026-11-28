@@ -210,3 +210,67 @@ class PayrollAcceptanceTests(TestCase):
         self.assertEqual(self.get(self.review, "/api/inbox?kind=payroll").json()["items"], [])
         self.assertEqual(len(self.get(self.creator, "/api/hr/employees").json()["items"]), 2)
         self.assertTrue(PayrollRun.objects.filter(pk=run["id"], state="submitted").exists())
+
+    def test_80_payroll_submit_rejected_when_open_attendance_session_exists(self):
+        from datetime import datetime, UTC
+        from .models import AttendanceSession
+
+        AttendanceSession.objects.create(
+            employee_id=self.e1, site_id=self.site.pk, timezone="UTC",
+            started_at=datetime(2026, 11, 10, 8, 0, tzinfo=UTC), ended_at=None,
+        )
+        draft = self.run_draft()
+        calc = self.action(draft, self.creator, "calculate")
+        err = self.action(calc, self.creator, "submit", 409)
+        self.assertEqual(err["error"], "payroll_open_attendance_session")
+
+    def test_81_payroll_post_on_closed_period_rejected(self):
+        draft = self.run_draft()
+        calc = self.action(draft, self.creator, "calculate")
+        sub = self.action(calc, self.creator, "submit")
+        app = self.action(sub, self.review, "approve")
+        self.period.delete()
+        err = self.action(app, self.review, "post", 409, posting_date=self.day)
+        self.assertIn(err["error"], ("period_closed", "payroll_period_unavailable", "finance_period_missing"))
+
+    def test_82_duplicate_payroll_payment_reference_rejected(self):
+        draft = self.run_draft()
+        calc = self.action(draft, self.creator, "calculate")
+        sub = self.action(calc, self.creator, "submit")
+        app = self.action(sub, self.review, "approve")
+        posted = self.action(app, self.review, "post", posting_date=self.day)
+        self.action(posted, self.review, "pay", posting_date=self.day, amount="0.10", reference="BANK-DUP")
+        latest = self.get(self.review, "/api/hr/payroll").json()["items"][0]
+        dup = self.action(latest, self.review, "pay", 409, posting_date=self.day, amount="0.10", reference="BANK-DUP")
+        self.assertEqual(dup["error"], "payroll_payment_reference")
+
+    def test_83_payroll_post_with_empty_slips_rejected(self):
+        draft = self.run_draft()
+        PayrollRun.objects.filter(pk=draft["id"]).update(state="approved")
+        refreshed = self.get(self.review, "/api/hr/payroll").json()["items"][0]
+        err = self.action(refreshed, self.review, "post", 409, posting_date=self.day)
+        self.assertEqual(err["error"], "hr_invalid_state")
+
+    def test_84_payroll_input_on_archived_employee_rejected(self):
+        from .models import Employee
+
+        draft = self.run_draft()
+        Employee.objects.filter(pk=self.e1).update(archived_at=timezone.now())
+        err = self.post(self.creator, f"/payroll/{draft['id']}/inputs", {
+            "action": "add", "kind": "bonus", "amount": "10.00", "employee_id": self.e1,
+            "reason": "Late bonus", "reference": "B-ARCH",
+        }, status=404)
+        self.assertEqual(err["error"], "not_found")
+
+    def test_85_payroll_pay_on_inactive_site_rejected(self):
+        draft = self.run_draft()
+        calc = self.action(draft, self.creator, "calculate")
+        sub = self.action(calc, self.creator, "submit")
+        app = self.action(sub, self.review, "approve")
+        posted = self.action(app, self.review, "post", posting_date=self.day)
+        Site.objects.filter(pk=self.site.pk).update(active=False)
+        try:
+            err = self.action(posted, self.review, "pay", 409, posting_date=self.day, amount="0.10", reference="BANK-INACT")
+            self.assertIn(err["error"], ("site_inactive", "not_found"))
+        finally:
+            Site.objects.filter(pk=self.site.pk).update(active=True)

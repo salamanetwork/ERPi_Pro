@@ -347,7 +347,9 @@ def execution(request, pk):
     data = body(request)
     action = data.get("action")
     with transaction.atomic():
+        from backbone.site_admin import require_active_site
         order, job = get_job(user, pk, lock=True)
+        require_active_site(order.site_id, lock=True)
         revision(order, data)
         access(user, "execute" if action in ("start", "complete") else "supervise", order.site_id)
         if action == "cost_center" and job.stage in ("waiting", "in_progress") and not movements(pk).exists():
