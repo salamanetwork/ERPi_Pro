@@ -114,7 +114,7 @@ def requisition_rows(user, filters):
 def issued_orders_for_planning(sites):
     from .models import PurchaseOrder
 
-    return list(PurchaseOrder.objects.filter(site__in=sites,status="issued",currency="AED").order_by("-pk")
+    return list(PurchaseOrder.objects.filter(site__in=sites,status="issued").order_by("-pk")
                 .values("id","number","site_id","lines")[:500])
 
 

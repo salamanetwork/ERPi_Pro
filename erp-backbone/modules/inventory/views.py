@@ -29,7 +29,9 @@ def ready(order):
     if order.status != PurchaseOrder.Status.ISSUED or not order.snapshot:
         raise Problem("purchase_order_not_issued", 409)
     if order.currency != "AED":
-        raise Problem("inventory_aed_required", 409)
+        from accounting.models import Currency
+        if not Currency.objects.filter(code=order.currency, active=True).exists():
+            raise Problem("currency_disabled_or_unknown", 409)
 
 
 def line_progress(order):
@@ -174,15 +176,23 @@ def receipt_movement(user, settings, row, line, source, order_line):
     after = before + quantity
     if after > Decimal(source["quantity"]):
         raise Problem("inventory_over_receipt", 409)
+    from accounting.services import convert_to_base, ledger_lock, resolve_rate
+    from inventory.stock import business_date
     price = Decimal(source["unit_price"])
     # Round cumulative purchase quantities so split receipts reconcile to the issued line total.
-    value = rounded(after * price) - rounded(before * price)
+    tx_value = rounded(after * price) - rounded(before * price)
+    ledger = ledger_lock()
+    order_currency = row.order.currency
+    bdate = business_date(settings, timezone.now())
+    rate = resolve_rate(ledger, order_currency, bdate) if order_currency != ledger.currency else Decimal("1.00000000")
+    value = convert_to_base(tx_value, rate) if order_currency != ledger.currency else tx_value
     base = quantity_in_base(quantity, order_line.factor)
     location = resolve(Location, line["location_id"], "location", warehouse=row.warehouse, active=True, is_deleted=False)
     movement = record(user, settings, order_line.item, location, "receipt", base, value, {
         "purchase_quantity": str(quantity), "purchase_unit_id": order_line.unit_id,
         "conversion_factor": str(order_line.factor), "po_id": row.order_id, "po_line_id": order_line.line_id,
         "snapshot_version": row.order.snapshot["snapshot_version"], "issued_unit_price": str(price),
+        "transaction_currency": order_currency, "transaction_amount": str(tx_value), "exchange_rate": str(rate),
         "event_type": "inventory.receipt_confirmed.v1",
     }, receipt=row)
     order_line.received = after

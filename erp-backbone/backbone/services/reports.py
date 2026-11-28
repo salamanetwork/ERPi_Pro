@@ -105,15 +105,15 @@ def ap_buckets(user, filters):
     day = date.fromisoformat(filters["as_of"])
     def threshold(days):
         return date.fromordinal(max(1, day.toordinal() - days))
-    return (ap_exposure(user, filters).exclude(open_amount=0).order_by().annotate(
+    rows = (ap_exposure(user, filters).exclude(open_amount=0).order_by().annotate(
         group=Case(When(open_amount__lt=0, then=Value("credit")),
                    When(due_date__gte=day, then=Value("current")),
                    When(due_date__gte=threshold(30), then=Value("1-30")),
                    When(due_date__gte=threshold(60), then=Value("31-60")),
                    When(due_date__gte=threshold(90), then=Value("61-90")),
-                   default=Value("90+"), output_field=CharField()),
-        currency=F("entry__ledger__currency"))
-        .values("currency", "group").annotate(amount=Sum("open_amount")))
+                   default=Value("90+"), output_field=CharField()))
+        .values("group", "entry__ledger__currency").annotate(amount=Sum("open_amount")))
+    return [{"currency": r["entry__ledger__currency"], "group": r["group"], "amount": r["amount"]} for r in rows]
 
 
 def ar_documents(user, filters, extra):

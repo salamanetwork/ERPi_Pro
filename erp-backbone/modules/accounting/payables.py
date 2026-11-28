@@ -46,7 +46,7 @@ def control(ledger, code, kind):
 def posting_period(ledger, day):
     if not ledger.activated_at:
         raise Problem("ap_ledger_inactive", 409)
-    if ledger.currency != "AED" or day < ledger.cutoff:
+    if day < ledger.cutoff:
         raise Problem("finance_before_cutoff", 409)
     return period_for(ledger, day)
 
@@ -94,7 +94,7 @@ def match_preview(order, entries, posting_day=None, *, lock=False):
         quantity = Decimal(item["quantity"])
         price = Decimal(item["unit_price"])
         expected = Decimal(move.facts["issued_unit_price"])
-        available, _, reversals, _ = receipt_state(move, accrual)
+        available, matches, reversals, _ = receipt_state(move, accrual)
         returned = sum((Decimal(row.facts["purchase_quantity"]) for row in reversals), ZERO)
         billed = Decimal(move.facts["purchase_quantity"]) - returned - available
         output.update(receipt=move.receipt.number, receipt_id=move.receipt_id, po_line_id=move.facts["po_line_id"],
@@ -112,8 +112,14 @@ def match_preview(order, entries, posting_day=None, *, lock=False):
                                 for row in reversals)):
             risks.append("ap_before_source")
         if accrual and not risks and quantity:
-            amount = prorate(accrual.remaining, quantity, available)
-            output["amount"] = str(amount)
+            tx_total = Decimal(move.facts.get("transaction_amount", str(move.value)))
+            tx_billed = sum((match.transaction_amount or match.amount for match in matches), ZERO)
+            tx_available = tx_total - tx_billed
+            tx_amount = prorate(tx_available, quantity, available)
+            base_amount = prorate(accrual.remaining, quantity, available)
+            output["transaction_amount"] = str(tx_amount)
+            output["amount"] = str(tx_amount)
+            output["base_amount"] = str(base_amount)
     return result
 
 
@@ -146,6 +152,16 @@ def exposure(invoice, day=None):
     totals = dict(rows.values("settlement__kind").annotate(value=Sum("amount")).values_list("settlement__kind", "value"))
     paid, credited = totals.get("payment", ZERO), totals.get("credit", ZERO)
     return paid, credited, invoice.total - paid - credited
+
+
+def transaction_exposure(invoice, day=None):
+    rows = invoice.allocations.all()
+    if day:
+        rows = rows.filter(settlement__entry__date__lte=day)
+    totals = dict(rows.values("settlement__kind").annotate(value=Sum("transaction_amount")).values_list("settlement__kind", "value"))
+    paid, credited = totals.get("payment", ZERO), totals.get("credit", ZERO)
+    inv_tx = invoice.transaction_total if invoice.transaction_total or invoice.total == ZERO else invoice.total
+    return paid, credited, inv_tx - paid - credited
 
 
 def return_split(move, quantity, legacy_cost, kind, day):

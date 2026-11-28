@@ -13,8 +13,8 @@ from backbone.http import Problem, body, endpoint, identifier, once, require, si
 from purchasing.money import decimal_value
 from .chart import KINDS
 from .centers import center_for_site
-from .models import Account, Accrual, Entry, InvoiceMatch, Ledger, Line, Period, Posting, Reference, Rule, SettlementAllocation, SupplierInvoice
-from .services import activate, ledger_lock, month_end, period_for, preview, process, write_lines
+from .models import Account, Accrual, Currency, Entry, ExchangeRate, InvoiceMatch, Ledger, Line, Period, Posting, Reference, Rule, SettlementAllocation, SupplierInvoice
+from .services import revalue_period_fx, activate, ledger_lock, month_end, period_for, preview, process, write_lines
 
 MODULE = "accounting"
 
@@ -49,6 +49,7 @@ def setup(request):
     ledger = Ledger.objects.get(pk=1)
     return {"currency": ledger.currency, "cutoff": ledger.cutoff, "activated_at": ledger.activated_at,
             "activated_by": ledger.activated_by,
+            "currencies": list(Currency.objects.filter(active=True).order_by("code").values()),
             "accounts": list(Account.objects.filter(ledger=ledger).order_by("code").values()),
             "periods": list(Period.objects.filter(ledger=ledger).order_by("-start").values()),
             "rules": list(Rule.objects.filter(ledger=ledger).order_by("kind", "-starts").values()),
@@ -485,3 +486,108 @@ def reports(request, kind):
         result.append({"id": account.pk, "code": account.code, "name": account.name, "opening": str(opening),
                        "debit": str(debit), "credit": str(abs(signed_credit)), "closing": str(opening + debit + signed_credit)})
     return {"items": result}
+
+
+@endpoint("GET", "POST", module=MODULE)
+def currencies(request):
+    if request.method == "GET":
+        require_finance(request.user)
+        rows = Currency.objects.order_by("code")
+        if request.GET.get("include_inactive") != "1":
+            rows = rows.filter(active=True)
+        return {"items": list(rows.values("id", "code", "name", "symbol", "decimal_places", "active"))}
+    require_finance(request.user, "setup")
+    data = body(request)
+    code = string(data, "code", 3).upper()
+    if len(code) != 3 or not code.isascii() or not code.isalpha():
+        raise Problem("invalid_currency", field="code")
+    name = string(data, "name", 64)
+    symbol = string(data, "symbol", 8, required=False) or code
+    places = data.get("decimal_places", 2)
+    if type(places) is not int or not 0 <= places <= 4:
+        raise Problem("invalid_decimal_places", field="decimal_places")
+    active = data.get("active", True)
+    if type(active) is not bool:
+        raise Problem("invalid_active", field="active")
+    ledger = Ledger.objects.get(pk=1)
+    if code == ledger.currency and not active:
+        raise Problem("finance_base_currency_required", 409)
+    with transaction.atomic():
+        row, created = Currency.objects.update_or_create(
+            code=code,
+            defaults={"name": name, "symbol": symbol, "decimal_places": places, "active": active},
+        )
+        audit(request.user, "accounting.currency", f"{code} · {name}")
+        return (
+            {"id": row.pk, "code": row.code, "name": row.name, "symbol": row.symbol,
+             "decimal_places": row.decimal_places, "active": row.active},
+            201 if created else 200,
+        )
+
+
+@endpoint("GET", "POST", module=MODULE)
+def exchange_rates(request):
+    ledger = Ledger.objects.get(pk=1)
+    if request.method == "GET":
+        require_finance(request.user)
+        rows = ExchangeRate.objects.filter(ledger=ledger).order_by("-effective_date", "from_currency", "rate_type", "-pk")
+        from_code = (request.GET.get("from_currency") or "").strip().upper()
+        if from_code:
+            rows = rows.filter(from_currency=from_code)
+        rate_type = (request.GET.get("rate_type") or "").strip().lower()
+        if rate_type:
+            rows = rows.filter(rate_type=rate_type)
+        return {"items": [{
+            "id": r.pk, "from_currency": r.from_currency, "to_currency": r.to_currency,
+            "effective_date": r.effective_date.isoformat(), "rate_type": r.rate_type,
+            "rate": str(r.rate), "source": r.source, "created_by": r.created_by,
+        } for r in rows[:200]]}
+    require_finance(request.user, "setup")
+    data = body(request)
+    from_code = string(data, "from_currency", 3).upper()
+    to_code = (string(data, "to_currency", 3, required=False) or ledger.currency).upper()
+    if from_code == to_code:
+        raise Problem("invalid_currency_pair", field="from_currency")
+    if not Currency.objects.filter(code=from_code, active=True).exists():
+        raise Problem("finance_currency_inactive", 409, field="from_currency")
+    if not Currency.objects.filter(code=to_code, active=True).exists():
+        raise Problem("finance_currency_inactive", 409, field="to_currency")
+    eff_date = day_field(data, "effective_date")
+    rate_type = (string(data, "rate_type", 16, required=False) or ExchangeRate.RateType.SPOT).lower()
+    valid_types = {choice for choice, _ in ExchangeRate.RateType.choices}
+    if rate_type not in valid_types:
+        raise Problem("invalid_rate_type", field="rate_type")
+    rate_val = decimal_value(str(data.get("rate", "")), 10, 8, "rate")
+    if rate_val <= 0:
+        raise Problem("invalid_rate", field="rate")
+    source = string(data, "source", 24, required=False) or "manual"
+    with transaction.atomic():
+        ledger_locked = ledger_lock()
+        row, created = ExchangeRate.objects.update_or_create(
+            ledger=ledger_locked,
+            from_currency=from_code,
+            to_currency=to_code,
+            effective_date=eff_date,
+            rate_type=rate_type,
+            defaults={"rate": rate_val, "source": source, "created_by": request.user.get_username()},
+        )
+        audit(request.user, "accounting.exchange_rate", f"{from_code}->{to_code} ({rate_type}) @ {eff_date}: {rate_val}")
+        return (
+            {"id": row.pk, "from_currency": row.from_currency, "to_currency": row.to_currency,
+             "effective_date": row.effective_date.isoformat(), "rate_type": row.rate_type,
+             "rate": str(row.rate), "source": row.source},
+            201 if created else 200,
+        )
+
+
+@endpoint("POST", module="accounting")
+def revalue_fx(request):
+    user = request.user
+    require(user, "accounting.manual")
+    data = body(request)
+    as_of = day_field(data, "as_of_date")
+    dry_run = bool(data.get("dry_run", False))
+    with transaction.atomic():
+        ledger = ledger_lock()
+        period = period_for(ledger, as_of)
+        return revalue_period_fx(ledger, period, as_of, user, dry_run=dry_run)

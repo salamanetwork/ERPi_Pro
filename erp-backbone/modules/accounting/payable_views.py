@@ -14,8 +14,8 @@ from inventory.models import Movement
 from purchasing.models import PurchaseOrder
 from purchasing.money import check_total, decimal_value
 from .models import Account, Accrual, InvoiceMatch, SettlementAllocation, SupplierInvoice, SupplierSettlement
-from .payables import ZERO, control, exposure, match_preview, parse_lines, posting_drafts, posting_period, posting_reviewers
-from .services import ledger_lock, posted_entry
+from .payables import ZERO, control, exposure, match_preview, parse_lines, posting_drafts, posting_period, posting_reviewers, transaction_exposure
+from .services import convert_to_base, ledger_lock, posted_entry, resolve_rate
 from .views import day_field
 
 
@@ -27,7 +27,7 @@ def require_ap(user, action="view", site=...):
 
 
 def source(user, key):
-    row = visible(PurchaseOrder.objects.filter(status="issued", currency="AED"), user, "ap.view").filter(pk=key).first()
+    row = visible(PurchaseOrder.objects.filter(status="issued"), user, "ap.view").filter(pk=key).first()
     if row is None:
         raise Problem("ap_order_unavailable", 404)
     return row
@@ -48,8 +48,10 @@ def serialize(row, detail=False):
     result = {"id": row.pk, "number": row.document_number, "supplier_number": row.supplier_number,
               "supplier_id": row.supplier_id, "supplier": row.snapshot.get("supplier", row.supplier.name),
               "site_id": row.site_id, "order_id": row.order_id, "order": row.order.number,
+              "currency": row.currency, "exchange_rate": str(row.exchange_rate),
               "invoice_date": row.invoice_date.isoformat(), "due_date": row.due_date.isoformat(),
-              "status": row.status, "revision": row.revision, "total": str(row.total),
+              "status": row.status, "revision": row.revision,
+              "transaction_total": str(row.transaction_total), "total": str(row.total),
               "declared_total": str(row.declared_total),
               "posting_date": row.entry.date.isoformat() if row.entry_id else None, "entry_id": row.entry_id,
               "reversal_entry_id": row.reversal_entry_id}
@@ -120,7 +122,7 @@ def invoices(request):
         active_supplier(order.supplier_id)
         fields = validated_fields(order, data)
         row = save_number(lambda: SupplierInvoice.objects.create(order=order, supplier=order.supplier,
-                          site_id=order.site_id, created_by=user, **fields))
+                          site_id=order.site_id, currency=order.currency, created_by=user, **fields))
         audit(user, "ap.invoice.create", f"{row.document_number} / {order.number}")
         return serialize(row, True)
 
@@ -163,7 +165,7 @@ def draft(row, data):
 def orders(request):
     user = request.user
     require_ap(user)
-    rows = visible(PurchaseOrder.objects.filter(status="issued", currency="AED",
+    rows = visible(PurchaseOrder.objects.filter(status="issued",
                    receipt__status="confirmed").distinct(), user, "ap.view").order_by("-id")
     return {"items": [{"id": row.pk, "number": row.number,
                        "supplier": row.snapshot["supplier"]["name"], "site_id": row.site_id} for row in rows]}
@@ -222,27 +224,50 @@ def post_invoice(request, pk):
                 raise Problem(output["issues"][0], 409)
         invoke_extension("project_purchase_new",current.order_id,
                          [accrual.receipt_movement.facts.get("po_line_id") for _,accrual in checked])
-        total = sum((Decimal(output["amount"]) for output, _ in checked), ZERO)
-        check_total(total)
-        if total != current.declared_total:
+        tx_total = sum((Decimal(output["transaction_amount"]) for output, _ in checked), ZERO)
+        grni_total = sum((Decimal(output["base_amount"]) for output, _ in checked), ZERO)
+        check_total(tx_total)
+        if tx_total != current.declared_total:
             raise Problem("ap_total_mismatch", 409)
-        ap = control(ledger, "AP-CONTROL", "liability")
-        values = [(accrual.account, Decimal(output["amount"]), current.site_id, None) for output, accrual in checked]
-        values.append((ap, -total, current.site_id, None))
-        if not total:
+        if not tx_total:
             raise Problem("ap_zero_invoice", 409)
+        inv_currency = current.currency or current.order.currency
+        if inv_currency == ledger.currency:
+            inv_rate = Decimal("1.00000000")
+            ap_base_total = tx_total
+        else:
+            if data.get("exchange_rate") is not None:
+                inv_rate = decimal_value(data.get("exchange_rate"), 18, 8, "exchange_rate")
+                if inv_rate <= 0:
+                    raise Problem("invalid_exchange_rate", 400)
+            else:
+                inv_rate = resolve_rate(ledger, inv_currency, day)
+            ap_base_total = convert_to_base(tx_total, inv_rate)
+        ap = control(ledger, "AP-CONTROL", "liability")
+        values = [
+            (accrual.account, Decimal(output["base_amount"]), current.site_id, None, Decimal(output["transaction_amount"]))
+            for output, accrual in checked
+        ]
+        values.append((ap, -ap_base_total, current.site_id, None, -tx_total))
+        fx_diff = ap_base_total - grni_total
+        if fx_diff:
+            fx_realized = control(ledger, "FX-REALIZED", "expense")
+            values.append((fx_realized, fx_diff, current.site_id, None, ZERO))
         entry = posted_entry(ledger, period, day, user.get_username(), f"Supplier invoice {current.document_number}",
                              "ap_invoice", values, source_date=current.invoice_date)
         for output, accrual in checked:
-            amount = Decimal(output["amount"])
-            InvoiceMatch.objects.create(invoice=current, accrual=accrual, quantity=output["quantity"], amount=amount)
-            accrual.remaining -= amount
+            tx_amt = Decimal(output["transaction_amount"])
+            base_amt = Decimal(output["base_amount"])
+            InvoiceMatch.objects.create(invoice=current, accrual=accrual, quantity=output["quantity"],
+                                        transaction_amount=tx_amt, amount=base_amt)
+            accrual.remaining -= base_amt
             accrual.save(update_fields=["remaining"])
-        current.status, current.total, current.entry = "posted", total, entry
+        current.status, current.currency, current.exchange_rate = "posted", inv_currency, inv_rate
+        current.transaction_total, current.total, current.entry = tx_total, ap_base_total, entry
         current.revision += 1
-        current.snapshot = {"supplier": current.order.snapshot["supplier"]["name"], "currency": "AED",
-                            "match": [output for output, _ in checked]}
-        current.save(update_fields=["status", "total", "entry", "revision", "snapshot"])
+        current.snapshot = {"supplier": current.order.snapshot["supplier"]["name"], "currency": inv_currency,
+                            "exchange_rate": str(inv_rate), "match": [output for output, _ in checked]}
+        current.save(update_fields=["status", "currency", "exchange_rate", "transaction_total", "total", "entry", "revision", "snapshot"])
         audit(user, "ap.invoice.post", f"{current.document_number} / {current.order.number} / {entry.number}")
         return serialize(current, True)
 
@@ -250,24 +275,51 @@ def post_invoice(request, pk):
 
 
 def settlement_data(row):
-    return {"id": row.pk, "kind": row.kind, "reference": row.reference, "total": str(row.total),
+    return {"id": row.pk, "kind": row.kind, "reference": row.reference,
+            "currency": row.currency, "exchange_rate": str(row.exchange_rate),
+            "transaction_total": str(row.transaction_total), "total": str(row.total),
             "entry_id": row.entry_id, "date": row.entry.date.isoformat()}
 
 
-def post_settlement(user, ledger, period, day, kind, invoice, data, allocations, debit, credit):
+def post_settlement(user, ledger, period, day, kind, invoice, data, allocations, debit, credit,
+                    currency_code="AED", rate=Decimal("1.00000000"), bank_base_total=None):
     reference = string(data, "reference", 100)
     reason = string(data, "reason", 1000, required=kind == "credit")
     if SupplierSettlement.objects.filter(supplier=invoice.supplier, kind=kind, reference=reference).exists():
         raise Problem("ap_duplicate_settlement", 409)
-    total = sum((row["amount"] for row in allocations), ZERO)
-    check_total(total)
-    if total <= 0:
+    ap_base_total = sum((row["amount"] for row in allocations), ZERO)
+    tx_total = sum((row.get("transaction_amount", row["amount"]) for row in allocations), ZERO)
+    if bank_base_total is None:
+        bank_base_total = ap_base_total
+    check_total(ap_base_total)
+    check_total(bank_base_total)
+    if ap_base_total <= 0 or tx_total <= 0:
         raise Problem("ap_zero_settlement", 409)
+    lines = [
+        (debit, ap_base_total, invoice.site_id, None, tx_total),
+        (credit, -bank_base_total, invoice.site_id, None, -tx_total),
+    ]
+    fx_diff = bank_base_total - ap_base_total
+    if fx_diff:
+        fx_realized = control(ledger, "FX-REALIZED", "expense")
+        lines.append((fx_realized, fx_diff, invoice.site_id, None, ZERO))
     entry = posted_entry(ledger, period, day, user.get_username(), f"Supplier {kind} {reference}",
-                         "ap_" + kind, [(debit, total, invoice.site_id, None), (credit, -total, invoice.site_id, None)])
-    settlement = SupplierSettlement.objects.create(supplier=invoice.supplier, site_id=invoice.site_id,
-        kind=kind, reference=reference, reason=reason, total=total, entry=entry)
-    SettlementAllocation.objects.bulk_create([SettlementAllocation(settlement=settlement, **row) for row in allocations])
+                         "ap_" + kind, lines)
+    settlement = SupplierSettlement.objects.create(
+        supplier=invoice.supplier, site_id=invoice.site_id, currency=currency_code, exchange_rate=rate,
+        kind=kind, reference=reference, reason=reason, transaction_total=tx_total, total=bank_base_total, entry=entry
+    )
+    SettlementAllocation.objects.bulk_create([
+        SettlementAllocation(
+            settlement=settlement,
+            invoice=row["invoice"],
+            transaction_amount=row.get("transaction_amount", row["amount"]),
+            amount=row["amount"],
+            return_movement=row.get("return_movement"),
+            match=row.get("match"),
+        )
+        for row in allocations
+    ])
     audit(user, "ap." + kind, f"{reference} / {invoice.supplier.code} / {entry.number}")
     return settlement_data(settlement)
 
@@ -297,21 +349,44 @@ def payments(request):
         invoices = [find(user, pk, lock=True) for pk in sorted(amounts)]
         ledger = ledger_lock()
         period = posting_period(ledger, day)
+        pay_currency = invoices[0].currency or ledger.currency
+        if pay_currency == ledger.currency:
+            pay_rate = Decimal("1.00000000")
+        elif data.get("exchange_rate") is not None:
+            pay_rate = decimal_value(data.get("exchange_rate"), 18, 8, "exchange_rate")
+            if pay_rate <= 0:
+                raise Problem("invalid_exchange_rate", 400)
+        else:
+            pay_rate = resolve_rate(ledger, pay_currency, day)
         allocations = []
         for row in invoices:
             require_ap(user, "pay", row.site_id)
             if row.supplier_id != initial.supplier_id or row.site_id != initial.site_id:
                 raise Problem("ap_payment_scope", 409)
+            if (row.currency or ledger.currency) != pay_currency:
+                raise Problem("ap_payment_currency_mismatch", 409)
             if row.status != "posted" or not row.entry_id or day < row.entry.date:
                 raise Problem("ap_before_invoice", 409)
-            if amounts[row.pk] > exposure(row)[2]:
+            tx_rem = transaction_exposure(row)[2]
+            base_rem = exposure(row)[2]
+            tx_alloc = amounts[row.pk]
+            if tx_alloc > tx_rem:
                 raise Problem("ap_balance_conflict", 409)
-            allocations.append({"invoice": row, "amount": amounts[row.pk]})
+            if pay_currency == ledger.currency:
+                ap_base_alloc = tx_alloc
+            elif tx_alloc == tx_rem:
+                ap_base_alloc = base_rem
+            else:
+                ap_base_alloc = min(base_rem, convert_to_base(tx_alloc, row.exchange_rate))
+            allocations.append({"invoice": row, "transaction_amount": tx_alloc, "amount": ap_base_alloc})
+        tx_total = sum((item["transaction_amount"] for item in allocations), ZERO)
+        bank_base_total = tx_total if pay_currency == ledger.currency else convert_to_base(tx_total, pay_rate)
         bank = Account.objects.filter(ledger=ledger, code="1100", kind="asset", detail=True, active=True, control=False).first()
         if not bank:
             raise Problem("finance_account_unavailable", 409)
         return post_settlement(user, ledger, period, day, "payment", invoices[0], data, allocations,
-                               control(ledger, "AP-CONTROL", "liability"), bank)
+                               control(ledger, "AP-CONTROL", "liability"), bank,
+                               currency_code=pay_currency, rate=pay_rate, bank_base_total=bank_base_total)
 
     return once(request, "ap.payment", data, commit)
 

@@ -130,8 +130,8 @@ class InventoryTests(PurchaseOrderFixture, TransactionTestCase):
     def test_confirm_versus_void_and_disabled_currency(self):
         from purchasing.models import PurchaseOrder
 
-        PurchaseOrder.objects.filter(pk=self.po["id"]).update(currency="USD")
-        self.assertEqual(self.receipt("1", "wrong-currency", expected=409)["error"], "inventory_aed_required")
+        PurchaseOrder.objects.filter(pk=self.po["id"]).update(currency="ZZZ")
+        self.assertEqual(self.receipt("1", "wrong-currency", expected=409)["error"], "currency_disabled_or_unknown")
         PurchaseOrder.objects.filter(pk=self.po["id"]).update(currency="AED")
         draft = self.receipt("1", "void-race")
         barrier = Barrier(2)
