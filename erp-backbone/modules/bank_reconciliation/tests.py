@@ -11,7 +11,7 @@ from accounting.services import posted_entry
 from backbone.models import Assignment, AuditEvent, ModuleState, Role, Site
 from expenses.models import ExpenseClaim, Settlement
 from hr.models import Employee
-from .models import BankStatement, ClearedLine
+from .models import BankStatement, BankStatementLine, ClearedLine
 
 class BankTests(TestCase):
     def setUp(self):
@@ -216,3 +216,31 @@ class BankTests(TestCase):
         statement = BankStatement.objects.get(pk=self.state["id"])
         self.assertEqual(statement.revision, self.state["revision"])
         self.assertEqual(statement.lines.get().pk, line)
+
+    def test_sprint2_unmatch_allows_clean_rematch_and_blocks_double_unmatch(self):
+        self.statement("5")
+        b = self.bankline(5)
+        g = self.gl(5).pk
+        self.act("start")
+        self.act("match", 201, bank_ids=[b], gl_ids=[g])
+        match_id = BankStatementLine.objects.get(pk=b).match_id
+        self.act("unmatch", 201, match_id=match_id)
+        self.assertIsNone(BankStatementLine.objects.get(pk=b).match_id)
+        self.act("unmatch", 409, match_id=match_id)
+        self.act("match", 201, bank_ids=[b], gl_ids=[g])
+        self.assertEqual(ClearedLine.objects.filter(line=g).count(), 1)
+
+    def test_sprint2_rounding_adjustment_outside_tolerance_rejected(self):
+        self.statement("10.50")
+        b = self.bankline("10.50")
+        g = self.gl("10.00").pk
+        self.act("start")
+        self.act("adjust", 409, kind="rounding", line_id=b, gl_ids=[g])
+        self.assertFalse(Entry.objects.filter(kind="bank_adj").exists())
+
+    def test_sprint2_close_rejected_with_uncleared_lines(self):
+        self.statement("5")
+        self.bankline(5)
+        self.act("start")
+        self.act("close", 409)
+        self.assertEqual(BankStatement.objects.get(pk=self.state["id"]).status, "in_progress")

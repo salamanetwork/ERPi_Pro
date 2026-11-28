@@ -138,7 +138,7 @@ def request_exception(order, user, data):
 
 
 def decide(order, user, settings, data):
-    row = get(order.exceptions.select_related("material__item","original__movement","original__material__item"),
+    row = get(order.exceptions.select_for_update(of=("self",)).select_related("material__item","original__movement","original__material__item"),
               identifier(data.get("exception_id"), "exception_id"))
     if row.reporter_id == user.pk:
         raise Problem("mfg_separate_reviewer", 403)

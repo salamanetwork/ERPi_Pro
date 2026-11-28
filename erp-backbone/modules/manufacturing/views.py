@@ -237,7 +237,7 @@ def work(request, pk, operation=None):
             production.receive(locked,user,data)
         elif operation=="undo-receipt":
             reason = string(data,"reason",500)
-            batch = get(locked.batches.filter(movement__isnull=True),identifier(data.get("batch_id"),"batch_id"))
+            batch = get(locked.batches.select_for_update().filter(movement__isnull=True),identifier(data.get("batch_id"),"batch_id"))
             batch.delete()
         elif operation=="close":
             reason = production.close(locked,user,settings,data)

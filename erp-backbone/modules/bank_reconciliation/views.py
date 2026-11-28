@@ -224,8 +224,8 @@ def transition(request,pk,action):
             group=engine.match(s,engine.id_list(data,"bank_ids"),engine.id_list(data,"gl_ids"),user)
             target+=f"/match/{group.pk}"
         elif action=="unmatch":
-            group=BankMatch.objects.filter(statement=s,pk=identifier(data.get("match_id"),"match_id")).first()
-            if not group or not s.lines.filter(match=group).exists():
+            group=BankMatch.objects.select_for_update().filter(statement=s,pk=identifier(data.get("match_id"),"match_id")).first()
+            if not group or not s.lines.select_for_update().filter(match=group).exists():
                 raise Problem("line_unavailable",409)
             s.lines.filter(match=group).update(match=None)
             ClearedLine.objects.filter(match=group).delete()

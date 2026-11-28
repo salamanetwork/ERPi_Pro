@@ -370,3 +370,70 @@ class ManufacturingConcurrencyTests(SupplyFixture, TransactionTestCase):
             self.assertEqual(sorted(pool.map(run,released)),[201,409])
         self.assertEqual(Position.objects.get(item=self.item,location=self.home).quantity,0)
         self.assertEqual(Line.objects.filter(entry__kind="mfg_issue",account__code="INV-WIP").count(),1)
+
+    def test_sprint2_over_issue_without_approved_exception_rejected(self):
+        with connections["default"].schema_editor() as editor:
+            for version in ("0002_default_ledger", "0012_manufacturing_accounts"):
+                import_module("accounting.migrations." + version).seed(apps, editor)
+        ModuleState.objects.create(module_id="manufacturing", enabled=True)
+        self.activate()
+        finished = Item.objects.create(code="S2-FIN1", name="S2 Finished 1", base_unit=self.item.base_unit)
+        output = self.location(self.source, "S2OUT1")
+        bill = self.post("manufacturing/boms", {"site_id": self.source.pk, "item_id": finished.pk, "quantity": "1",
+                         "effective": self.day, "components": [{"item_id": self.item.pk, "quantity": "2"}]}, "s2-bom1").json()
+        self.post(f"manufacturing/boms/{bill['id']}", {"action": "release", "revision": bill["revision"]}, "s2-rel-bom1")
+        draft = self.post("manufacturing/orders", {"site_id": self.source.pk, "item_id": finished.pk, "source_id": self.home.pk,
+                          "destination_id": output.pk, "quantity": "1", "due": self.day}, "s2-ord1").json()
+        rel = self.post(f"manufacturing/orders/{draft['id']}/release", {"revision": draft["revision"]}, "s2-rel-ord1").json()
+        self.seed("5")
+        res = self.post(f"manufacturing/orders/{rel['id']}/issue",
+                        {"revision": rel["revision"], "quantity": "3", "material_id": rel["materials"][0]["id"]}, "s2-over-issue")
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.json()["error"], "mfg_approval_required")
+
+    def test_sprint2_self_review_of_exception_rejected(self):
+        with connections["default"].schema_editor() as editor:
+            for version in ("0002_default_ledger", "0012_manufacturing_accounts"):
+                import_module("accounting.migrations." + version).seed(apps, editor)
+        ModuleState.objects.create(module_id="manufacturing", enabled=True)
+        self.activate()
+        finished = Item.objects.create(code="S2-FIN2", name="S2 Finished 2", base_unit=self.item.base_unit)
+        output = self.location(self.source, "S2OUT2")
+        bill = self.post("manufacturing/boms", {"site_id": self.source.pk, "item_id": finished.pk, "quantity": "1",
+                         "effective": self.day, "components": [{"item_id": self.item.pk, "quantity": "1"}]}, "s2-bom2").json()
+        self.post(f"manufacturing/boms/{bill['id']}", {"action": "release", "revision": bill["revision"]}, "s2-rel-bom2")
+        draft = self.post("manufacturing/orders", {"site_id": self.source.pk, "item_id": finished.pk, "source_id": self.home.pk,
+                          "destination_id": output.pk, "quantity": "1", "due": self.day}, "s2-ord2").json()
+        rel = self.post(f"manufacturing/orders/{draft['id']}/release", {"revision": draft["revision"]}, "s2-rel-ord2").json()
+        rep = self.post(f"manufacturing/orders/{rel['id']}/report",
+                        {"revision": rel["revision"], "kind": "extra", "quantity": "2",
+                         "material_id": rel["materials"][0]["id"], "reason": "Extra needed"}, "s2-rep2").json()
+        from manufacturing.models import ExceptionRequest
+        exc_id = ExceptionRequest.objects.get(order_id=rel["id"]).pk
+        dec = self.post(f"manufacturing/orders/{rel['id']}/decide",
+                        {"revision": rep["revision"], "exception_id": exc_id, "decision": "approve", "reason": "Self"}, "s2-dec2")
+        self.assertEqual(dec.status_code, 403)
+        self.assertEqual(dec.json()["error"], "mfg_separate_reviewer")
+
+    def test_sprint2_close_blocked_with_pending_exception_or_short_material(self):
+        with connections["default"].schema_editor() as editor:
+            for version in ("0002_default_ledger", "0012_manufacturing_accounts"):
+                import_module("accounting.migrations." + version).seed(apps, editor)
+        ModuleState.objects.create(module_id="manufacturing", enabled=True)
+        self.activate()
+        finished = Item.objects.create(code="S2-FIN3", name="S2 Finished 3", base_unit=self.item.base_unit)
+        output = self.location(self.source, "S2OUT3")
+        bill = self.post("manufacturing/boms", {"site_id": self.source.pk, "item_id": finished.pk, "quantity": "1",
+                         "effective": self.day, "components": [{"item_id": self.item.pk, "quantity": "2"}]}, "s2-bom3").json()
+        self.post(f"manufacturing/boms/{bill['id']}", {"action": "release", "revision": bill["revision"]}, "s2-rel-bom3")
+        draft = self.post("manufacturing/orders", {"site_id": self.source.pk, "item_id": finished.pk, "source_id": self.home.pk,
+                          "destination_id": output.pk, "quantity": "1", "due": self.day}, "s2-ord3").json()
+        rel = self.post(f"manufacturing/orders/{draft['id']}/release", {"revision": draft["revision"]}, "s2-rel-ord3").json()
+        self.seed("2")
+        iss = self.post(f"manufacturing/orders/{rel['id']}/issue",
+                        {"revision": rel["revision"], "quantity": "1", "material_id": rel["materials"][0]["id"]}, "s2-iss3").json()
+        rec = self.post(f"manufacturing/orders/{rel['id']}/receive",
+                        {"revision": iss["revision"], "quantity": "1"}, "s2-rec3").json()
+        cls = self.post(f"manufacturing/orders/{rel['id']}/close", {"revision": rec["revision"]}, "s2-cls3")
+        self.assertEqual(cls.status_code, 409)
+        self.assertEqual(cls.json()["error"], "mfg_material_short")

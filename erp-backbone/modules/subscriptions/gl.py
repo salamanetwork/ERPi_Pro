@@ -127,6 +127,8 @@ def synchronize(cycle, schedule, doc, mapping, cutoff, preview=None, created=Non
 
 @transaction.atomic
 def sync(pk, cutoff=None, *, preview=None, created=None):
+    from accounting.services import ledger_lock
+    ledger_lock()
     invoice_id = Cycle.objects.values_list('invoice_id',flat=True).get(pk=pk)
     doc = Invoice.objects.select_for_update().get(pk=invoice_id) if invoice_id else None
     cycle = Cycle.objects.select_for_update().get(pk=pk)

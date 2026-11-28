@@ -126,3 +126,34 @@ class ExpenseTests(TestCase):
         result=self.client.get("/api/expenses/settlements?q=TRX").json()
         self.assertEqual(result["results"][0]["entry_id"],Settlement.objects.get().entry_id)
         self.assertEqual(self.client.get("/api/workspace/dashboard/blocks").json()["widgets"]["expense-due"]["amount"],"101.00")
+
+    def test_sprint2_cannot_delete_line_with_attached_receipt(self):
+        row = self.draft()
+        line_id = row["lines"][0]["id"]
+        path = f"{self.url}/lines/{line_id}/receipt"
+        pdf = b"%PDF-1.4\nbody\n%%EOF"
+        res = self.client.post(path, dict(revision="1", file=SimpleUploadedFile("proof.pdf", pdf)), HTTP_IDEMPOTENCY_KEY="s2-proof")
+        self.assertEqual(res.status_code, 201)
+        patch_payload = dict(
+            revision=2,
+            site_id=self.site.id,
+            employee_id=self.employee.id,
+            currency="AED",
+            method="out_of_pocket",
+            lines=[dict(category="meals", description="Replacement line", date=str(self.day), net="50.00")],
+        )
+        res_patch = self.client.patch(self.url, patch_payload, content_type="application/json", HTTP_IDEMPOTENCY_KEY="s2-del-receipt")
+        self.assertEqual(res_patch.status_code, 409)
+        self.assertEqual(res_patch.json()["error"], "receipt_attached")
+
+    def test_sprint2_reimburse_exceeding_balance_due_rejected(self):
+        self.approved("out_of_pocket")
+        self.post(self.url + "/post", dict(revision=3, posting_date=str(self.day)))
+        self.post(self.url + "/reimburse", dict(revision=4, posting_date=str(self.day), amount="106.00", reference="OVER"), status=400)
+
+    def test_sprint2_duplicate_submit_idempotency_preserves_state(self):
+        self.draft()
+        first = self.post(self.url + "/submit", dict(revision=1), "s2-sub")
+        second = self.post(self.url + "/submit", dict(revision=1), "s2-sub", 200)
+        self.assertEqual(first["status"], "submitted")
+        self.assertEqual(second["revision"], first["revision"])

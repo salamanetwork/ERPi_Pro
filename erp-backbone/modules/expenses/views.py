@@ -124,7 +124,7 @@ def write_claim(user,data,row=None):
     lines=data.get("lines")
     if not isinstance(lines,list) or not 1<=len(lines)<=100:raise Problem("invalid_lines",field="lines")
     row=row or ExpenseClaim(creator=user,employee=employee,site_id=site)
-    old={x.pk:x for x in row.lines.all()} if row.pk else {}
+    old={x.pk:x for x in row.lines.select_for_update().all()} if row.pk else {}
     prepared=[]
     for i,line in enumerate(lines):
         prefix=f"lines.{i}."

@@ -167,3 +167,21 @@ class RevenueTests(TestCase):
         self.assertTrue(Posting.objects.filter(key=f'gl:sub_inv:{self.c.invoice_id}').exists())
         dispatch()
         self.assertEqual(Posting.objects.count(),1)
+
+    def test_sprint2_bill_idempotency_returns_same_cycle(self):
+        self.billclock.return_value = self.c.end
+        c1 = engine.bill(self.contract.pk, self.c.end)
+        c2 = engine.bill(self.contract.pk, self.c.end)
+        self.assertEqual(c1.pk, c2.pk)
+
+    def test_sprint2_full_cycle_recognition_completes_cleanly(self):
+        sched = self.sync(30)
+        self.assertTrue(sched.complete)
+        self.assertEqual(sched.warning, '')
+        self.assertEqual(self.balance('deferred'), 0)
+
+    def test_sprint2_sync_idempotency_no_duplicate_entries(self):
+        self.sync(5)
+        count_before = Posting.objects.count()
+        self.sync(5)
+        self.assertEqual(Posting.objects.count(), count_before)

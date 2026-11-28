@@ -48,7 +48,9 @@ def change_plan(contract, version, day):
 
 @transaction.atomic
 def bill(pk, expected, actor=None):
+    from accounting.services import ledger_lock
     from backbone.models import Site
+    ledger_lock()
     site_id=Contract.objects.values_list('site_id',flat=True).get(pk=pk)
     if not Site.objects.select_for_update().filter(pk=site_id,active=True).exists():
         raise Problem('inactive_site',409)
