@@ -176,13 +176,7 @@ class ExpenseMultiCurrencyModelTests(TestCase):
 # --- v2.13.0-alpha.1 integration tests ---
 class ExpenseFXIntegrationTests(ExpenseTests):
     def test_foreign_currency_claim_posting_and_partial_reimbursement(self):
-        from accounting.models import Account
-        ledger = Ledger.objects.get(pk=1)
-        Account.objects.get_or_create(
-            code="FX-LOSS",
-            ledger=ledger,
-            defaults=dict(name="Realized FX Loss", kind="expense", detail=True, active=True),
-        )
+
         row = self.post(
             self.root,
             dict(
@@ -230,3 +224,51 @@ class ExpenseFXIntegrationTests(ExpenseTests):
         settlement = Settlement.objects.get(claim_id=row["id"], reference="FX-PAY-01")
         self.assertEqual(settlement.exchange_rate, Decimal("3.68000000"))
         self.assertEqual(settlement.base_amount, Decimal("147.20"))
+
+    def test_fresh_tenant_settles_fx_expense(self):
+        from accounting.models import Account
+        ledger = Ledger.objects.get(pk=1)
+        self.assertTrue(Account.objects.filter(ledger=ledger, code="FX-GAIN", active=True).exists())
+        self.assertTrue(Account.objects.filter(ledger=ledger, code="FX-LOSS", active=True).exists())
+
+        row = self.post(
+            self.root,
+            dict(
+                employee_id=self.employee.pk,
+                site_id=self.site.pk,
+                method="out_of_pocket",
+                currency="USD",
+                exchange_rate="3.67250000",
+                lines=[
+                    dict(
+                        category="meals",
+                        date=str(self.day),
+                        description="Client dinner",
+                        net="50.00",
+                        tax="0.00",
+                        recoverable=False,
+                    )
+                ],
+            ),
+        )
+        url = f"{self.root}/{row['id']}"
+        self.post(url + "/submit", {"revision": 1})
+        self.client.force_login(self.finance)
+        self.post(url + "/approve", {"revision": 2})
+        self.post(url + "/post", {"revision": 3, "posting_date": str(self.day)})
+        paid = self.post(
+            url + "/reimburse",
+            dict(
+                revision=4,
+                posting_date=str(self.day),
+                reference="FX-SEED-01",
+                amount="50.00",
+                exchange_rate="3.68250000",
+            ),
+        )
+        self.assertEqual(paid["status"], "reimbursed")
+        settlement = Settlement.objects.get(claim_id=row["id"], reference="FX-SEED-01")
+        self.assertEqual(
+            dict(settlement.entry.lines.values_list("account__code", "amount")),
+            {"EMP-PAY": Decimal("183.62"), "1100": Decimal("-184.12"), "FX-LOSS": Decimal("0.50")},
+        )

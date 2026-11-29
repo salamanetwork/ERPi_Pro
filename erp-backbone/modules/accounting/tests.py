@@ -324,3 +324,14 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
                 currency="USD", exchange_rate=rate,
             )
         self.assertEqual(unbal_ctx.exception.code, "finance_unbalanced")
+
+
+    def test_new_ledger_auto_seeds_fx_accounts(self):
+        from accounting.models import Ledger
+        new_ledger = Ledger.objects.create(pk=99, currency="USD")
+        self.assertTrue(
+            Account.objects.filter(ledger=new_ledger, code="FX-GAIN", kind="revenue", detail=True, active=True).exists()
+        )
+        self.assertTrue(
+            Account.objects.filter(ledger=new_ledger, code="FX-LOSS", kind="expense", detail=True, active=True).exists()
+        )

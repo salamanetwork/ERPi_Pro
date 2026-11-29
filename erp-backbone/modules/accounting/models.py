@@ -303,3 +303,33 @@ class BudgetMonth(models.Model):
             models.CheckConstraint(condition=models.Q(month__gte=1, month__lte=12, amount__gte=0),
                                    name="budget_valid_month_amount"),
         ]
+
+
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+
+
+@receiver(post_save, sender=Ledger)
+def ensure_ledger_fx_accounts(sender, instance, created, **kwargs):
+    if not created:
+        return
+    Account.objects.get_or_create(
+        ledger=instance,
+        code="FX-GAIN",
+        defaults={
+            "name": "Realized FX Gain",
+            "kind": "revenue",
+            "detail": True,
+            "active": True,
+        },
+    )
+    Account.objects.get_or_create(
+        ledger=instance,
+        code="FX-LOSS",
+        defaults={
+            "name": "Realized FX Loss",
+            "kind": "expense",
+            "detail": True,
+            "active": True,
+        },
+    )

@@ -105,8 +105,19 @@ def statements(request):
 
 
 def serialize_line(x):
-    return dict(id=x.pk,date=str(x.date),description=x.description,reference=x.reference,amount=format(x.amount,".2f"),
-                running_balance=None if x.running_balance is None else str(x.running_balance),match_id=x.match_id)
+    rate = getattr(x, "exchange_rate", None)
+    base = getattr(x, "base_amount", None)
+    return dict(
+        id=x.pk,
+        date=str(x.date),
+        description=x.description,
+        reference=x.reference,
+        amount=format(x.amount, ".2f"),
+        exchange_rate=None if rate is None else format(rate, ".8f"),
+        base_amount=None if base is None else format(base, ".2f"),
+        running_balance=None if x.running_balance is None else str(x.running_balance),
+        match_id=x.match_id,
+    )
 
 
 @endpoint("GET",module=MODULE)

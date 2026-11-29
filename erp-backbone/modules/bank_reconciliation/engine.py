@@ -80,7 +80,8 @@ def csv_rows(content, mapping):
             raise Problem("invalid_csv_header")
         if mapping is None:
             return columns, []
-        if not isinstance(mapping,dict) or any(v not in columns for v in mapping.values()):
+        allowed_keys = {"date","description","reference","amount","debit","credit","running_balance","exchange_rate"}
+        if not isinstance(mapping,dict) or not set(mapping.keys()) <= allowed_keys or any(v not in columns for v in mapping.values()):
             raise Problem("invalid_column_mapping")
         if not {"date","description"} <= mapping.keys() or not (("amount" in mapping) ^ bool({"debit","credit"} & mapping.keys())):
             raise Problem("invalid_column_mapping")

@@ -206,6 +206,29 @@ class BankTests(TestCase):
         self.assertEqual(response.json()["error"], "running_balance_mismatch")
         self.assertFalse(BankStatement.objects.get(pk=self.state["id"]).lines.exists())
 
+
+    def test_csv_import_with_exchange_rate_column(self):
+        self.statement()
+        raw = (
+            b"Day,Narration,Amount,FXRate\n"
+            b"2026-11-01,USD Wire Transfer,100.00,3.6725\n"
+            b"2026-11-02,Local Fee,-10.00,1.0000\n"
+        )
+        mapping = dict(date="Day", description="Narration", amount="Amount", exchange_rate="FXRate")
+        prev = self.upload_csv(raw, mapping, action="preview")
+        self.assertEqual(prev.status_code, 200)
+        self.assertEqual(prev.json()["preview"][0]["base_amount"], "367.25")
+        self.assertEqual(prev.json()["preview"][0]["exchange_rate"], "3.67250000")
+
+        res = self.upload_csv(raw, mapping, action="import_csv", filename="fx_stmt.csv")
+        self.assertEqual(res.status_code, 201)
+        lines = list(BankStatementLine.objects.filter(statement_id=self.state["id"]).order_by("id"))
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0].exchange_rate, Decimal("3.67250000"))
+        self.assertEqual(lines[0].base_amount, Decimal("367.25"))
+        self.assertEqual(lines[1].exchange_rate, Decimal("1.00000000"))
+        self.assertEqual(lines[1].base_amount, Decimal("-10.00"))
+
     def test_csv_invalid_mapping_preserves_revision_and_existing_lines(self):
         self.statement()
         line = self.bankline(5)
