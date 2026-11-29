@@ -6,53 +6,53 @@ import { api, ApiError, allows, type CompanyBrand, type Module, type ModuleView,
 import { SUPPORTED_LOCALES, currentLocaleMeta, getLocaleDir, isRtl, locale, localizedText, message, t } from './i18n'
 import { setSystemNoticeMode, syncNoticeUser, systemNoticeMode } from './notificationPreferences'
 import WorkspacePage from './WorkspacePage.vue'
-import ProfilePage from './ProfilePage.vue'
 import SidebarNavigation from './SidebarNavigation.vue'
-import ModuleCatalog from './ModuleCatalog.vue'
-import TrainingCenter from './TrainingCenter.vue'
-import GatewayPage from './GatewayPage.vue'
-import SecurityHealth from './SecurityHealth.vue'
 import AppFooter from './AppFooter.vue'
 import PanelResizer from './PanelResizer.vue'
-import CompanyProfilePage from './CompanyProfilePage.vue'
-import TrashRestorePage from './TrashRestorePage.vue'
-import NavigationSettings from './NavigationSettings.vue'
 import { visibleScreen } from './navigation'
-import SitesPage from './SitesPage.vue'
-import AssetDetailPage from './AssetDetailPage.vue'
-import ModuleVisibilityPage from './ModuleVisibilityPage.vue'
-import AssetsPage from './AssetsPage.vue'
-import OrdersPage from './OrdersPage.vue'
-import PurchasePage from './PurchasePage.vue'
-import PurchaseOrderPage from './PurchaseOrderPage.vue'
-import DirectoryPage from './DirectoryPage.vue'
-import OffboardingPage from './OffboardingPage.vue'
-import EmployeeNumbering from './EmployeeNumbering.vue'
-import PurchaseTemplatesPage from './PurchaseTemplatesPage.vue'
-import DelegationsPage from './DelegationsPage.vue'
-import ApprovalTemplatesPage from './ApprovalTemplatesPage.vue'
-import UsersPage from './UsersPage.vue'
-import AccessPage from './AccessPage.vue'
-import PageGuidance from './PageGuidance.vue'
-import AuditPage from './AuditPage.vue'
-import SalesPage from './SalesPage.vue'
-import MaintenancePage from './MaintenancePage.vue'
-import BudgetingPage from './BudgetingPage.vue'
-import ReportsPage from './ReportsPage.vue'
-import PayablesPage from './PayablesPage.vue'
-import AccountingPage from './AccountingPage.vue'
-import InventoryPage from './InventoryPage.vue'
-import SearchPage from './SearchPage.vue'
 import CommandPalette from './CommandPalette.vue'
 import UnifiedNoticeHost from './UnifiedNoticeHost.vue'
 import { notify } from './useUnifiedNotice'
-import HrPage from './HrPage.vue'
-import AttendancePage from './AttendancePage.vue'
-import NotificationsPage from './NotificationsPage.vue'
-import DataImportPage from './DataImportPage.vue'
-import InboxPage from './InboxPage.vue'
-import DocumentSettingsPage from './DocumentSettingsPage.vue'
 
+const ProfilePage = defineAsyncComponent(() => import('./ProfilePage.vue'))
+const ModuleCatalog = defineAsyncComponent(() => import('./ModuleCatalog.vue'))
+const TrainingCenter = defineAsyncComponent(() => import('./TrainingCenter.vue'))
+const GatewayPage = defineAsyncComponent(() => import('./GatewayPage.vue'))
+const SecurityHealth = defineAsyncComponent(() => import('./SecurityHealth.vue'))
+const CompanyProfilePage = defineAsyncComponent(() => import('./CompanyProfilePage.vue'))
+const TrashRestorePage = defineAsyncComponent(() => import('./TrashRestorePage.vue'))
+const NavigationSettings = defineAsyncComponent(() => import('./NavigationSettings.vue'))
+const SitesPage = defineAsyncComponent(() => import('./SitesPage.vue'))
+const AssetDetailPage = defineAsyncComponent(() => import('./AssetDetailPage.vue'))
+const ModuleVisibilityPage = defineAsyncComponent(() => import('./ModuleVisibilityPage.vue'))
+const AssetsPage = defineAsyncComponent(() => import('./AssetsPage.vue'))
+const OrdersPage = defineAsyncComponent(() => import('./OrdersPage.vue'))
+const PurchasePage = defineAsyncComponent(() => import('./PurchasePage.vue'))
+const PurchaseOrderPage = defineAsyncComponent(() => import('./PurchaseOrderPage.vue'))
+const DirectoryPage = defineAsyncComponent(() => import('./DirectoryPage.vue'))
+const OffboardingPage = defineAsyncComponent(() => import('./OffboardingPage.vue'))
+const EmployeeNumbering = defineAsyncComponent(() => import('./EmployeeNumbering.vue'))
+const PurchaseTemplatesPage = defineAsyncComponent(() => import('./PurchaseTemplatesPage.vue'))
+const DelegationsPage = defineAsyncComponent(() => import('./DelegationsPage.vue'))
+const ApprovalTemplatesPage = defineAsyncComponent(() => import('./ApprovalTemplatesPage.vue'))
+const UsersPage = defineAsyncComponent(() => import('./UsersPage.vue'))
+const AccessPage = defineAsyncComponent(() => import('./AccessPage.vue'))
+const PageGuidance = defineAsyncComponent(() => import('./PageGuidance.vue'))
+const AuditPage = defineAsyncComponent(() => import('./AuditPage.vue'))
+const SalesPage = defineAsyncComponent(() => import('./SalesPage.vue'))
+const MaintenancePage = defineAsyncComponent(() => import('./MaintenancePage.vue'))
+const BudgetingPage = defineAsyncComponent(() => import('./BudgetingPage.vue'))
+const ReportsPage = defineAsyncComponent(() => import('./ReportsPage.vue'))
+const PayablesPage = defineAsyncComponent(() => import('./PayablesPage.vue'))
+const AccountingPage = defineAsyncComponent(() => import('./AccountingPage.vue'))
+const InventoryPage = defineAsyncComponent(() => import('./InventoryPage.vue'))
+const SearchPage = defineAsyncComponent(() => import('./SearchPage.vue'))
+const HrPage = defineAsyncComponent(() => import('./HrPage.vue'))
+const AttendancePage = defineAsyncComponent(() => import('./AttendancePage.vue'))
+const NotificationsPage = defineAsyncComponent(() => import('./NotificationsPage.vue'))
+const DataImportPage = defineAsyncComponent(() => import('./DataImportPage.vue'))
+const InboxPage = defineAsyncComponent(() => import('./InboxPage.vue'))
+const DocumentSettingsPage = defineAsyncComponent(() => import('./DocumentSettingsPage.vue'))
 const SupplyPage = defineAsyncComponent(() => import('./SupplyPage.vue'))
 const CrmPage = defineAsyncComponent(() => import('./CrmPage.vue'))
 const AttendanceCorrections = defineAsyncComponent(() => import('./AttendanceCorrections.vue'))

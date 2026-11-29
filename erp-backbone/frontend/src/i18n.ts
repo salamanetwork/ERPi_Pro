@@ -17,16 +17,32 @@ export const FALLBACK_LOCALE: string = localeManifest.fallback || 'en'
 
 const localeMap = new Map<string, LocaleMeta>(SUPPORTED_LOCALES.map(item => [item.code, item]))
 
-const rawBundles = import.meta.glob('./locales/*.json', { eager: true }) as Record<string, { default: Record<string, string> }>
-const messages: Record<string, Record<string, string>> = {}
-for (const [path, mod] of Object.entries(rawBundles)) {
-  const match = path.match(/\/([^/]+)\.json$/)
-  if (match) messages[match[1]] = mod.default || {}
+import enMessages from './locales/en.json'
+import { reactive, watch } from 'vue'
+
+const lazyBundles = import.meta.glob(['./locales/*.json', '!./locales/en.json']) as Record<string, () => Promise<{ default: Record<string, string> }>>
+const messages = reactive<Record<string, Record<string, string>>>({ en: enMessages })
+const pendingLocales = new Map<string, Promise<void>>()
+
+export function ensureLocaleLoaded(code: string): Promise<void> {
+  if (!code || messages[code]) return Promise.resolve()
+  const existing = pendingLocales.get(code)
+  if (existing) return existing
+  const loader = lazyBundles[`./locales/${code}.json`]
+  if (!loader) return Promise.resolve()
+  const task = loader().then(mod => {
+    messages[code] = mod.default || {}
+  }).finally(() => {
+    pendingLocales.delete(code)
+  })
+  pendingLocales.set(code, task)
+  return task
 }
 
 const errors: Record<string, string> = errorMessages
 
 export const locale = ref<Language>(DEFAULT_LOCALE)
+watch(locale, code => { void ensureLocaleLoaded(code) }, { immediate: true })
 
 export const currentLocaleMeta = computed<LocaleMeta>(() =>
   localeMap.get(locale.value) ?? localeMap.get(FALLBACK_LOCALE) ?? { code: 'en', name: 'English', dir: 'ltr', numberLocale: 'en-US' }
