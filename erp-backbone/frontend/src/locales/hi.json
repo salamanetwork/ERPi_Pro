@@ -1986,5 +1986,6 @@
   "waiting": "प्रतीक्षा कर रहे हैं",
   "weeks": "सप्ताह",
   "zero": "शून्य",
-  "{field} is required.": "{field} आवश्यक है."
+  "{field} is required.": "{field} आवश्यक है.",
+  "Exchange rate": "विनिमय दर"
 }

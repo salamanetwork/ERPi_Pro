@@ -349,6 +349,63 @@ def revalue_period_fx(ledger, period, as_of_date, actor, dry_run=False):
             values.append((fx_unrealized, diff, inv.site_id, None, ZERO))
             values.append((ap_control, -diff, inv.site_id, None, ZERO))
 
+    from sales.models import Document as SalesDocument
+
+    open_ar = (
+        SalesDocument.objects.select_for_update(of=("self",))
+        .filter(
+            kind="invoice",
+            postingevent__posting__state="posted",
+            postingevent__posting__entry__date__lte=as_of_date,
+        )
+        .exclude(currency=ledger.currency)
+        .select_related("postingevent__posting__entry__rule")
+        .order_by("site_id", "currency", "pk")
+    )
+    for ar_inv in open_ar:
+        settled_tx = ZERO
+        for adj in SalesDocument.objects.filter(
+            customer_id=ar_inv.customer_id,
+            site_id=ar_inv.site_id,
+            kind__in=("credit", "receipt"),
+            postingevent__posting__state="posted",
+            postingevent__posting__entry__date__lte=as_of_date,
+        ):
+            if adj.kind == "credit" and adj.source_id == ar_inv.pk:
+                settled_tx += adj.amount
+            elif adj.kind == "receipt":
+                settled_tx += sum(
+                    (Decimal(line["amount"]) for line in adj.lines if int(line["invoice_id"]) == ar_inv.pk),
+                    ZERO,
+                )
+        open_tx = ar_inv.amount - settled_tx
+        if open_tx <= ZERO:
+            continue
+        carrying_base = convert_to_base(open_tx, ar_inv.exchange_rate or Decimal("1"))
+        closing_rate = resolve_rate(ledger, ar_inv.currency, as_of_date, rate_type=ExchangeRate.RateType.CLOSING)
+        revalued_base = convert_to_base(open_tx, closing_rate)
+        # For AR asset: positive diff => asset increased in functional currency => unrealized FX gain
+        diff = revalued_base - carrying_base
+        items.append({
+            "kind": "ar",
+            "invoice_id": ar_inv.pk,
+            "number": ar_inv.number,
+            "site_id": ar_inv.site_id,
+            "currency": ar_inv.currency,
+            "open_tx_amount": str(open_tx),
+            "carrying_base_amount": str(carrying_base),
+            "closing_rate": str(closing_rate),
+            "revalued_base_amount": str(revalued_base),
+            "unrealized_fx_diff": str(diff),
+        })
+        if diff:
+            ar_rule = getattr(ar_inv.postingevent.posting.entry, "rule", None)
+            ar_account = ar_rule.offset if ar_rule and ar_rule.offset_id else control(ledger, "AR-CONTROL", "asset")
+            if fx_unrealized is None:
+                fx_unrealized = control(ledger, "FX-UNREALIZED", "expense")
+            values.append((ar_account, diff, ar_inv.site_id, None, ZERO))
+            values.append((fx_unrealized, -diff, ar_inv.site_id, None, ZERO))
+
     total_diff = sum((Decimal(item["unrealized_fx_diff"]) for item in items), ZERO)
     entry_id = None
     entry_number = None

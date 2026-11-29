@@ -1986,5 +1986,6 @@
   "waiting": "waiting",
   "weeks": "weeks",
   "zero": "zero",
-  "{field} is required.": "{field} is required."
+  "{field} is required.": "{field} is required.",
+  "Exchange rate": "Exchange rate"
 }

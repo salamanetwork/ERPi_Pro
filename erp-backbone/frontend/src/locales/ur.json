@@ -1986,5 +1986,6 @@
   "waiting": "انتظار",
   "weeks": "ہفتے",
   "zero": "صفر",
-  "{field} is required.": "{field} درکار ہے۔"
+  "{field} is required.": "{field} درکار ہے۔",
+  "Exchange rate": "شرح تبادلہ"
 }

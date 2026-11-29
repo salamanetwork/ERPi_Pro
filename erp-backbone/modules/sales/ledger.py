@@ -3,7 +3,8 @@ from decimal import Decimal
 from django.db import transaction
 
 from accounting.models import Posting, Reference
-from accounting.services import period_for, posted_entry, rule_for
+from accounting.payables import ZERO, control
+from accounting.services import convert_to_base, period_for, posted_entry, rule_for
 from backbone.http import Problem
 
 
@@ -23,27 +24,70 @@ def cost_on_source(doc):
 
 def sales_lines(ledger, doc):
     rule = rule_for(ledger, "sales_" + doc.kind, doc.date)
-    amount = doc.amount
+    tx_amount = doc.amount
+    rate = doc.exchange_rate or Decimal("1")
+    is_fx = doc.currency != ledger.currency
+    base_amount = convert_to_base(tx_amount, rate) if is_fx else tx_amount
+    tx_val = tx_amount if is_fx else ZERO
+
     if doc.kind == "delivery":
         stock = rule_for(ledger, "receipt", doc.date).inventory
         cost = sum((Decimal(line["cost"]) for line in doc.lines), Decimal(0))
-        return rule, [(rule.offset, amount), (rule.revenue, -amount), (rule.variance, cost), (stock, -cost)]
+        return rule, [
+            (rule.offset, base_amount, tx_val),
+            (rule.revenue, -base_amount, -tx_val),
+            (rule.variance, cost, ZERO),
+            (stock, -cost, ZERO),
+        ]
+
     original = originating_rule(doc.source) if doc.source_id else None
     if doc.kind == "invoice":
-        return rule, [(rule.offset, amount), (original.offset, -amount)]
+        source_rate = doc.source.exchange_rate or Decimal("1")
+        base_source = convert_to_base(tx_amount, source_rate) if is_fx else tx_amount
+        lines = [
+            (rule.offset, base_amount, tx_val),
+            (original.offset, -base_source, -tx_val),
+        ]
+        fx_diff = base_amount - base_source
+        if fx_diff:
+            fx_realized = control(ledger, "FX-REALIZED", "expense")
+            lines.append((fx_realized, -fx_diff, ZERO))
+        return rule, lines
+
     if doc.kind == "receipt":
-        return rule, [(rule.inventory, amount), *[
-            (originating_rule(doc.allocations[int(line["invoice_id"])]).offset, -Decimal(line["amount"]))
-            for line in doc.lines]]
+        lines = [(rule.inventory, base_amount, tx_val)]
+        total_alloc_base = ZERO
+        for line in doc.lines:
+            inv = doc.allocations[int(line["invoice_id"])]
+            alloc_tx = Decimal(line["amount"])
+            alloc_base = convert_to_base(alloc_tx, inv.exchange_rate or Decimal("1")) if is_fx else alloc_tx
+            alloc_tx_signed = -alloc_tx if is_fx else ZERO
+            lines.append((originating_rule(inv).offset, -alloc_base, alloc_tx_signed))
+            total_alloc_base += alloc_base
+        fx_diff = base_amount - total_alloc_base
+        if fx_diff:
+            fx_realized = control(ledger, "FX-REALIZED", "expense")
+            lines.append((fx_realized, -fx_diff, ZERO))
+        return rule, lines
+
     if doc.kind == "credit":
         delivery = originating_rule(doc.source.source if doc.source.source_id else doc.source)
-        return rule, [(delivery.revenue, amount), (original.offset, -amount)]
+        return rule, [
+            (delivery.revenue, base_amount, tx_val),
+            (original.offset, -base_amount, -tx_val),
+        ]
+
     shipped = doc.source.source.source if doc.source.kind == "credit" else doc.source
     original = originating_rule(shipped)
     stock = (shipped.postingevent.posting.entry.lines.get(amount__lt=0, account__kind="asset").account
              if cost_on_source(shipped) else original.inventory)
     cost = sum((Decimal(line["cost"]) for line in doc.lines), Decimal(0))
-    return rule, [(stock, cost), (original.variance, -cost), (original.revenue, amount), (original.offset, -amount)]
+    return rule, [
+        (stock, cost, ZERO),
+        (original.variance, -cost, ZERO),
+        (original.revenue, base_amount, tx_val),
+        (original.offset, -base_amount, -tx_val),
+    ]
 
 
 def process_sales(row, actor, override, note):
@@ -69,16 +113,22 @@ def process_sales(row, actor, override, note):
                     raise Problem("sales_receipt_invalid_allocation", 409)
                 doc.allocations = allocations
             rule, values = sales_lines(row.ledger, doc)
-            if not any(amount for _, amount in values):
+            if not any(amount for _, amount, _ in values):
                 row.state, row.error = "zero", ""
                 row.save(update_fields=["state", "error"])
                 return row
             center = Reference.objects.filter(pk=doc.snapshot.get("cost_center_id"),
                                               ledger=row.ledger, kind="cost_center").first()
-            row.entry = posted_entry(row.ledger, period, day, actor, f"Sales {doc.kind} / {doc.number}",
-                doc.kind, [(account, amount, doc.site_id, center if account.kind == "expense" else None) for account, amount in values],
+            row.entry = posted_entry(
+                row.ledger, period, day, actor, f"Sales {doc.kind} / {doc.number}",
+                doc.kind,
+                [(account, amount, doc.site_id, center if account.kind == "expense" else None, tx_amount)
+                 for account, amount, tx_amount in values],
                 source_date=doc.date, rule=rule, posting_note=note,
-                original_entry=dependencies[0].entry if len(dependencies) == 1 else None)
+                original_entry=dependencies[0].entry if len(dependencies) == 1 else None,
+                currency=doc.currency,
+                exchange_rate=doc.exchange_rate,
+            )
             row.state, row.error = "posted", ""
             row.save(update_fields=["entry", "state", "error"])
     except Problem as failure:

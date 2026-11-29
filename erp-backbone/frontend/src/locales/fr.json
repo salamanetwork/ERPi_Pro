@@ -1986,5 +1986,6 @@
   "waiting": "en attente",
   "weeks": "semaines",
   "zero": "zéro",
-  "{field} is required.": "{field} est requis."
+  "{field} is required.": "{field} est requis.",
+  "Exchange rate": "Taux de change"
 }

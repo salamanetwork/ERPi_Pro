@@ -8,7 +8,8 @@ from django.utils import timezone
 
 from accounting.models import Posting
 from accounting.centers import center_choices, center_for_site
-from accounting.services import ledger_lock, process
+from accounting.models import Currency
+from accounting.services import ledger_lock, process, resolve_rate
 from accounting.views import day_field
 from backbone.validation import field_path
 from backbone.access import audit, visible
@@ -100,6 +101,7 @@ def summary(row, progress=False):
               "source_id": row.source_id, "source_number": row.source.number if row.source_id else None, "order_id": row.order_id, "date": row.date.isoformat(),
               "due": row.due.isoformat() if row.due else None, "expires": row.expires.isoformat() if row.expires else None,
               "status": document_status(row), "revision": row.revision, "amount": str(row.amount),
+              "currency": row.currency, "exchange_rate": str(row.exchange_rate),
               "reason": row.reason, "lines": row.lines, "snapshot": row.snapshot, "posting": posting}
     if progress:
         settings = SiteSettings.objects.filter(site_id=row.site_id).first()
@@ -224,6 +226,26 @@ def active_ledger(day):
     return ledger
 
 
+def resolve_sales_fx(data, day, currency=None, ledger=None):
+    if ledger is None:
+        ledger = ledger_lock()
+    default_code = currency or ledger.currency or "AED"
+    code = (string(data, "currency", 3) if currency is None and "currency" in data else default_code).upper()
+    if len(code) != 3 or not code.isascii() or not code.isalpha():
+        raise Problem("invalid_currency", field="currency")
+    if code == ledger.currency:
+        return code, Decimal("1")
+    curr_obj = Currency.objects.filter(code=code, active=True).first()
+    if curr_obj is None:
+        raise Problem("currency_disabled_or_unknown", field="currency")
+    if "exchange_rate" in data and data["exchange_rate"] is not None:
+        rate = decimal_value(data["exchange_rate"], 10, 8, "exchange_rate")
+        if rate <= 0:
+            raise Problem("invalid_exchange_rate", field="exchange_rate")
+        return code, rate
+    return code, resolve_rate(ledger, code, day)
+
+
 def quote(user, data):
     site_id = identifier(data.get("site_id"), "site")
     require(user, "sales.view", site_id)
@@ -237,7 +259,9 @@ def quote(user, data):
     day, expires = dated(data), day_field(data, "expires")
     if expires < day:
         raise Problem("invalid_expires")
-    return create(user, "quote", site_id, customer, day, quote_lines(data), status="draft", expires=expires)
+    currency, rate = resolve_sales_fx(data, day)
+    return create(user, "quote", site_id, customer, day, quote_lines(data), status="draft", expires=expires,
+                  currency=currency, exchange_rate=rate)
 
 
 def delivery(user, order, data):
@@ -279,8 +303,9 @@ def delivery(user, order, data):
             raise Problem("sales_delivery_business_date", 409)
         lines.append({**source, "order_line_id": source["id"], "quantity": str(qty), "amount": str(sales_value),
                       "cost": str(-move.value), "location_id": location.pk, "movement_id": move.pk})
+    currency, rate = resolve_sales_fx(data, day, currency=order.currency, ledger=ledger)
     row = create(user, "delivery", order.site_id, order.customer, day, lines, source=order, order=order, status="confirmed",
-                 snapshot={"cost_center_id": center.pk if center else None})
+                 currency=currency, exchange_rate=rate, snapshot={"cost_center_id": center.pk if center else None})
     post_document(row, ledger)
     return row
 
@@ -305,7 +330,9 @@ def invoice(user, shipped, data):
     terms = shipped.order.snapshot["customer"]["terms"]
     if day > date.max - timedelta(days=terms):
         raise Problem("invalid_date")
+    currency, rate = resolve_sales_fx(data, day, currency=shipped.currency, ledger=ledger)
     row = create(user, "invoice", shipped.site_id, customer, day, lines, source=shipped, order=shipped.order,
+                 currency=currency, exchange_rate=rate,
                  due=day + timedelta(days=terms), snapshot={"customer": customer_data(customer)}, status="issued")
     post_document(row, ledger, [shipped])
     return row
@@ -335,15 +362,16 @@ def receipt(user, first, data):
                 raise Problem("not_found", 404)
             value = decimal_value(line.get("amount"), 15, 2, "amount")
             if (row.pk in seen or row.customer_id != first.customer_id or row.site_id != first.site_id or
-                    row.date > day or value <= 0 or value > invoice_balance(row)):
+                    row.currency != first.currency or row.date > day or value <= 0 or value > invoice_balance(row)):
                 raise Problem("sales_invalid_allocation", 409)
             seen.add(row.pk)
             sources.append(row)
             lines.append({"invoice_id": row.pk, "amount": str(value)})
     if first.pk not in seen:
         raise Problem("sales_invalid_allocation", 409)
+    currency, rate = resolve_sales_fx(data, day, currency=first.currency, ledger=ledger)
     row = create(user, "receipt", first.site_id, first.customer, day, lines, source=first, status="recorded",
-                 reason=string(data, "reason", 1000, required=False))
+                 currency=currency, exchange_rate=rate, reason=string(data, "reason", 1000, required=False))
     post_document(row, ledger, sources)
     return row
 
@@ -363,6 +391,7 @@ def credit(user, bill, data):
             raise Problem("sales_amount_too_small", 409)
         lines.append({**source, "invoice_line_id": source["id"], "quantity": str(qty), "amount": str(amount)})
     row = create(user, "credit", bill.site_id, bill.customer, day, lines, source=bill, order=bill.order,
+                 currency=bill.currency, exchange_rate=bill.exchange_rate,
                  snapshot=bill.snapshot, status="issued", reason=string(data, "reason", 1000))
     post_document(row, ledger, [bill])
     return row
@@ -408,6 +437,7 @@ def returned(user, source, data):
                       "quantity": str(qty), "amount": str(value), "cost": str(cost),
                       "original_sales_value": str(original_sales), "movement_id": inbound.pk})
     row = create(user, "return", shipped.site_id, shipped.customer, day, lines, source=source, order=shipped.order,
+        currency=source.currency, exchange_rate=source.exchange_rate,
         status="confirmed", reason=string(data, "reason", 1000), snapshot={"delivery_id": shipped.pk, "credited": credited,
             "cost_center_id": shipped.snapshot.get("cost_center_id")})
     post_document(row, ledger, [source])
@@ -467,6 +497,7 @@ def documents(request):
                     or current.children.filter(kind="order").exists() or not current.customer.active or current.customer.is_deleted):
                 raise Problem("sales_quote_unavailable", 409)
             row = create(user, "order", current.site_id, current.customer, dated(data, current), current.lines,
+                         currency=current.currency, exchange_rate=current.exchange_rate,
                          source=current, status="draft", snapshot={"customer": customer_data(current.customer)})
         else:
             actions = {"delivery": delivery, "invoice": invoice, "receipt": receipt, "credit": credit, "return": returned}

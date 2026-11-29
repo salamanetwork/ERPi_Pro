@@ -1986,5 +1986,6 @@
   "waiting": "بانتظار التنفيذ",
   "weeks": "أسابيع",
   "zero": "حركة بقيمة صفر",
-  "{field} is required.": "حقل «{field}» مطلوب."
+  "{field} is required.": "حقل «{field}» مطلوب.",
+  "Exchange rate": "سعر الصرف"
 }

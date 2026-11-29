@@ -31,7 +31,7 @@ def compatibility_issue(manifest, release=RELEASE_VERSION):
     if not isinstance(requirement, str) or not requirement.strip():
         return "invalid_core_version_range"
     try:
-        return "" if SpecifierSet(requirement).contains(release, prereleases=False) else "core_version"
+        return "" if SpecifierSet(requirement).contains(release, prereleases=True) else "core_version"
     except InvalidSpecifier:
         return "invalid_core_version_range"
 

@@ -14,7 +14,7 @@ import { notify } from './useUnifiedNotice'
 
 type Customer = {id?: number; code: string; name: string; legal_name: string; contact: string; billing: string; shipping: string; tax_id: string; terms: number; active: boolean; revision?: number}
 type Line = {id: number; item_id: number; name: string; quantity: string; price: string; amount: string; cost?: string; location_id?: number; invoice_id?: number}
-type Doc = {id: number; kind: string; number: string; status: string; site_id: number; customer_id: number; customer: string; date: string; due?: string; expires?: string;
+type Doc = {id: number; kind: string; number: string; status: string; site_id: number; customer_id: number; customer: string; date: string; due?: string; expires?: string; currency?: string; exchange_rate?: string;
   business_date: string; source_id?: number; source_number?: string; order_id?: number; revision: number; amount: string; outstanding?: string; bucket?: string; reason: string;
   lines: Line[]; posting?: {state: string; error: string; entry_id?: number}; children?: {id: number; number: string; kind: string}[];
   snapshot?: {cost_center_id?:number|null}; cost_center_editable?:boolean; cost_centers?:{id:number;name:string}[];
@@ -23,7 +23,7 @@ type Catalog = {items: {id: number; code: string; name: string; base_unit_id: nu
   units: {id: number; code: string}[]; locations: {id: number; code: string; name: string; warehouse_id: number}[];
   warehouses: {id: number; site_id: number; name: string}[]}
 type Input = {item_id?: number; line_id?: number; quantity?: string; price?: string; location_id?: number; invoice_id?: number; amount?: string}
-type Form = {kind: string; date: string; expires?: string; site_id?: number; customer_id?: number; source_id?: number; lines: Input[]; reason?: string}
+type Form = {kind: string; date: string; expires?: string; site_id?: number; customer_id?: number; source_id?: number; currency?: string; exchange_rate?: string; lines: Input[]; reason?: string}
 
 const {workspace} = defineProps<{workspace: Workspace}>()
 const route = useRoute()
@@ -123,6 +123,8 @@ function start(kind: string, edit = false) {
     amend.value = edit
     draft.value = {kind, date: edit ? source!.date : source?.business_date || localToday(),
       expires: edit ? source!.expires : undefined, source_id: source?.id,
+      currency: source?.currency || (kind === 'quote' ? 'AED' : undefined),
+      exchange_rate: source?.exchange_rate || (kind === 'quote' ? '1.00000000' : undefined),
       lines: kind === 'order' ? [] : kind === 'receipt' ? [{invoice_id: source?.id, amount: ''}]
         : edit ? source!.lines.map(line => ({item_id: line.item_id, quantity: line.quantity, price: line.price}))
           : [{quantity: '', price: ''}]}
@@ -195,10 +197,14 @@ import DateInput from './DateInput.vue'
             v-model="draft.customer_id"
           />
         </template>
+        <template v-if="['quote','receipt'].includes(draft.kind) && !amend">
+          <div class="field-wrap"><label>{{ t('Currency') }}<input data-field="currency" v-model.trim="draft.currency" maxlength="3" pattern="[A-Za-z]{3}" placeholder="AED" required></label><FieldHint :label="t('Currency')" required /></div>
+          <div class="field-wrap" v-if="draft.currency && draft.currency.toUpperCase() !== 'AED'"><label>{{ t('Exchange rate') }}<input data-field="exchange_rate" v-model.trim="draft.exchange_rate" inputmode="decimal" placeholder="1.00000000" required></label><FieldHint :label="t('Exchange rate')" required /></div>
+        </template>
         <fieldset v-for="(line, index) in draft.lines" :key="index" class="purchase-line">
           <legend>{{ t('Line item') }} {{ index + 1 }}</legend>
           <template v-if="draft.kind === 'receipt'">
-            <div class="field-wrap"><label>{{ t('Sales invoice') }}<select :data-field="'lines.' + index + '.invoice_id'" v-model="line.invoice_id" required><option v-for="row in invoiceChoices" :key="row.id" :value="row.id">{{ row.number }} · {{ row.outstanding }} AED</option></select></label><FieldHint :label="t('Sales invoice')" required /></div>
+            <div class="field-wrap"><label>{{ t('Sales invoice') }}<select :data-field="'lines.' + index + '.invoice_id'" v-model="line.invoice_id" required><option v-for="row in invoiceChoices" :key="row.id" :value="row.id">{{ row.number }} · {{ row.outstanding }} {{ row.currency || 'AED' }}</option></select></label><FieldHint :label="t('Sales invoice')" required /></div>
             <div class="field-wrap"><label>{{ t('Amount') }}<input :data-field="'lines.' + index + '.amount'" :placeholder="t('e.g., 125.50')" v-model="line.amount" inputmode="decimal" required></label><FieldHint :label="t('Amount')" required /></div>
           </template>
           <template v-else>
@@ -236,19 +242,20 @@ import DateInput from './DateInput.vue'
         <h2>{{ current.number }} · {{ label(current.kind) }} · {{ t(current.status) }}</h2>
         <p>{{ current.customer }} · {{ siteName(current.site_id) }} · {{ current.date }}</p>
         <p v-if="current.expires">{{ t('Valid through') }} · {{ current.expires }}</p>
-        <p v-if="current.due">{{ t('Due date') }} · {{ current.due }} · {{ t('Outstanding') }} {{ current.outstanding }} AED</p>
+        <p v-if="current.due">{{ t('Due date') }} · {{ current.due }} · {{ t('Outstanding') }} {{ current.outstanding }} {{ current.currency || 'AED' }}</p>
+        <p v-if="current.currency || current.exchange_rate">{{ t('Currency') }} · {{ current.currency || 'AED' }}<span v-if="current.exchange_rate"> · {{ t('Exchange rate') }} · {{ current.exchange_rate }}</span></p>
         <p v-if="current.reason">{{ t('Reason') }} · {{ current.reason }}</p>
         <p v-if="current.posting">{{ t('Posting status') }} · {{ t(current.posting.state) }}<span v-if="current.posting.error"> · {{ t(current.posting.error) }}</span></p>
         <RouterLink v-if="current.posting?.entry_id && allows(workspace, 'accounting.view', null)"
           :to="{path: '/accounting', query: {entry: current.posting.entry_id}}">{{ t('Journal entry') }}</RouterLink>
         <RouterLink v-if="current.source_id" :to="'/sales/' + current.source_id">{{ t('Source document') }} · {{ current.source_number }}</RouterLink>
-        <div class="table-panel"><table><thead><tr><th>{{ t('Line item') }}</th><th>{{ t('Quantity') }}</th><th>{{ t('Amount') }} AED</th>
+        <div class="table-panel"><table><thead><tr><th>{{ t('Line item') }}</th><th>{{ t('Quantity') }}</th><th>{{ t('Amount') }}</th>
           <template v-if="current.progress"><th>{{ t('Delivered') }}</th><th>{{ t('Invoiced') }}</th><th>{{ t('Remaining') }}</th></template></tr></thead>
           <tbody><tr v-for="line in current.lines" :key="line.id || line.invoice_id"><td>{{ line.name || (t('Sales invoice') + ' #' + line.invoice_id) }}</td>
             <td>{{ line.quantity ?? '—' }}</td><td>{{ line.amount }}</td>
             <template v-if="current.progress"><td>{{ current.progress.find(p => p.line_id === line.id)?.delivered }}</td><td>{{ current.progress.find(p => p.line_id === line.id)?.invoiced }}</td><td>{{ current.progress.find(p => p.line_id === line.id)?.remaining }}</td></template>
           </tr></tbody></table></div>
-        <p>{{ t('Total') }} · {{ current.amount }} AED</p>
+        <p>{{ t('Total') }} · {{ current.amount }} {{ current.currency || 'AED' }}</p>
         <div class="actions">
           <a v-if="['quote','invoice','credit'].includes(current.kind)" class="button secondary" :href="'/sales/print/' + current.id + '?language=' + locale" target="_blank" rel="noopener">{{ t('Print or save as PDF') }}</a>
           <template v-if="current.kind === 'quote' && scope('quote', current.site_id)">
@@ -276,12 +283,12 @@ import DateInput from './DateInput.vue'
     <p v-if="tab === 'AR aging'">{{ t('As of') }} · {{ asOf }} · AED</p>
     <section v-if="!id" class="panel table-panel approval-section">
       <TableToolbar  :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="rows.length"><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Customer') }}</th><th>{{ t('Site') }}</th>
-        <template v-if="tab === 'AR aging'"><th>{{ t('Due date') }}</th><th>{{ t('Aging bucket') }}</th><th>{{ t('Outstanding') }} AED</th></template>
-        <template v-else><th>{{ t('Status') }}</th><th>{{ t('Amount') }} AED</th></template></tr></thead>
+        <template v-if="tab === 'AR aging'"><th>{{ t('Due date') }}</th><th>{{ t('Aging bucket') }}</th><th>{{ t('Currency') }}</th><th>{{ t('Outstanding') }}</th></template>
+        <template v-else><th>{{ t('Status') }}</th><th>{{ t('Currency') }}</th><th>{{ t('Amount') }}</th></template></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.id"><td><RouterLink :to="'/sales/' + row.id">{{ row.number }} · {{ label(row.kind) }}</RouterLink></td>
           <td>{{ row.customer }}</td><td>{{ siteName(row.site_id) }}</td>
-          <template v-if="tab === 'AR aging'"><td>{{ row.due }}</td><td>{{ t(row.bucket ?? '') }}</td><td>{{ row.outstanding }}</td></template>
-          <template v-else><td>{{ t(row.status) }}</td><td>{{ row.amount }}</td></template></tr></tbody></table>
+          <template v-if="tab === 'AR aging'"><td>{{ row.due }}</td><td>{{ t(row.bucket ?? '') }}</td><td>{{ row.currency || 'AED' }}</td><td>{{ row.outstanding }}</td></template>
+          <template v-else><td>{{ t(row.status) }}</td><td>{{ row.currency || 'AED' }}</td><td>{{ row.amount }}</td></template></tr></tbody></table>
       <p v-else class="empty">{{ t('No sales records in this view.') }}</p>
     </section>
     <button v-if="!id && tab === 'Sales documents' && next" class="secondary" :disabled="busy" @click="run(() => loadDocs(next!))">{{ t('Load more') }}</button>

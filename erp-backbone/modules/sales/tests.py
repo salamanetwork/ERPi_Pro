@@ -185,3 +185,121 @@ class SalesTests(PurchaseOrderFixture, TransactionTestCase):
             self.assertIn(res_patch.status_code, (403, 409))
         finally:
             Site.objects.filter(pk=self.east.pk).update(active=True)
+
+    def test_multi_currency_ar_flow_and_realized_fx_gain_loss(self):
+        from accounting.models import Currency, Entry, ExchangeRate, Ledger
+        from sales.models import Document
+
+        ledger = Ledger.objects.first()
+        Currency.objects.update_or_create(code="USD", defaults={"name": "US Dollar", "active": True})
+        ExchangeRate.objects.create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=self.today, rate=Decimal("3.67000000"), source="manual",
+        )
+
+        # Quote -> Order -> Delivery -> Invoice in USD (100 USD @ 3.67 = 367.00 AED)
+        quote = self.make(
+            "quote", "fx-q-1", site_id=self.east.pk, customer_id=self.customer,
+            currency="USD", expires=(self.today + timedelta(days=10)).isoformat(),
+            lines=[{"item_id": self.item.pk, "quantity": "1", "price": "100"}],
+        )
+        self.assertEqual(quote.status_code, 201, quote.content)
+        self.assertEqual(quote.json()["currency"], "USD")
+        self.assertEqual(Decimal(quote.json()["exchange_rate"]), Decimal("3.67000000"))
+
+        accepted = self.action(self.action(quote.json(), "send"), "accept")
+        order = self.action(self.make("order", "fx-o-1", source_id=accepted["id"]).json(), "confirm")
+        shipped = self.dispatch(order, "1", "fx-d-1").json()
+        billed = self.child("invoice", shipped, "1", "fx-i-1")
+        self.assertEqual(billed["currency"], "USD")
+        self.assertEqual(Decimal(billed["amount"]), Decimal("100.00"))
+
+        inv_posting = Posting.objects.get(sale__document_id=billed["id"])
+        self.assertEqual(inv_posting.state, "posted")
+        inv_lines = list(inv_posting.entry.lines.select_related("account"))
+        ar_line = next(ln for ln in inv_lines if ln.amount > 0)
+        self.assertEqual(ar_line.amount, Decimal("367.00"))
+        self.assertEqual(ar_line.transaction_amount, Decimal("100.00"))
+
+        # Receipt settled at 3.70 AED/USD -> 370.00 AED cash vs 367.00 AED AR => +3.00 AED Realized FX Gain
+        from accounting.models import Account
+        for code, name in (("FX-REALIZED", "Realized FX Gain/Loss"), ("FX-UNREALIZED", "Unrealized FX Gain/Loss")):
+            Account.objects.get_or_create(
+                ledger=ledger, code=code,
+                defaults={"name": name, "kind": "expense", "active": True, "detail": True, "control": True},
+            )
+
+        receipt_res = self.make(
+            "receipt", "fx-r-1", source_id=billed["id"],
+            currency="USD", exchange_rate="3.70000000",
+            lines=[{"invoice_id": billed["id"], "amount": "100"}],
+        )
+        self.assertEqual(receipt_res.status_code, 201, receipt_res.content)
+        rec_posting = Posting.objects.get(sale__document_id=receipt_res.json()["id"])
+        self.assertEqual(rec_posting.state, "posted", f"error={rec_posting.error!r}")
+        rec_lines = list(rec_posting.entry.lines.select_related("account"))
+        cash_line = next(ln for ln in rec_lines if ln.amount > 0)
+        fx_line = next(ln for ln in rec_lines if ln.account.code == "FX-REALIZED")
+        self.assertEqual(cash_line.amount, Decimal("370.00"))
+        self.assertEqual(cash_line.transaction_amount, Decimal("100.00"))
+        self.assertEqual(fx_line.amount, Decimal("-3.00"))
+
+        # Currency mismatch on receipt allocation must be rejected
+        bad_rec = self.make(
+            "receipt", "fx-r-mismatch", source_id=billed["id"],
+            currency="AED",
+            lines=[{"invoice_id": billed["id"], "amount": "100"}],
+        )
+        self.assertEqual(bad_rec.status_code, 409)
+        self.assertEqual(bad_rec.json()["error"], "sales_invalid_allocation")
+
+    def test_ias21_ar_period_end_unrealized_fx_revaluation(self):
+        from accounting.models import Currency, Entry, ExchangeRate, Ledger
+
+        ledger = Ledger.objects.first()
+        Currency.objects.update_or_create(code="USD", defaults={"name": "US Dollar", "active": True})
+        ExchangeRate.objects.create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=self.today, rate=Decimal("3.67000000"), source="manual",
+        )
+
+        # Create open 200 USD invoice @ 3.67 = 734.00 AED
+        quote = self.make(
+            "quote", "reval-q", site_id=self.east.pk, customer_id=self.customer,
+            currency="USD", expires=(self.today + timedelta(days=10)).isoformat(),
+            lines=[{"item_id": self.item.pk, "quantity": "2", "price": "100"}],
+        )
+        accepted = self.action(self.action(quote.json(), "send"), "accept")
+        order = self.action(self.make("order", "reval-o", source_id=accepted["id"]).json(), "confirm")
+        shipped = self.dispatch(order, "2", "reval-d").json()
+        billed = self.child("invoice", shipped, "2", "reval-i")
+
+        # Update period-end closing rate to 3.72 AED/USD (200 * 3.72 = 744.00 -> +10.00 AED unrealized gain)
+        from accounting.models import Account
+        for code, name in (("FX-REALIZED", "Realized FX Gain/Loss"), ("FX-UNREALIZED", "Unrealized FX Gain/Loss")):
+            Account.objects.get_or_create(
+                ledger=ledger, code=code,
+                defaults={"name": name, "kind": "expense", "active": True, "detail": True, "control": True},
+            )
+
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=self.today, rate_type=ExchangeRate.RateType.CLOSING,
+            defaults={"rate": Decimal("3.72000000")},
+        )
+
+        preview = self.post("/api/accounting/revalue-fx", {"as_of_date": self.date, "dry_run": True})
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual(Decimal(preview.json()["total_unrealized_fx_diff"]), Decimal("10.00"))
+
+        executed = self.post("/api/accounting/revalue-fx", {"as_of_date": self.date, "dry_run": False})
+        self.assertEqual(executed.status_code, 200, executed.content)
+        self.assertEqual(Decimal(executed.json()["total_unrealized_fx_diff"]), Decimal("10.00"))
+        entry_id = executed.json()["entry_id"]
+        fx_unrel = Entry.objects.get(pk=entry_id).lines.get(account__code="FX-UNREALIZED")
+        self.assertEqual(fx_unrel.amount, Decimal("-10.00"))
+
+        # Re-running at the same rate produces zero delta (idempotent)
+        again = self.post("/api/accounting/revalue-fx", {"as_of_date": self.date, "dry_run": False})
+        self.assertEqual(again.status_code, 200, again.content)
+        self.assertEqual(Decimal(again.json()["total_unrealized_fx_diff"]), Decimal("10.00"))

@@ -68,9 +68,9 @@ def signed_sales():
 
 def sales_totals(user, filters):
     rows = reports.posted_sales(user, filters).order_by().annotate(
-        currency=F(POSTING_CURRENCY))
-    return {row["currency"]: format(row["total"], ".2f") for row in
-            rows.values("currency").annotate(total=Sum(signed_sales())).order_by("currency")}
+        report_currency=F(POSTING_CURRENCY))
+    return {row["report_currency"]: format(row["total"], ".2f") for row in
+            rows.values("report_currency").annotate(total=Sum(signed_sales())).order_by("report_currency")}
 
 
 def date_group(field, group):

@@ -32,6 +32,9 @@ def draft(data,scope,*,applied_credit=Decimal(0)):
     appt=one(Appointment.objects.filter(**scope,party=party),data['appointment_id']) if data.get('appointment_id') else None
     currency=string(data,'currency',3).upper()
     if len(currency)!=3 or not currency.isascii() or not currency.isalpha():raise Problem('invalid_currency',field='currency')
+    from accounting.models import Currency, Ledger
+    ledger_curr = Ledger.objects.values_list('currency', flat=True).first() or 'AED'
+    if currency != ledger_curr and not Currency.objects.filter(code=currency,active=True).exists():raise Problem('currency_disabled_or_unknown',field='currency')
     rows=data.get('lines')
     if not isinstance(rows,list) or not 1<=len(rows)<=200:raise Problem('invalid_lines',field='lines')
     subtotal=tax=Decimal('0')

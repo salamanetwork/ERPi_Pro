@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.db import models
 
 
@@ -38,6 +39,8 @@ class Document(models.Model):
     revision = models.PositiveIntegerField(default=1)
     lines = models.JSONField(default=list)
     snapshot = models.JSONField(default=dict)
+    currency = models.CharField(max_length=3, default="AED")
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1"))
     amount = models.DecimalField(max_digits=22, decimal_places=2, default=0)
     reason = models.CharField(max_length=1000, blank=True)
     actor = models.CharField(max_length=150)
