@@ -1,4 +1,5 @@
 from django.conf import settings
+from decimal import Decimal
 from django.db import models
 
 PROTECT = models.PROTECT
@@ -12,7 +13,9 @@ class ExpenseClaim(models.Model):
     method = models.CharField(max_length=20)
     status = models.CharField(max_length=24, default="draft")
     revision = models.PositiveIntegerField(default=1)
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
     gross = models.DecimalField(max_digits=18, decimal_places=2)
+    base_gross = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
     amount_paid = models.DecimalField(max_digits=18, decimal_places=2, default=0)
     review_note = models.CharField(max_length=500, blank=True)
     entry = models.OneToOneField("accounting.Entry", null=True, on_delete=PROTECT)
@@ -35,6 +38,8 @@ class Settlement(models.Model):
     claim = models.ForeignKey(ExpenseClaim, related_name="settlements", on_delete=PROTECT)
     date = models.DateField()
     reference = models.CharField(max_length=120)
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
     amount = models.DecimalField(max_digits=18, decimal_places=2)
+    base_amount = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
     entry = models.OneToOneField("accounting.Entry", on_delete=PROTECT)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=PROTECT)

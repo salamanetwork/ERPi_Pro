@@ -50,6 +50,16 @@ def version(row,data):
     if type(data.get("revision")) is not int or row.revision!=data["revision"]:
         raise Problem("revision_conflict",409)
 
+
+def fx_rate(value, field="exchange_rate"):
+    try:
+        rate = Decimal(str(value))
+        if not rate.is_finite() or rate <= 0 or rate >= Decimal("10000000000"):
+            raise ValueError()
+        return rate.quantize(Decimal("0.00000001"))
+    except (InvalidOperation, ValueError):
+        raise Problem("invalid_exchange_rate", field=field)
+
 def money(value,field):
     try:
         if isinstance(value,bool) or not isinstance(value,(int,str)) or len(str(value))>20:raise ValueError()
@@ -72,7 +82,7 @@ def changed(user,row,action):
 def header(row):
     return dict(id=row.pk,employee_id=row.employee_id,employee=row.employee.name,site_id=row.site_id,project_id=row.project_id,
                 cost_center_id=row.cost_center_id,currency=row.currency,method=row.method,status=row.status,
-                gross=str(row.gross),amount_paid=str(row.amount_paid),balance_due=format(row.balance_due,".2f"),
+                exchange_rate=str(row.exchange_rate),gross=str(row.gross),base_gross=str(row.base_gross),amount_paid=str(row.amount_paid),balance_due=format(row.balance_due,".2f"),
                 revision=row.revision,entry_id=row.entry_id,review_note=row.review_note)
 
 def detail(row,user):
@@ -85,7 +95,7 @@ def detail(row,user):
     return dict(**header(row),actions=[action for action in PERMISSIONS if permitted(action)],lines=[dict(id=x.pk,category=x.category,date=x.date.isoformat(),description=x.description,
             net=str(x.net),tax=str(x.tax),gross=str(x.net+x.tax),recoverable=x.recoverable,receipt=bool(x.receipt_id))
             for x in row.lines.order_by("id")],settlements=[dict(id=x.pk,reference=x.reference,date=x.date.isoformat(),
-            amount=str(x.amount),entry_id=x.entry_id) for x in row.settlements.order_by("id")])
+            exchange_rate=str(x.exchange_rate),amount=str(x.amount),base_amount=str(x.base_amount),entry_id=x.entry_id) for x in row.settlements.order_by("id")])
 
 @endpoint("GET",module="expenses")
 def choices(request):
@@ -118,7 +128,16 @@ def write_claim(user,data,row=None):
         raise Problem("invalid_project",field="project_id")
     center=center_for_site(data.get("cost_center_id"),site)
     currency=string(data,"currency",3).upper()
-    if currency!=Ledger.objects.get(pk=1).currency:raise Problem("invalid_currency",field="currency")
+    ledger_currency=Ledger.objects.get(pk=1).currency
+    raw_rate=data.get("exchange_rate")
+    if raw_rate in (None, ""):
+        rate=Decimal("1.00000000") if currency==ledger_currency else None
+        if rate is None:
+            raise Problem("invalid_exchange_rate",field="exchange_rate")
+    else:
+        rate=fx_rate(raw_rate,"exchange_rate")
+        if currency==ledger_currency and rate!=Decimal("1.00000000"):
+            raise Problem("invalid_exchange_rate",field="exchange_rate")
     method=data.get("method")
     if method not in ("company_paid","out_of_pocket"):raise Problem("invalid_method",field="method")
     lines=data.get("lines")
@@ -145,8 +164,9 @@ def write_claim(user,data,row=None):
         prepared.append(obj)
     if any(x.receipt_id for x in old.values()):raise Problem("receipt_attached",409)
     if row.pk:row.revision+=1
-    row.project_id,row.cost_center,row.method,row.currency=project,center,method,currency
+    row.project_id,row.cost_center,row.method,row.currency,row.exchange_rate=project,center,method,currency,rate
     row.gross=sum(x.net+x.tax for x in prepared)
+    row.base_gross=(row.gross*rate).quantize(Decimal("0.01"))
     if row.gross>=10**16:raise Problem("invalid_amount",field="lines")
     row.save()
     row.lines.filter(pk__in=old).delete()
@@ -178,24 +198,53 @@ def claim(request,pk):
 def journal(row,user,data,payout=None):
     ledger=ledger_lock()
     when=day(data.get("posting_date"),"posting_date")
-    if not ledger.activated_at or not ledger.cutoff or when<ledger.cutoff or ledger.currency!=row.currency:
+    if not ledger.activated_at or not ledger.cutoff or when<ledger.cutoff:
         raise Problem("finance_period_unavailable",409)
     if when<max(x.date for x in row.lines.all()) or payout and when<row.entry.date:
         raise Problem("invalid_date",field="posting_date")
     period=period_for(ledger,when)
+    q=Decimal("0.01")
     if payout:
-        amounts={"EMP-PAY":payout,"1100":-payout}
+        raw_payout_rate=data.get("exchange_rate")
+        if raw_payout_rate in (None, ""):
+            payout_rate=row.exchange_rate
+        else:
+            payout_rate=fx_rate(raw_payout_rate,"exchange_rate")
+        emp_pay_base=(payout*row.exchange_rate).quantize(q)
+        cash_base=(payout*payout_rate).quantize(q)
+        fx_diff=(cash_base-emp_pay_base).quantize(q)
+        values=[]
+        emp_pay_acc=Account.objects.filter(code="EMP-PAY",ledger=ledger,kind="liability",detail=True,active=True).first()
+        cash_acc=Account.objects.filter(code="1100",ledger=ledger,kind="asset",detail=True,active=True).first()
+        if not emp_pay_acc or not cash_acc:
+            raise Problem("finance_account_unavailable",409)
+        if emp_pay_base:
+            values.append((emp_pay_acc,emp_pay_base,row.site_id,None))
+        if cash_base:
+            values.append((cash_acc,-cash_base,row.site_id,None))
+        if fx_diff:
+            fx_code="FX-LOSS" if fx_diff>0 else "FX-GAIN"
+            fx_kind="expense" if fx_diff>0 else "revenue"
+            fx_acc=Account.objects.filter(code=fx_code,ledger=ledger,kind=fx_kind,detail=True,active=True).first()
+            if fx_acc:
+                values.append((fx_acc,fx_diff if fx_diff>0 else -fx_diff,row.site_id,None))
+        entry=posted_entry(ledger,period,when,user.username,f"Employee expense EC-{row.pk}", "expense_payment",values)
+        return entry, payout_rate, cash_base
     else:
+        rate=row.exchange_rate
         tax=sum(x.tax for x in row.lines.all() if x.recoverable)
-        amounts={"EMP-EXP":row.gross-tax,"EXP-TAX":tax,("EMP-PAY" if row.method=="out_of_pocket" else "1100"):-row.gross}
-    kinds={"EMP-PAY":"liability","EMP-EXP":"expense","EXP-TAX":"asset","1100":"asset"}
-    values=[]
-    for code,amount in amounts.items():
-        if not amount:continue
-        account=Account.objects.filter(code=code,ledger=ledger,kind=kinds[code],detail=True,active=True).first()
-        if not account:raise Problem("finance_account_unavailable",409)
-        values.append((account,amount,row.site_id,row.cost_center if code=="EMP-EXP" else None))
-    return posted_entry(ledger,period,when,user.username,f"Employee expense EC-{row.pk}", "expense_payment" if payout else "employee_expense",values)
+        exp_base=((row.gross-tax)*rate).quantize(q)
+        tax_base=(tax*rate).quantize(q)
+        credit_base=(row.gross*rate).quantize(q)
+        amounts={"EMP-EXP":exp_base,"EXP-TAX":tax_base,("EMP-PAY" if row.method=="out_of_pocket" else "1100"):-credit_base}
+        kinds={"EMP-PAY":"liability","EMP-EXP":"expense","EXP-TAX":"asset","1100":"asset"}
+        values=[]
+        for code,amount in amounts.items():
+            if not amount:continue
+            account=Account.objects.filter(code=code,ledger=ledger,kind=kinds[code],detail=True,active=True).first()
+            if not account:raise Problem("finance_account_unavailable",409)
+            values.append((account,amount,row.site_id,row.cost_center if code=="EMP-EXP" else None))
+        return posted_entry(ledger,period,when,user.username,f"Employee expense EC-{row.pk}", "employee_expense",values)
 
 @endpoint("POST",module="expenses")
 def transition(request,pk,action):
@@ -218,8 +267,8 @@ def transition(request,pk,action):
             amount=money(data.get("amount"),"amount")
             if not 0<amount<=row.balance_due:raise Problem("invalid_amount",field="amount")
             reference=string(data,"reference",120)
-            entry=journal(row,user,data,amount)
-            settlement=Settlement.objects.create(claim=row,date=entry.date,amount=amount,reference=reference,entry=entry,actor=user)
+            entry,payout_rate,cash_base=journal(row,user,data,amount)
+            settlement=Settlement.objects.create(claim=row,date=entry.date,exchange_rate=payout_rate,amount=amount,base_amount=cash_base,reference=reference,entry=entry,actor=user)
             row.amount_paid+=amount
             row.status="partially_reimbursed" if row.balance_due else "reimbursed"
             publish("expenses","settlement.recorded",settlement.pk,f"expense-payment:{settlement.pk}")

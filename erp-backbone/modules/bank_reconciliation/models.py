@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.db import models
 
 PROTECT = models.PROTECT
@@ -44,7 +45,9 @@ class BankStatementLine(models.Model):
     date = models.DateField()
     description = models.CharField(max_length=300)
     reference = models.CharField(max_length=150, blank=True)
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
     amount = models.DecimalField(max_digits=22, decimal_places=2)
+    base_amount = models.DecimalField(max_digits=22, decimal_places=2, null=True)
     running_balance = models.DecimalField(max_digits=24, decimal_places=2, null=True)
     match = models.ForeignKey(BankMatch, null=True, on_delete=PROTECT)
 

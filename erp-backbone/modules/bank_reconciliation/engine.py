@@ -54,8 +54,17 @@ def prepare_lines(statement, rows):
             running = row.get("running_balance")
             if running not in (None,"") and money(running,"running_balance") != balance:
                 raise Problem("running_balance_mismatch",field="running_balance")
+            rate=Decimal("1.00000000")
+            if row.get("exchange_rate") not in (None, ""):
+                try:
+                    rate=Decimal(str(row["exchange_rate"])).quantize(Decimal("0.00000001"))
+                    if not rate.is_finite() or rate<=0:
+                        raise ValueError()
+                except (InvalidOperation, ValueError):
+                    raise Problem("invalid_exchange_rate",field=f"rows.{i}.exchange_rate") from None
+            base_amt=(amount*rate).quantize(Decimal("0.01"))
             prepared.append(BankStatementLine(statement=statement,date=when,description=string(row,"description",300),
-                            reference=string(row,"reference",150,required=False),amount=amount,
+                            reference=string(row,"reference",150,required=False),exchange_rate=rate,amount=amount,base_amount=base_amt,
                             running_balance=balance if running not in (None,"") else None))
             last = when
         except Problem as error:
@@ -133,7 +142,9 @@ def match(s, bank_ids, gl_ids, user):
     gl = list(eligible(s).filter(pk__in=gl_ids))
     if len(bank)!=len(bank_ids) or len(gl)!=len(gl_ids):
         raise Problem("line_unavailable",409)
-    if min(len(bank),len(gl))!=1 or sum(x.amount for x in bank)!=sum(x.amount for x in gl):
+    bank_total=sum((x.base_amount if x.base_amount is not None else (x.amount*x.exchange_rate).quantize(Decimal("0.01"))) for x in bank)
+    gl_total=sum(x.amount for x in gl)
+    if min(len(bank),len(gl))!=1 or bank_total!=gl_total:
         raise Problem("match_total_mismatch",409)
     group = BankMatch.objects.create(statement=s,actor=user)
     ClearedLine.objects.bulk_create([ClearedLine(match=group,line=x) for x in gl])

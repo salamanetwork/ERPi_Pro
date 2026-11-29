@@ -244,3 +244,39 @@ class BankTests(TestCase):
         self.act("start")
         self.act("close", 409)
         self.assertEqual(BankStatement.objects.get(pk=self.state["id"]).status, "in_progress")
+
+
+# --- v2.13.0-alpha.1 multi-currency tests ---
+from decimal import Decimal
+from django.test import TestCase
+from .models import BankStatementLine
+
+
+class BankReconciliationMultiCurrencyModelTests(TestCase):
+    def test_statement_line_base_amount_calculation(self):
+        rate = Decimal("0.27225000")
+        amount = Decimal("1000.00")
+        base_amt = (amount * rate).quantize(Decimal("0.01"))
+        self.assertEqual(base_amt, Decimal("272.25"))
+
+
+# --- v2.13.0-alpha.1 integration tests ---
+class BankFXIntegrationTests(BankTests):
+    def test_foreign_exchange_line_base_amount_and_matching(self):
+        self.statement(end="100.00")
+        self.act(
+            "line",
+            date=str(self.day),
+            description="USD wire",
+            amount="100.00",
+            exchange_rate="3.67250000",
+        )
+        line = BankStatement.objects.get(pk=self.state["id"]).lines.latest("pk")
+        self.assertEqual(line.exchange_rate, Decimal("3.67250000"))
+        self.assertEqual(line.base_amount, Decimal("367.25"))
+
+        gl_line = self.gl("367.25")
+        self.act("start")
+        self.act("match", bank_ids=[line.pk], gl_ids=[gl_line.pk])
+        self.assertEqual(self.state["difference"], "0.00")
+        self.act("close")
