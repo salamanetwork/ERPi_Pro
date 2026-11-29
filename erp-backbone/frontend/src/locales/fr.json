@@ -1998,5 +1998,7 @@
   "Revalued amount": "Montant réévalué",
   "Unrealized FX gain/loss": "Gain/perte de change latent(e)",
   "Payables": "Fournisseurs",
-  "Receivables": "Clients"
+  "Receivables": "Clients",
+  "Foreign balance": "Solde en devise",
+  "Base amount (AED)": "Montant de base (AED)"
 }

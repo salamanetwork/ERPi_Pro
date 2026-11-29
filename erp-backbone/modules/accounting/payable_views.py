@@ -504,17 +504,23 @@ def aging(request):
             if not value.isascii() or not value.isdecimal() or len(value) > 18:
                 raise Problem("invalid_filter")
             rows = rows.filter(**{key + "_id": int(value)})
+    from .payables import transaction_exposure
     totals = defaultdict(lambda: ZERO)
+    currency_totals = defaultdict(lambda: ZERO)
     items = []
     for row in rows.order_by("due_date", "pk"):
         paid, credited, balance = exposure(row, day)
         if not balance:
             continue
+        _, _, tx_balance = transaction_exposure(row, day)
+        cur = row.currency or "AED"
         days = (day - row.due_date).days
         bucket = ("credit" if balance < 0 else "current" if days <= 0 else "1-30" if days <= 30
                   else "31-60" if days <= 60 else "61-90" if days <= 90 else "90+")
         totals[bucket] += balance
+        currency_totals[cur] += tx_balance
         items.append({**serialize(row), "paid": str(paid), "credited": str(credited),
-                      "balance": str(balance), "bucket": bucket})
+                      "balance": str(balance), "tx_balance": str(tx_balance), "bucket": bucket})
     return {"as_of": day.isoformat(), "items": items, "total": str(sum(totals.values(), ZERO)),
-            "buckets": {key: str(value) for key, value in totals.items()}}
+            "buckets": {key: str(value) for key, value in totals.items()},
+            "currency_totals": {key: str(value) for key, value in currency_totals.items()}}

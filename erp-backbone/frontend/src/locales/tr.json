@@ -1998,5 +1998,7 @@
   "Revalued amount": "Yeniden değerlenen tutar",
   "Unrealized FX gain/loss": "Gerçekleşmemiş kur farkı",
   "Payables": "Borçlar",
-  "Receivables": "Alacaklar"
+  "Receivables": "Alacaklar",
+  "Foreign balance": "Döviz bakiyesi",
+  "Base amount (AED)": "Temel tutar (AED)"
 }

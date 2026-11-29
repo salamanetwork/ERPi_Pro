@@ -1998,5 +1998,7 @@
   "Revalued amount": "Revalued amount",
   "Unrealized FX gain/loss": "Unrealized FX gain/loss",
   "Payables": "Payables",
-  "Receivables": "Receivables"
+  "Receivables": "Receivables",
+  "Foreign balance": "Foreign balance",
+  "Base amount (AED)": "Base amount (AED)"
 }

@@ -1998,5 +1998,7 @@
   "Revalued amount": "دوبارہ تشخیص شدہ رقم",
   "Unrealized FX gain/loss": "غیر محققہ زرمبادلہ نفع/نقصان",
   "Payables": "واجب الادا رقمیں",
-  "Receivables": "وصول طلب رقمیں"
+  "Receivables": "وصول طلب رقمیں",
+  "Foreign balance": "غیر ملکی کرنسی بیلنس",
+  "Base amount (AED)": "بنیادی کرنسی رقم (AED)"
 }

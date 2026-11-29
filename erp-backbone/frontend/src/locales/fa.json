@@ -1998,5 +1998,7 @@
   "Revalued amount": "مبلغ تجدید ارزیابی‌شده",
   "Unrealized FX gain/loss": "سود/زیان تسعیر تحقق‌نیافته",
   "Payables": "حساب‌های پرداختنی",
-  "Receivables": "حساب‌های دریافتنی"
+  "Receivables": "حساب‌های دریافتنی",
+  "Foreign balance": "مانده ارزی",
+  "Base amount (AED)": "معادل ارز پایه (AED)"
 }

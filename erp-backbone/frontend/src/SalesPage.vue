@@ -15,7 +15,7 @@ import { notify } from './useUnifiedNotice'
 type Customer = {id?: number; code: string; name: string; legal_name: string; contact: string; billing: string; shipping: string; tax_id: string; terms: number; active: boolean; revision?: number}
 type Line = {id: number; item_id: number; name: string; quantity: string; price: string; amount: string; cost?: string; location_id?: number; invoice_id?: number}
 type Doc = {id: number; kind: string; number: string; status: string; site_id: number; customer_id: number; customer: string; date: string; due?: string; expires?: string; currency?: string; exchange_rate?: string;
-  business_date: string; source_id?: number; source_number?: string; order_id?: number; revision: number; amount: string; outstanding?: string; bucket?: string; reason: string;
+  business_date: string; source_id?: number; source_number?: string; order_id?: number; revision: number; amount: string; outstanding?: string; base_outstanding?: string; bucket?: string; reason: string;
   lines: Line[]; posting?: {state: string; error: string; entry_id?: number}; children?: {id: number; number: string; kind: string}[];
   snapshot?: {cost_center_id?:number|null}; cost_center_editable?:boolean; cost_centers?:{id:number;name:string}[];
   progress?: {line_id: number; delivered: string; invoiced: string; remaining: string}[]}
@@ -51,6 +51,8 @@ const cancelReason = ref('')
 const cancel = ref(false)
 const invoiceChoices = ref<Doc[]>([])
 const asOf = ref('')
+const agingTotalBase = ref('')
+const agingCurrencyTotals = ref<Record<string, string>>({})
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
@@ -86,9 +88,11 @@ async function load() {
   if (id.value) {
     current.value = await api<Doc>('/sales/documents/' + id.value)
   } else if (tab.value === 'AR aging') {
-    const result = await api<{items: Doc[];count:number; as_of: string}>('/sales/aging?'+queryPage())
+    const result = await api<{items: Doc[]; count: number; as_of: string; total_base?: string; currency_totals?: Record<string, string>}>('/sales/aging?'+queryPage())
     rows.value = result.items
-    asOf.value = result.as_of;total.value=result.count
+    asOf.value = result.as_of; total.value = result.count
+    agingTotalBase.value = result.total_base ?? ''
+    agingCurrencyTotals.value = result.currency_totals ?? {}
   } else {await loadDocs();if(route.query.compose==='1' && scope('quote')){await router.replace({query:{...route.query,compose:undefined}});start('quote')}}
 }
 watch([id, () => route.params.section, () => route.query.kind], () => {
@@ -280,14 +284,14 @@ import DateInput from './DateInput.vue'
       <div class="field-wrap" v-if="!id"><label>{{ t('Document type') }}<select data-field="filter" v-model="filter" @change="changeFilter"><option value="">{{ t('all') }}</option>
         <option v-for="(title, key) in names" :key="key" :value="key">{{ t(title) }}</option></select></label><FieldHint :label="t('Document type')" /></div>
     </template>
-    <p v-if="tab === 'AR aging'">{{ t('As of') }} · {{ asOf }} · AED</p>
+    <p v-if="tab === 'AR aging'">{{ t('As of') }} · {{ asOf }}<template v-if="agingTotalBase"> · {{ t('Base amount (AED)') }} · <strong>{{ agingTotalBase }} AED</strong></template> · <span v-for="(val, cur) in agingCurrencyTotals" :key="cur">[{{ cur }}: {{ val }}] </span></p>
     <section v-if="!id" class="panel table-panel approval-section">
       <TableToolbar  :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="rows.length"><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Customer') }}</th><th>{{ t('Site') }}</th>
-        <template v-if="tab === 'AR aging'"><th>{{ t('Due date') }}</th><th>{{ t('Aging bucket') }}</th><th>{{ t('Currency') }}</th><th>{{ t('Outstanding') }}</th></template>
+        <template v-if="tab === 'AR aging'"><th>{{ t('Due date') }}</th><th>{{ t('Aging bucket') }}</th><th>{{ t('Currency') }}</th><th>{{ t('Foreign balance') }}</th><th>{{ t('Base amount (AED)') }}</th></template>
         <template v-else><th>{{ t('Status') }}</th><th>{{ t('Currency') }}</th><th>{{ t('Amount') }}</th></template></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.id"><td><RouterLink :to="'/sales/' + row.id">{{ row.number }} · {{ label(row.kind) }}</RouterLink></td>
           <td>{{ row.customer }}</td><td>{{ siteName(row.site_id) }}</td>
-          <template v-if="tab === 'AR aging'"><td>{{ row.due }}</td><td>{{ t(row.bucket ?? '') }}</td><td>{{ row.currency || 'AED' }}</td><td>{{ row.outstanding }}</td></template>
+          <template v-if="tab === 'AR aging'"><td>{{ row.due }}</td><td>{{ t(row.bucket ?? '') }}</td><td>{{ row.currency || 'AED' }}</td><td>{{ row.outstanding }}</td><td>{{ row.base_outstanding ?? row.outstanding }}</td></template>
           <template v-else><td>{{ t(row.status) }}</td><td>{{ row.currency || 'AED' }}</td><td>{{ row.amount }}</td></template></tr></tbody></table>
       <p v-else class="empty">{{ t('No sales records in this view.') }}</p>
     </section>

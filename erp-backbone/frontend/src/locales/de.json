@@ -1998,5 +1998,7 @@
   "Revalued amount": "Neubewerteter Betrag",
   "Unrealized FX gain/loss": "Nicht realisierte Währungsdifferenz",
   "Payables": "Verbindlichkeiten",
-  "Receivables": "Forderungen"
+  "Receivables": "Forderungen",
+  "Foreign balance": "Fremdwährungssaldo",
+  "Base amount (AED)": "Basisbetrag (AED)"
 }

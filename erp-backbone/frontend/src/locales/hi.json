@@ -1998,5 +1998,7 @@
   "Revalued amount": "पुनर्मूल्यांकित राशि",
   "Unrealized FX gain/loss": "अवास्तविक विदेशी मुद्रा लाभ/हानि",
   "Payables": "देय खाते",
-  "Receivables": "प्राप्य खाते"
+  "Receivables": "प्राप्य खाते",
+  "Foreign balance": "विदेशी मुद्रा शेष",
+  "Base amount (AED)": "आधार राशि (AED)"
 }

@@ -1998,5 +1998,7 @@
   "Revalued amount": "Monto revaluado",
   "Unrealized FX gain/loss": "Ganancia/pérdida cambiaria no realizada",
   "Payables": "Cuentas por pagar",
-  "Receivables": "Cuentas por cobrar"
+  "Receivables": "Cuentas por cobrar",
+  "Foreign balance": "Saldo en divisa",
+  "Base amount (AED)": "Monto base (AED)"
 }

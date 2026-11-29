@@ -20,8 +20,8 @@ type Invoice = {id: number; number: string; supplier_number: string; supplier: s
   settlements: {kind: string; date: string; reference: string; amount: string; entry_id: number; reason: string; return_id: number | null}[]}
 type Credit = {movement_id: number; receipt: string; ready: boolean; amount: string}
 type Templates = {items: Match[]; matched: boolean; total: string; issues: string[]}
-type Aging = {as_of: string; items: (Invoice & {paid: string; credited: string; bucket: string})[]; total: string;
-  buckets: Record<string, string>}
+type Aging = {as_of: string; items: (Invoice & {paid: string; credited: string; tx_balance?: string; bucket: string})[]; total: string;
+  buckets: Record<string, string>; currency_totals?: Record<string, string>}
 type Order = {id: number; number: string; supplier: string; site_id: number; currency?: string}
 
 const {workspace} = defineProps<{workspace: Workspace}>()
@@ -228,14 +228,14 @@ import DateInput from './DateInput.vue'
       <button class="primary" :disabled="busy">{{ t('Run report') }}</button>
     </form>
     <section v-if="result" class="panel table-panel">
-      <p>{{ t('As of date') }} · {{ result.as_of }} · {{ t('Open balance') }} · {{ result.total }} AED</p>
+      <p>{{ t('As of date') }} · {{ result.as_of }} · {{ t('Base amount (AED)') }} · <strong>{{ result.total }} AED</strong><template v-if="result.currency_totals"> · <span v-for="(val, cur) in result.currency_totals" :key="cur">[{{ cur }}: {{ val }}] </span></template></p>
       <p v-for="(value, key) in result.buckets" :key="key">{{ t(key === 'current' ? 'Not overdue' : key === 'credit' ? 'Supplier credits' : key) }} · {{ value }}</p>
       <table><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Supplier') }}</th><th>{{ t('Site') }}</th><th>{{ t('Due date') }}</th><th>{{ t('Currency') }}</th>
-        <th>{{ t('Total') }}</th><th>{{ t('Paid') }}</th><th>{{ t('Credited') }}</th><th>{{ t('Open balance') }}</th><th>{{ t('Aging bucket') }}</th></tr></thead>
+        <th>{{ t('Total') }}</th><th>{{ t('Paid') }}</th><th>{{ t('Credited') }}</th><th>{{ t('Foreign balance') }}</th><th>{{ t('Base amount (AED)') }}</th><th>{{ t('Aging bucket') }}</th></tr></thead>
         <tbody><tr v-for="row in result.items" :key="row.id">
           <td><RouterLink :to="'/payables/invoices/' + row.id">{{ row.number }}</RouterLink> · <bdi>{{ row.supplier_number }}</bdi></td>
           <td>{{ row.supplier }}</td><td>{{ siteName(row.site_id) }}</td><td>{{ row.due_date }}</td><td>{{ row.currency || 'AED' }}</td><td>{{ row.total }}</td><td>{{ row.paid }}</td>
-          <td>{{ row.credited }}</td><td>{{ row.balance }}</td><td>{{ t(row.bucket === 'current' ? 'Not overdue' : row.bucket === 'credit' ? 'Supplier credits' : row.bucket) }}</td>
+          <td>{{ row.credited }}</td><td><bdi>{{ row.tx_balance ?? row.balance }} {{ row.currency || 'AED' }}</bdi></td><td>{{ row.balance }}</td><td>{{ t(row.bucket === 'current' ? 'Not overdue' : row.bucket === 'credit' ? 'Supplier credits' : row.bucket) }}</td>
         </tr></tbody></table>
     </section>
   </template>

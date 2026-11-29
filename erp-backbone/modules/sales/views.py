@@ -564,22 +564,37 @@ def document(request, pk):
 
 @endpoint("GET", module=MODULE)
 def aging(request):
+    from collections import defaultdict
+    from decimal import Decimal
+    from accounting.services import convert_to_base
     user = request.user
     require(user, "sales.view")
     today = timezone.localdate()
     result = []
+    totals = defaultdict(lambda: Decimal("0.00"))
+    currency_totals = defaultdict(lambda: Decimal("0.00"))
     rows = visible(Document.objects.filter(kind="invoice").select_related("customer"), user, "sales.view")
     for row in rows.order_by("due", "pk"):
         value = invoice_balance(row)
         if value:
+            cur = row.currency or "AED"
+            base_val = convert_to_base(value, row.exchange_rate or Decimal("1"))
             days = (today - row.due).days
-            result.append({**summary(row), "outstanding": str(value),
-                "bucket": "credit" if value < 0 else "current" if days <= 0 else "1–30" if days <= 30 else
-                "31–60" if days <= 60 else "61–90" if days <= 90 else "91+"})
+            bucket = ("credit" if value < 0 else "current" if days <= 0 else "1–30" if days <= 30 else
+                      "31–60" if days <= 60 else "61–90" if days <= 90 else "91+")
+            totals[bucket] += base_val
+            currency_totals[cur] += value
+            result.append({**summary(row), "outstanding": str(value), "base_outstanding": str(base_val),
+                "bucket": bucket})
+    extra = {
+        "total_base": str(sum(totals.values(), Decimal("0.00"))),
+        "buckets": {k: str(v) for k, v in totals.items()},
+        "currency_totals": {k: str(v) for k, v in currency_totals.items()},
+    }
     if "page_size" in request.GET:
         from backbone.services.pagination import paginate_items
-        return {"as_of":today.isoformat(),**paginate_items(request,result,("number","customer","bucket"))}
-    return {"as_of": today.isoformat(), "items": result}
+        return {"as_of": today.isoformat(), **extra, **paginate_items(request, result, ("number", "customer", "bucket"))}
+    return {"as_of": today.isoformat(), **extra, "items": result}
 
 
 @endpoint("GET", module=MODULE)

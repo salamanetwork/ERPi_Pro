@@ -1998,5 +1998,7 @@
   "Revalued amount": "القيمة المعاد تقييمها",
   "Unrealized FX gain/loss": "أرباح/خسائر فروق عملة غير محققة",
   "Payables": "الذمم الدائنة",
-  "Receivables": "الذمم المدينة"
+  "Receivables": "الذمم المدينة",
+  "Foreign balance": "الرصيد بالعملة الأجنبية",
+  "Base amount (AED)": "المعادل بالعملة الأساسية (AED)"
 }
