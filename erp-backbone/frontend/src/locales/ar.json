@@ -430,6 +430,7 @@
   "Delegation request sent.": "تم إرسال طلب التفويض.",
   "Delegations": "التفويضات",
   "Delete": "حذف",
+  "Delete this item?": "هل تريد حذف هذا العنصر؟",
   "Delete view": "حذف العرض",
   "Deleted at": "تاريخ الحذف",
   "Deleted by": "حُذف بواسطة",
@@ -563,6 +564,8 @@
   "Estimated total": "الإجمالي التقديري",
   "Estimated unit price": "سعر الوحدة التقديري",
   "Estimated value": "القيمة التقديرية",
+  "Exchange rate": "سعر الصرف",
+  "Exchange rates": "أسعار الصرف",
   "Execute maintenance": "تنفيذ الصيانة",
   "Existing item codes and base units are fixed.": "كود الصنف ووحدة القياس الأساسية ثابتان بعد الإنشاء.",
   "Expand all": "توسيع الكل",
@@ -1241,6 +1244,7 @@
   "Remove picture": "إزالة الصورة",
   "Remove step": "إزالة الخطوة",
   "Remove the null character from this field.": "احذف المحرف الصفري من الحقل.",
+  "Reopen": "إعادة فتح",
   "Reopen project": "إعادة فتح المشروع",
   "Reopen reason": "سبب إعادة الفتح",
   "Reopen timesheet": "إعادة فتح كشف الوقت",
@@ -1986,6 +1990,5 @@
   "waiting": "بانتظار التنفيذ",
   "weeks": "أسابيع",
   "zero": "حركة بقيمة صفر",
-  "{field} is required.": "حقل «{field}» مطلوب.",
-  "Exchange rate": "سعر الصرف"
+  "{field} is required.": "حقل «{field}» مطلوب."
 }

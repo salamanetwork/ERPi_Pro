@@ -430,6 +430,7 @@
   "Delegation request sent.": "درخواست نمایندگی ارسال شد.",
   "Delegations": "هیئت ها",
   "Delete": "حذف",
+  "Delete this item?": "آیا این مورد حذف شود؟",
   "Delete view": "حذف نمای",
   "Deleted at": "زمان حذف",
   "Deleted by": "حذف شده توسط",
@@ -563,6 +564,8 @@
   "Estimated total": "کل تخمینی",
   "Estimated unit price": "قیمت واحد تخمینی",
   "Estimated value": "ارزش تخمینی",
+  "Exchange rate": "نرخ ارز",
+  "Exchange rates": "نرخ‌های ارز",
   "Execute maintenance": "اجرای تعمیر و نگهداری",
   "Existing item codes and base units are fixed.": "کدهای اقلام موجود و واحدهای پایه ثابت هستند.",
   "Expand all": "گسترش همه",
@@ -1241,6 +1244,7 @@
   "Remove picture": "حذف عکس",
   "Remove step": "مرحله حذف",
   "Remove the null character from this field.": "کاراکتر null را از این فیلد حذف کنید.",
+  "Reopen": "بازگشایی مجدد",
   "Reopen project": "بازگشایی پروژه",
   "Reopen reason": "بازگشایی دلیل",
   "Reopen timesheet": "بازگشایی مجدد جدول زمانی",
@@ -1986,6 +1990,5 @@
   "waiting": "منتظر",
   "weeks": "هفته",
   "zero": "صفر",
-  "{field} is required.": "{field} مورد نیاز است.",
-  "Exchange rate": "نرخ ارز"
+  "{field} is required.": "{field} مورد نیاز است."
 }

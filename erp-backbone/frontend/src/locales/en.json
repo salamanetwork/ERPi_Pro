@@ -430,6 +430,7 @@
   "Delegation request sent.": "Delegation request sent.",
   "Delegations": "Delegations",
   "Delete": "Delete",
+  "Delete this item?": "Delete this item?",
   "Delete view": "Delete view",
   "Deleted at": "Deleted at",
   "Deleted by": "Deleted by",
@@ -563,6 +564,8 @@
   "Estimated total": "Estimated total",
   "Estimated unit price": "Estimated unit price",
   "Estimated value": "Estimated value",
+  "Exchange rate": "Exchange rate",
+  "Exchange rates": "Exchange rates",
   "Execute maintenance": "Execute maintenance",
   "Existing item codes and base units are fixed.": "Existing item codes and base units are fixed.",
   "Expand all": "Expand all",
@@ -1241,6 +1244,7 @@
   "Remove picture": "Remove picture",
   "Remove step": "Remove step",
   "Remove the null character from this field.": "Remove the null character from this field.",
+  "Reopen": "Reopen",
   "Reopen project": "Reopen project",
   "Reopen reason": "Reopen reason",
   "Reopen timesheet": "Reopen timesheet",
@@ -1986,6 +1990,5 @@
   "waiting": "waiting",
   "weeks": "weeks",
   "zero": "zero",
-  "{field} is required.": "{field} is required.",
-  "Exchange rate": "Exchange rate"
+  "{field} is required.": "{field} is required."
 }

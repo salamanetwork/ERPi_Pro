@@ -225,8 +225,7 @@ import DateInput from './DateInput.vue'
         <ul v-if="progress.receipts.length"><li v-for="receipt in progress.receipts" :key="receipt.id">
           <RouterLink :to="'/inventory/receipts/' + receipt.id">{{ receipt.number }}</RouterLink></li></ul>
         <div v-if="allows(workspace, 'inventory.receive', record.site_id)" class="empty">
-          <p v-if="record.currency !== 'AED'">{{ t('Goods receipts require an AED purchase order.') }}</p>
-          <RouterLink v-else-if="progress.receipt_status !== 'received'" class="button primary" :to="'/inventory/receive/' + record.id">{{ t('Create goods receipt') }}</RouterLink>
+          <RouterLink v-if="progress.receipt_status !== 'received'" class="button primary" :to="'/inventory/receive/' + record.id">{{ t('Create goods receipt') }}</RouterLink>
         </div>
       </template>
     </section>

@@ -430,6 +430,7 @@
   "Delegation request sent.": "प्रतिनिधिमंडल अनुरोध भेजा गया.",
   "Delegations": "प्रतिनिधिमंडल",
   "Delete": "हटाएं",
+  "Delete this item?": "क्या इस आइटम को हटाना है?",
   "Delete view": "दृश्य हटाएँ",
   "Deleted at": "हटाने का समय",
   "Deleted by": "द्वारा हटाया गया",
@@ -563,6 +564,8 @@
   "Estimated total": "अनुमानित कुल",
   "Estimated unit price": "अनुमानित इकाई मूल्य",
   "Estimated value": "अनुमानित मूल्य",
+  "Exchange rate": "विनिमय दर",
+  "Exchange rates": "विनिमय दरें",
   "Execute maintenance": "रखरखाव निष्पादित करें",
   "Existing item codes and base units are fixed.": "मौजूदा आइटम कोड और आधार इकाइयां तय हो गई हैं।",
   "Expand all": "सभी का विस्तार करें",
@@ -1241,6 +1244,7 @@
   "Remove picture": "चित्र हटाएँ",
   "Remove step": "चरण हटाएँ",
   "Remove the null character from this field.": "इस फ़ील्ड से शून्य वर्ण हटाएँ.",
+  "Reopen": "पुनः खोलें",
   "Reopen project": "प्रोजेक्ट पुनः खोलें",
   "Reopen reason": "कारण पुनः खोलें",
   "Reopen timesheet": "टाइमशीट पुनः खोलें",
@@ -1986,6 +1990,5 @@
   "waiting": "प्रतीक्षा कर रहे हैं",
   "weeks": "सप्ताह",
   "zero": "शून्य",
-  "{field} is required.": "{field} आवश्यक है.",
-  "Exchange rate": "विनिमय दर"
+  "{field} is required.": "{field} आवश्यक है."
 }

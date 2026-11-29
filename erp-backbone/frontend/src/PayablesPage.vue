@@ -13,7 +13,7 @@ type Match = {movement_id: number; receipt: string; receipt_id: number; item_id:
   quantity: string; unit_price: string; expected_price: string; available: string; returned: string; billed: string; amount: string; issues: string[]}
 type Line = {movement_id: number; quantity: string; unit_price: string}
 type Invoice = {id: number; number: string; supplier_number: string; supplier: string; supplier_id: number; site_id: number;
-  order_id: number; order: string; invoice_date: string; due_date: string; posting_date: string | null;
+  order_id: number; order: string; currency: string; exchange_rate: string; transaction_total?: string; invoice_date: string; due_date: string; posting_date: string | null;
   status: string; revision: number; total: string; declared_total: string; entry_id: number | null; reversal_entry_id: number | null; balance: string;
   can_post?: boolean; posting_routing?: {site_id: number; created_by: string; eligible_reviewers: string[]};
   lines: Line[]; match: Match[];
@@ -22,7 +22,7 @@ type Credit = {movement_id: number; receipt: string; ready: boolean; amount: str
 type Templates = {items: Match[]; matched: boolean; total: string; issues: string[]}
 type Aging = {as_of: string; items: (Invoice & {paid: string; credited: string; bucket: string})[]; total: string;
   buckets: Record<string, string>}
-type Order = {id: number; number: string; supplier: string; site_id: number}
+type Order = {id: number; number: string; supplier: string; site_id: number; currency?: string}
 
 const {workspace} = defineProps<{workspace: Workspace}>()
 const route = useRoute()
@@ -45,6 +45,7 @@ const form = ref({supplier_number: '', invoice_date: '', due_date: '', declared_
 const quantities = ref<Record<number, {quantity: string; unit_price: string}>>({})
 const today = () => new Intl.DateTimeFormat('sv-SE').format(new Date())
 const date = ref(today())
+const exchangeRate = ref('')
 const preview = ref<Templates>()
 const result = ref<Aging>()
 const asOf = ref(today())
@@ -64,7 +65,9 @@ const editable = computed(() => createMode.value || (current.value?.status === '
 const candidateOrders = computed(() => orders.value.filter(row => permits('create', row.site_id)))
 const supplierOptions = computed(() => Array.from(new Map(rows.value.map(row => [row.supplier_id, row.supplier]))))
 const candidates = computed(() => current.value ? rows.value.filter(row => row.status === 'posted' &&
-  row.supplier_id === current.value?.supplier_id && row.site_id === current.value?.site_id) : [])
+  row.supplier_id === current.value?.supplier_id && row.site_id === current.value?.site_id &&
+  (row.currency || 'AED') === (current.value?.currency || 'AED')) : [])
+const activeCurrency = computed(() => current.value?.currency || candidateOrders.value.find(row => row.id === order.value)?.currency || 'AED')
 const siteName = (id: number) => workspace.sites.find(row => row.id === id)?.name ?? String(id)
 const issue = (code: string) => t(issueLabels[code] ?? code)
 const issueLabels: Record<string, string> = {
@@ -168,7 +171,8 @@ function match(post = false) {
   if (!row) return
   return run(async () => {
     const path = '/ap/invoices/' + row.id
-    const data = {posting_date: date.value, revision: row.revision}
+    const rateVal = exchangeRate.value.trim()
+    const data = {posting_date: date.value, revision: row.revision, ...(rateVal && (row.currency || 'AED') !== 'AED' ? {exchange_rate: rateVal} : {})}
     if (post) {
       await mutate(path + '/post', data)
       await load()
@@ -178,7 +182,7 @@ function match(post = false) {
 }
 function startSettlement(kind: 'payment' | 'credit' | 'reverse') {
   settlement.value = kind
-  reference.value = reason.value = amount.value = ''
+  reference.value = reason.value = amount.value = exchangeRate.value = ''
   creditMove.value = undefined
   allocations.value = {}
 }
@@ -188,7 +192,8 @@ function settle() {
   return run(async () => {
     const data = {posting_date: date.value, reference: reference.value, reason: reason.value}
     if (settlement.value === 'payment') {
-      await mutate('/ap/payments', {...data, allocations: Object.entries(allocations.value)
+      const rateVal = exchangeRate.value.trim()
+      await mutate('/ap/payments', {...data, ...(rateVal && (row.currency || 'AED') !== 'AED' ? {exchange_rate: rateVal} : {}), allocations: Object.entries(allocations.value)
         .filter(([, amount]) => Number(amount) > 0).map(([id, amount]) => ({invoice_id: Number(id), amount}))})
     } else if (settlement.value === 'reverse') await mutate('/ap/invoices/' + row.id + '/reverse', {...data, revision: row.revision})
     else await mutate('/ap/invoices/' + row.id + '/credits', {...data, movement_id: creditMove.value, amount: amount.value})
@@ -225,11 +230,11 @@ import DateInput from './DateInput.vue'
     <section v-if="result" class="panel table-panel">
       <p>{{ t('As of date') }} · {{ result.as_of }} · {{ t('Open balance') }} · {{ result.total }} AED</p>
       <p v-for="(value, key) in result.buckets" :key="key">{{ t(key === 'current' ? 'Not overdue' : key === 'credit' ? 'Supplier credits' : key) }} · {{ value }}</p>
-      <table><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Supplier') }}</th><th>{{ t('Site') }}</th><th>{{ t('Due date') }}</th>
+      <table><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Supplier') }}</th><th>{{ t('Site') }}</th><th>{{ t('Due date') }}</th><th>{{ t('Currency') }}</th>
         <th>{{ t('Total') }}</th><th>{{ t('Paid') }}</th><th>{{ t('Credited') }}</th><th>{{ t('Open balance') }}</th><th>{{ t('Aging bucket') }}</th></tr></thead>
         <tbody><tr v-for="row in result.items" :key="row.id">
           <td><RouterLink :to="'/payables/invoices/' + row.id">{{ row.number }}</RouterLink> · <bdi>{{ row.supplier_number }}</bdi></td>
-          <td>{{ row.supplier }}</td><td>{{ siteName(row.site_id) }}</td><td>{{ row.due_date }}</td><td>{{ row.total }}</td><td>{{ row.paid }}</td>
+          <td>{{ row.supplier }}</td><td>{{ siteName(row.site_id) }}</td><td>{{ row.due_date }}</td><td>{{ row.currency || 'AED' }}</td><td>{{ row.total }}</td><td>{{ row.paid }}</td>
           <td>{{ row.credited }}</td><td>{{ row.balance }}</td><td>{{ t(row.bucket === 'current' ? 'Not overdue' : row.bucket === 'credit' ? 'Supplier credits' : row.bucket) }}</td>
         </tr></tbody></table>
     </section>
@@ -239,7 +244,7 @@ import DateInput from './DateInput.vue'
       <th>{{ t('Purchase order') }}</th><th>{{ t('Status') }}</th><th>{{ t('Total') }}</th></tr></thead>
       <tbody><tr v-for="row in rows" :key="row.id"><td><RouterLink :to="'/payables/invoices/' + row.id">{{ row.number }}</RouterLink></td>
         <td>{{ row.supplier_number }}</td><td>{{ row.supplier }}</td><td>{{ row.order }}</td><td>{{ t(row.status === 'draft' ? 'Draft' : row.status === 'reversed' ? 'Reversed' : 'Posted') }}</td>
-        <td>{{ row.declared_total }} AED</td></tr></tbody></table>
+        <td><bdi>{{ row.declared_total }} {{ row.currency || 'AED' }}</bdi></td></tr></tbody></table>
     <p v-else class="empty muted">{{ t('No supplier invoices.') }}</p>
   </section>
   <template v-else-if="createMode || current">
@@ -247,18 +252,18 @@ import DateInput from './DateInput.vue'
       <div class="field-wrap" v-if="createMode"><label>{{ t('Purchase order') }}<select data-field="order" v-model="order" required @change="run(() => loadReceipts(order))">
         <option v-for="row in candidateOrders" :key="row.id" :value="row.id">{{ row.number }} · {{ row.supplier }} · {{ siteName(row.site_id) }}</option>
       </select></label><FieldHint :label="t('Purchase order')" required /></div>
-      <p v-else-if="current">{{ t('Purchase order') }} · {{ current.order }} · {{ current.supplier }} · {{ siteName(current.site_id) }}</p>
+      <p v-else-if="current">{{ t('Purchase order') }} · {{ current.order }} · {{ current.supplier }} · {{ siteName(current.site_id) }} · {{ current.currency || 'AED' }}<span v-if="current.currency && current.currency !== 'AED'"> ({{ t('Exchange rate') }}: {{ current.exchange_rate }})</span></p>
       <div class="field-wrap"><label>{{ t('Supplier invoice number') }}<input data-field="supplier_number" :placeholder="t('Enter {field}').replace('{field}', t('Supplier invoice number'))" v-model="form.supplier_number" required maxlength="100" :readonly="!editable"></label><FieldHint :label="t('Supplier invoice number')" required :readonly="!editable" /></div>
       <DateInput data-field="invoice_date" :label="t('Invoice date')" v-model="form.invoice_date" type="date" required :readonly="!editable" />
       <DateInput data-field="due_date" :label="t('Due date')" v-model="form.due_date" type="date" required :readonly="!editable" />
-      <div class="field-wrap"><label>{{ t('Supplier invoice total (AED)') }}<input data-field="declared_total" :placeholder="t('e.g., 125.50')" v-model="form.declared_total" inputmode="decimal" required :readonly="!editable"></label><FieldHint :label="t('Supplier invoice total (AED)')" required :readonly="!editable" /></div>
+      <div class="field-wrap"><label>{{ t('Total') }} ({{ activeCurrency }})<input data-field="declared_total" :placeholder="t('e.g., 125.50')" v-model="form.declared_total" inputmode="decimal" required :readonly="!editable"></label><FieldHint :label="t('Total')" required :readonly="!editable" /></div>
       <div v-if="editable" class="table-panel">
         <table><thead><tr><th>{{ t('Goods receipt') }}</th><th>{{ t('PO line') }}</th><th>{{ t('Available') }}</th>
           <th>{{ t('Billed quantity') }}</th><th>{{ t('Returned quantity') }}</th><th>{{ t('Quantity') }}</th><th>{{ t('Unit price') }}</th></tr></thead>
           <tbody><tr v-for="row in eligible" :key="row.movement_id">
             <td>{{ row.receipt }} · #{{ row.movement_id }}</td><td>{{ row.po_line_id }}</td><td>{{ row.available }}</td><td>{{ row.billed }}</td><td>{{ row.returned }}</td>
-            <td><div class="field-wrap table-field"><input :data-field="invoiceLineField(row.movement_id, 'quantity')" :placeholder="t('e.g., 2.500')" v-model="quantities[row.movement_id]!.quantity" inputmode="decimal" :aria-label="t('Quantity') + ' ' + row.movement_id"><FieldHint :label="t('Quantity')" /></div></td>
-            <td><div class="field-wrap table-field"><input :data-field="invoiceLineField(row.movement_id, 'unit_price')" :placeholder="t('e.g., 125.50')" v-model="quantities[row.movement_id]!.unit_price" inputmode="decimal" :aria-label="t('Unit price') + ' ' + row.movement_id"><FieldHint :label="t('Unit price')" /></div></td>
+            <td style="min-inline-size: 125px;"><div class="field-wrap table-field"><input style="min-inline-size: 85px;" :data-field="invoiceLineField(row.movement_id, 'quantity')" :placeholder="t('e.g., 2.500')" v-model="quantities[row.movement_id]!.quantity" inputmode="decimal" :aria-label="t('Quantity') + ' ' + row.movement_id"><FieldHint :label="t('Quantity')" /></div></td>
+            <td style="min-inline-size: 155px;"><div class="field-wrap table-field"><input style="min-inline-size: 115px;" :data-field="invoiceLineField(row.movement_id, 'unit_price')" :placeholder="t('e.g., 125.50')" v-model="quantities[row.movement_id]!.unit_price" inputmode="decimal" :aria-label="t('Unit price') + ' ' + row.movement_id"><FieldHint :label="t('Unit price')" /></div></td>
           </tr></tbody></table>
       </div>
       <button v-if="editable" class="primary" :disabled="busy">{{ t('Save draft') }}</button>
@@ -278,6 +283,7 @@ import DateInput from './DateInput.vue'
       </div>
       <form v-validated-form class="record-form" @submit.prevent="match(($event as SubmitEvent).submitter?.getAttribute('value') === 'post')">
         <DateInput data-field="posting_date" :label="t('Posting date')" v-model="date" type="date" required />
+        <div v-if="current.currency && current.currency !== 'AED'" class="field-wrap"><label>{{ t('Exchange rate') }}<input data-field="exchange_rate" placeholder="3.67250000" v-model="exchangeRate" inputmode="decimal"></label><FieldHint :label="t('Exchange rate')" /></div>
         <div class="actions">
           <button class="secondary" :disabled="busy">{{ t('Match') }}</button>
           <button v-if="current.can_post" class="primary" value="post" :disabled="busy || !preview?.matched">{{ t('Post supplier invoice') }}</button>
@@ -293,7 +299,7 @@ import DateInput from './DateInput.vue'
     </section>
     <section v-else-if="current" class="panel record-form approval-section">
       <h2>{{ t('Supplier settlements') }}</h2>
-      <p>{{ t('Open balance') }} · {{ current.balance }} AED · {{ t('Posting date') }} · {{ current.posting_date }}
+      <p>{{ t('Open balance') }} · {{ current.balance }} AED ({{ current.currency || 'AED' }}) · {{ t('Posting date') }} · {{ current.posting_date }}
         · <RouterLink :to="{path: '/accounting/journals', query: {entry: current.entry_id}}">JE-{{ current.entry_id }}</RouterLink></p>
       <ul><li v-for="line in current.match" :key="line.movement_id">{{ line.receipt }} · #{{ line.movement_id }}
         · {{ line.quantity }} × {{ line.unit_price }} · {{ line.amount }} AED</li></ul>
@@ -308,6 +314,7 @@ import DateInput from './DateInput.vue'
       </div>
       <form v-validated-form v-if="settlement" class="record-form" @submit.prevent="settle">
         <DateInput data-field="date" :label="t('Posting date')" v-model="date" type="date" required />
+        <div v-if="settlement === 'payment' && current.currency && current.currency !== 'AED'" class="field-wrap"><label>{{ t('Exchange rate') }}<input data-field="exchange_rate" placeholder="3.67250000" v-model="exchangeRate" inputmode="decimal"></label><FieldHint :label="t('Exchange rate')" /></div>
         <div class="field-wrap" v-if="settlement !== 'reverse'"><label>{{ t('Reference') }}<input data-field="reference" :placeholder="t('e.g., REF-001')" v-model="reference" required maxlength="100"></label><FieldHint :label="t('Reference')" required /></div>
         <div class="field-wrap"><label>{{ t('Reason') }}<input data-field="reason" :placeholder="t('Explain the reason')" v-model="reason" :required="settlement !== 'payment'" maxlength="1000"></label><FieldHint :label="t('Reason')" :required="settlement !== 'payment'" /></div>
         <template v-if="settlement === 'credit'">

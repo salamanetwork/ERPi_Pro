@@ -430,6 +430,7 @@
   "Delegation request sent.": "وفد کی درخواست بھیجی گئی۔",
   "Delegations": "وفود",
   "Delete": "حذف کریں",
+  "Delete this item?": "کیا آپ اس آئٹم کو حذف کرنا چاہتے ہیں؟",
   "Delete view": "منظر کو حذف کریں",
   "Deleted at": "حذف کرنے کا وقت",
   "Deleted by": "حذف کرنے والا",
@@ -563,6 +564,8 @@
   "Estimated total": "تخمینی کل",
   "Estimated unit price": "تخمینہ یونٹ کی قیمت",
   "Estimated value": "تخمینی قیمت",
+  "Exchange rate": "شرح تبادلہ",
+  "Exchange rates": "شرحِ تبادلہ",
   "Execute maintenance": "دیکھ بھال پر عمل کریں",
   "Existing item codes and base units are fixed.": "موجودہ آئٹم کوڈز اور بیس یونٹس طے شدہ ہیں۔",
   "Expand all": "تمام کو پھیلائیں",
@@ -1241,6 +1244,7 @@
   "Remove picture": "تصویر ہٹائیں",
   "Remove step": "قدم ہٹائیں",
   "Remove the null character from this field.": "اس فیلڈ سے null کردار کو ہٹا دیں۔",
+  "Reopen": "دوبارہ کھولیں",
   "Reopen project": "پروجیکٹ کو دوبارہ کھولیں",
   "Reopen reason": "وجہ دوبارہ کھولیں",
   "Reopen timesheet": "ٹائم شیٹ دوبارہ کھولیں",
@@ -1986,6 +1990,5 @@
   "waiting": "انتظار",
   "weeks": "ہفتے",
   "zero": "صفر",
-  "{field} is required.": "{field} درکار ہے۔",
-  "Exchange rate": "شرح تبادلہ"
+  "{field} is required.": "{field} درکار ہے۔"
 }

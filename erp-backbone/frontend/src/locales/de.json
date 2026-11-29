@@ -430,6 +430,7 @@
   "Delegation request sent.": "Delegationsanfrage gesendet.",
   "Delegations": "Delegationen",
   "Delete": "Löschen",
+  "Delete this item?": "Dieses Element löschen?",
   "Delete view": "Ansicht löschen",
   "Deleted at": "Gelöscht am",
   "Deleted by": "Gelöscht von",
@@ -563,6 +564,8 @@
   "Estimated total": "Geschätzte Gesamtsumme",
   "Estimated unit price": "Geschätzter Stückpreis",
   "Estimated value": "Geschätzter Wert",
+  "Exchange rate": "Wechselkurs",
+  "Exchange rates": "Wechselkurse",
   "Execute maintenance": "Wartung durchführen",
   "Existing item codes and base units are fixed.": "Bestehende Artikelcodes und Basiseinheiten werden behoben.",
   "Expand all": "Alles erweitern",
@@ -1241,6 +1244,7 @@
   "Remove picture": "Bild entfernen",
   "Remove step": "Schritt",
   "Remove the null character from this field.": "entfernen Entfernen Sie das Nullzeichen aus diesem Feld.",
+  "Reopen": "Wieder öffnen",
   "Reopen project": "Projekt erneut öffnen",
   "Reopen reason": "Grund für erneutes Öffnen",
   "Reopen timesheet": "Stundenzettel erneut öffnen",
@@ -1986,6 +1990,5 @@
   "waiting": "warten",
   "weeks": "Wochen",
   "zero": "Null",
-  "{field} is required.": "{field} ist erforderlich.",
-  "Exchange rate": "Wechselkurs"
+  "{field} is required.": "{field} ist erforderlich."
 }

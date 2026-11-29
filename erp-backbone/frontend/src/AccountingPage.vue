@@ -11,8 +11,9 @@ import { locale, message, t } from './i18n'
 
 type Account = {id: number; code: string; name: string; kind: string; parent_id: number | null; detail: boolean; control: boolean; active: boolean}
 type Period = {id: number; start: string; end: string; closed_at: string | null}
-type Rule = {id: number; kind: string; starts: string; inventory_id: number; offset_id: number; variance_id?: number}
+type Rule = {id: number; kind: string; starts: string; inventory_id: number; offset_id: number; variance_id?: number | null}
 type Reference = {center_active?:boolean|null;center_site_id?:number|null;id: number; code: string; name: string; kind: string; rate: string | null; starts: string | null}
+type FxRate = {id: number; from_currency: string; to_currency: string; rate: string; effective_date: string; rate_type: string}
 type Setup = {cutoff: string | null; activated_at: string | null; accounts: Account[]; periods: Period[]; rules: Rule[]; references: Reference[]}
 type Line = {account_id?: number; site_id?: number | null; cost_center_id?: number | null; debit: string; credit: string}
 type Entry = {id: number; number: string; date: string; source_date: string | null; kind: string; description: string;
@@ -72,6 +73,8 @@ const kinds = ['asset', 'liability', 'equity', 'revenue', 'expense']
 const acct = ref<Partial<Account>>({kind: 'asset', detail: true, active: true})
 const rule = ref<Partial<Rule>>({kind: 'receipt'})
 const refForm = ref<Partial<Reference>>({kind: 'tax'})
+const fxRates = ref<FxRate[]>([])
+const fxForm = ref<{id?: number; from_currency: string; to_currency: string; rate: string; effective_date: string; rate_type: string}>({from_currency: 'USD', to_currency: 'AED', rate: '', effective_date: '', rate_type: 'spot'})
 const draft = ref<{id?: number; revision?: number; date: string; description: string; lines: Line[]; reverse?: number}>()
 const blankLine = (): Line => ({debit: '0.00', credit: '0.00'})
 const error = ref('')
@@ -83,6 +86,28 @@ const siteName = (id: number) => workspace.sites.find(s => s.id === id)?.name ??
 const explain = (value: string) => t(value ? value : 'Waiting to post')
 const normalAccounts = computed(() => config.value?.accounts.filter(a => a.active && a.detail && !a.control) ?? [])
 
+const tblState = ref<Record<string, {page: number; size: number; query: string}>>({})
+function tbl(key: string) {
+  if (!tblState.value[key]) tblState.value[key] = {page: 1, size: 25, query: ''}
+  return tblState.value[key]!
+}
+function filterAndPage<T>(key: string, items: T[], extract: (row: T) => (string | number | null | undefined)[]) {
+  const s = tbl(key)
+  const q = s.query.trim().toLowerCase()
+  const filtered = q ? items.filter(row => extract(row).some(v => v != null && String(v).toLowerCase().includes(q))) : items
+  const start = (s.page - 1) * s.size
+  return {total: filtered.length, rows: filtered.slice(start, start + s.size)}
+}
+const reportPaged = computed(() => filterAndPage('report', report.value?.items ?? [], r => Object.values(r)))
+const accountsPaged = computed(() => filterAndPage('accounts', config.value?.accounts ?? [], a => [a.code, a.name, a.kind, code(a.parent_id)]))
+const periodsPaged = computed(() => filterAndPage('periods', config.value?.periods ?? [], p => [p.start, p.end, p.closed_at ? 'closed' : 'open']))
+const rulesPaged = computed(() => filterAndPage('rules', config.value?.rules ?? [], r => [r.id, r.kind, r.starts, code(r.inventory_id), code(r.offset_id), code(r.variance_id)]))
+const refsPaged = computed(() => filterAndPage('refs', config.value?.references ?? [], r => [r.code, r.name, r.kind, r.starts, r.rate]))
+const ratesPaged = computed(() => filterAndPage('rates', fxRates.value, r => [r.from_currency, r.to_currency, r.rate, r.rate_type, r.effective_date]))
+const cutoverInvPaged = computed(() => filterAndPage('cutoverInv', opening.value?.inventory ?? [], r => [siteName(r.site_id), r.value]))
+const cutoverGrniPaged = computed(() => filterAndPage('cutoverGrni', opening.value?.grni ?? [], r => [siteName(r.site_id), r.movement_id, r.supplier, r.receipt, r.value]))
+const cutoverTransitPaged = computed(() => filterAndPage('cutoverTransit', opening.value?.in_transit ?? [], r => [siteName(r.site_id), r.movement_id, r.value]))
+
 async function run(task: () => Promise<void>) {
   if (busy.value) return
   busy.value = true
@@ -90,7 +115,65 @@ async function run(task: () => Promise<void>) {
   notice.value = ''
   try { await task() } catch (failure) { error.value = message(failure) } finally { busy.value = false }
 }
-async function getSetup() { config.value = await api<Setup>('/accounting/setup') }
+async function getSetup() {
+  config.value = await api<Setup>('/accounting/setup')
+  try { const fx = await api<{items: FxRate[]}>('/accounting/exchange-rates'); fxRates.value = fx.items } catch { fxRates.value = [] }
+}
+function saveFxRate() {
+  void run(async () => {
+    const code = fxForm.value.from_currency.trim().toUpperCase()
+    const payload = {...fxForm.value, from_currency: code, to_currency: fxForm.value.to_currency.trim().toUpperCase() || 'AED'}
+    await api('/accounting/currencies', 'POST', {code, name: code, active: true})
+    if (fxForm.value.id) {
+      await api('/accounting/exchange-rates/' + fxForm.value.id, 'PATCH', payload)
+    } else {
+      await api('/accounting/exchange-rates', 'POST', payload)
+    }
+    await getSetup()
+    fxForm.value = {from_currency: 'USD', to_currency: 'AED', rate: '', effective_date: '', rate_type: 'spot'}
+    notice.value = 'Changes saved.'
+  })
+}
+function saveRule() {
+  void run(async () => {
+    if (rule.value.id) {
+      await api('/accounting/rules/' + rule.value.id, 'PATCH', rule.value)
+    } else {
+      await api('/accounting/rules', 'POST', rule.value)
+    }
+    await getSetup()
+    rule.value = {kind: 'receipt'}
+    notice.value = 'Changes saved.'
+  })
+}
+function saveReference() {
+  void run(async () => {
+    if (refForm.value.id) {
+      await api('/accounting/references/' + refForm.value.id, 'PATCH', refForm.value)
+    } else {
+      await api('/accounting/references', 'POST', refForm.value)
+    }
+    await getSetup()
+    refForm.value = {kind: 'tax'}
+    notice.value = 'Changes saved.'
+  })
+}
+function toggleAccountActive(a: Account) {
+  void run(async () => {
+    await api('/accounting/accounts', 'POST', {...a, active: !a.active})
+    await getSetup()
+    notice.value = 'Changes saved.'
+  })
+}
+function removeSetupItem(path: string, reset?: () => void) {
+  if (!window.confirm(t('Delete this item?'))) return
+  void run(async () => {
+    await api('/accounting/' + path, 'DELETE')
+    if (reset) reset()
+    await getSetup()
+    notice.value = 'Changes saved.'
+  })
+}
 async function journals(before?: number) {
   const result = await api<{items: Entry[];count:number; next_before: number | null}>('/accounting/journals?' +queryPage()+ (before ? '&before=' + before : ''))
   rows.value = before ? [...rows.value, ...result.items] : result.items
@@ -146,9 +229,10 @@ function post() {
     notice.value = 'Journal posted.'
   })
 }
-function saveConfig(path: string, payload: object) {
+function saveConfig(path: string, payload: object, reset?: () => void) {
   void run(async () => {
     await api('/accounting/' + path, 'POST', payload)
+    if (reset) reset()
     await getSetup()
     opening.value = undefined
     notice.value = 'Changes saved.'
@@ -306,23 +390,24 @@ import DateInput from './DateInput.vue'
       <button class="primary" :disabled="busy">{{ t('Run report') }}</button>
     </form>
     <section v-if="report" class="panel table-panel approval-section">
+      <TableToolbar :page="tbl('report').page" :size="tbl('report').size" :count="reportPaged.total" :query="tbl('report').query" @page="tbl('report').page=$event" @size="tbl('report').size=$event;tbl('report').page=1" @search="tbl('report').query=$event;tbl('report').page=1" />
       <p v-if="report.opening" class="empty">{{ t('Opening balance') }} · {{ report.opening }} AED</p>
       <table v-if="statement === 'trial'"><thead><tr><th>{{ t('Account') }}</th><th>{{ t('Opening balance') }}</th><th>{{ t('Debit') }}</th><th>{{ t('Credit') }}</th><th>{{ t('Closing balance') }}</th></tr></thead>
-        <tbody><tr v-for="row in report.items" :key="Number(row.id)"><td>{{ row.code }} · {{ row.name }}</td><td>{{ row.opening }}</td><td>{{ row.debit }}</td><td>{{ row.credit }}</td><td>{{ row.closing }}</td></tr></tbody></table>
+        <tbody><tr v-for="row in reportPaged.rows" :key="Number(row.id)"><td>{{ row.code }} · {{ row.name }}</td><td>{{ row.opening }}</td><td>{{ row.debit }}</td><td>{{ row.credit }}</td><td>{{ row.closing }}</td></tr></tbody></table>
       <table v-else-if="statement === 'ledger'"><thead><tr><th>{{ t('Journal entry') }}</th><th>{{ t('Posting date') }}</th><th>{{ t('Description') }}</th><th>{{ t('Amount') }} AED</th></tr></thead>
-        <tbody><tr v-for="(row, index) in report.items" :key="index"><td><button class="secondary" @click="openEntry(Number(row.entry_id))">{{ row.number }}</button></td><td>{{ row.date }}</td><td>{{ row.description }}</td><td>{{ row.amount }}</td></tr></tbody></table>
+        <tbody><tr v-for="(row, index) in reportPaged.rows" :key="index"><td><button class="secondary" @click="openEntry(Number(row.entry_id))">{{ row.number }}</button></td><td>{{ row.date }}</td><td>{{ row.description }}</td><td>{{ row.amount }}</td></tr></tbody></table>
       <table v-else><thead><tr><th>{{ t('Supplier') }}</th><th>GRN</th><th>PO</th><th>{{ t('Site') }}</th><th>{{ t('Movement') }}</th><th>{{ t('Original amount') }}</th><th>{{ t('Returned amount') }}</th><th>{{ t('Invoiced amount') }}</th><th>{{ t('Open balance') }}</th></tr></thead>
-        <tbody><tr v-for="row in report.items" :key="Number(row.movement_id)"><td>{{ row.supplier }}</td><td>{{ row.receipt }}</td><td>{{ row.order }}</td><td>{{ siteName(Number(row.site_id)) }}</td><td>#{{ row.movement_id }}</td><td>{{ row.original_value }}</td><td>{{ row.returned_value }}</td><td>{{ row.invoiced_value }}</td><td>{{ row.value }}</td></tr></tbody></table>
-      <p v-if="!report.items.length" class="empty">{{ t('No report rows.') }}</p>
+        <tbody><tr v-for="row in reportPaged.rows" :key="Number(row.movement_id)"><td>{{ row.supplier }}</td><td>{{ row.receipt }}</td><td>{{ row.order }}</td><td>{{ siteName(Number(row.site_id)) }}</td><td>#{{ row.movement_id }}</td><td>{{ row.original_value }}</td><td>{{ row.returned_value }}</td><td>{{ row.invoiced_value }}</td><td>{{ row.value }}</td></tr></tbody></table>
+      <p v-if="!reportPaged.total" class="empty">{{ t('No report rows.') }}</p>
     </section>
   </template>
   <template v-if="tab === 'Accounting setup' && config">
     <nav class="section-tabs">
-      <button v-for="item in [{id:'accounts',label: t('Chart of accounts')},{id:'periods',label: t('Financial periods')},{id:'rules',label: t('Posting rules')},{id:'cutover',label: t('Cutover')},{id:'references',label: t('Reference data')}]" :key="item.id" class="tab-link"
+      <button v-for="item in [{id:'accounts',label: t('Chart of accounts')},{id:'periods',label: t('Financial periods')},{id:'rules',label: t('Posting rules')},{id:'cutover',label: t('Cutover')},{id:'references',label: t('Reference data')},{id:'rates',label: t('Exchange rates')}]" :key="item.id" class="tab-link"
         :aria-current="form === item.id ? 'page' : undefined" @click="showSetup(item.id)">{{ t(item.label) }}</button>
     </nav>
     <template v-if="form === 'accounts'">
-      <form v-validated-form v-if="permissions('setup')" class="panel record-form" @submit.prevent="saveConfig('accounts', acct)">
+      <form v-validated-form v-if="permissions('setup')" class="panel record-form" @submit.prevent="saveConfig('accounts', acct, () => { acct = {kind: 'asset', detail: true, active: true} })">
         <h2>{{ t(acct.id ? 'Edit account' : 'New account') }}</h2>
         <div class="field-wrap"><label>{{ t('Code') }}<input data-field="code" :placeholder="t('e.g., CODE-001')" v-model="acct.code" required maxlength="24"></label><FieldHint :label="t('Code')" required /></div>
         <div class="field-wrap"><label>{{ t('Name') }}<input data-field="name" :placeholder="t('e.g., John Doe')" v-model="acct.name" required maxlength="120"></label><FieldHint :label="t('Name')" required /></div>
@@ -331,11 +416,17 @@ import DateInput from './DateInput.vue'
         <div class="field-wrap"><label class="delegation-check"><input data-field="detail" v-model="acct.detail" type="checkbox">{{ t('Posting account') }}</label><FieldHint :label="t('Posting account')" /></div>
         <div class="field-wrap"><label class="delegation-check"><input data-field="active" v-model="acct.active" type="checkbox">{{ t('Active') }}</label><FieldHint :label="t('Active')" /></div>
         <div class="actions"><button class="primary" :disabled="busy">{{ t('Save') }}</button>
-          <button type="button" class="secondary" @click="acct = {kind: 'asset', detail: true, active: true}">{{ t('New account') }}</button></div>
+          <button v-if="acct.id" type="button" class="secondary" @click="acct = {kind: 'asset', detail: true, active: true}">{{ t('Cancel') }}</button>
+          <button v-else type="button" class="secondary" @click="acct = {kind: 'asset', detail: true, active: true}">{{ t('New account') }}</button></div>
       </form>
-      <section class="panel table-panel approval-section"><table><thead><tr><th>{{ t('Account') }}</th><th>{{ t('Parent account') }}</th><th>{{ t('Account type') }}</th><th>{{ t('Status') }}</th></tr></thead>
-        <tbody><tr v-for="a in config.accounts" :key="a.id"><td>{{ a.code }} · {{ a.name }}</td><td>{{ code(a.parent_id) }}</td><td>{{ t(a.kind) }} · {{ t(a.control ? 'Control account' : a.detail ? 'Posting account' : 'Group') }}</td>
-          <td>{{ t(a.active ? 'Active' : 'Inactive') }} <button v-if="permissions('setup')" class="secondary" @click="acct = {...a}">{{ t('Edit') }}</button></td></tr></tbody></table></section>
+      <section class="panel table-panel approval-section"><TableToolbar :page="tbl('accounts').page" :size="tbl('accounts').size" :count="accountsPaged.total" :query="tbl('accounts').query" @page="tbl('accounts').page=$event" @size="tbl('accounts').size=$event;tbl('accounts').page=1" @search="tbl('accounts').query=$event;tbl('accounts').page=1" /><table><thead><tr><th>{{ t('Account') }}</th><th>{{ t('Parent account') }}</th><th>{{ t('Account type') }}</th><th>{{ t('Status') }}</th><th v-if="permissions('setup')">{{ t('Actions') }}</th></tr></thead>
+        <tbody><tr v-for="a in accountsPaged.rows" :key="a.id"><td>{{ a.code }} · {{ a.name }}</td><td>{{ code(a.parent_id) }}</td><td>{{ t(a.kind) }} · {{ t(a.control ? 'Control account' : a.detail ? 'Posting account' : 'Group') }}</td>
+          <td>{{ t(a.active ? 'Active' : 'Inactive') }}</td>
+          <td v-if="permissions('setup')" class="actions">
+            <button type="button" class="secondary" :disabled="busy" @click="acct = {...a}">{{ t('Edit') }}</button>
+            <button type="button" class="secondary" :disabled="busy" @click="toggleAccountActive(a)">{{ t(a.active ? 'Deactivate' : 'Activate') }}</button>
+            <button v-if="!a.control" type="button" class="secondary" :disabled="busy" @click="removeSetupItem('accounts/' + a.id, () => { if (acct.id === a.id) acct = {kind: 'asset', detail: true, active: true} })">{{ t('Delete') }}</button>
+          </td></tr></tbody></table></section>
     </template>
     <template v-if="form === 'periods'">
       <form v-validated-form v-if="permissions('setup')" class="panel record-form" @submit.prevent="openPeriod">
@@ -350,56 +441,99 @@ import DateInput from './DateInput.vue'
         </label><FieldHint :label="t('Financial year')" required /></div>
         <button class="primary" :disabled="busy">{{ t('Open period') }}</button>
       </form>
-      <section class="panel table-panel"><table><thead><tr><th>{{ t('From date') }}</th><th>{{ t('To date') }}</th><th>{{ t('Status') }}</th><th>{{ t('Actions') }}</th></tr></thead>
-        <tbody><tr v-for="p in config.periods" :key="p.id"><td>{{ p.start }}</td><td>{{ p.end }}</td><td>{{ t(p.closed_at ? 'Closed' : 'Open') }}</td>
-          <td><button v-if="!p.closed_at && permissions('close')" class="secondary" :disabled="busy" @click="saveConfig('periods/' + p.id + '/close', {})">{{ t('Close period') }}</button></td></tr></tbody></table></section>
+      <section class="panel table-panel"><TableToolbar :page="tbl('periods').page" :size="tbl('periods').size" :count="periodsPaged.total" :query="tbl('periods').query" @page="tbl('periods').page=$event" @size="tbl('periods').size=$event;tbl('periods').page=1" @search="tbl('periods').query=$event;tbl('periods').page=1" /><table><thead><tr><th>{{ t('From date') }}</th><th>{{ t('To date') }}</th><th>{{ t('Status') }}</th><th>{{ t('Actions') }}</th></tr></thead>
+        <tbody><tr v-for="p in periodsPaged.rows" :key="p.id"><td>{{ p.start }}</td><td>{{ p.end }}</td><td>{{ t(p.closed_at ? 'Closed' : 'Open') }}</td>
+          <td class="actions">
+            <button v-if="!p.closed_at && permissions('close')" type="button" class="secondary" :disabled="busy" @click="saveConfig('periods/' + p.id + '/close', {})">{{ t('Close period') }}</button>
+            <button v-if="p.closed_at && permissions('close')" type="button" class="secondary" :disabled="busy" @click="saveConfig('periods/' + p.id + '/reopen', {})">{{ t('Reopen') }}</button>
+            <button v-if="!p.closed_at && permissions('setup')" type="button" class="secondary" :disabled="busy" @click="removeSetupItem('periods/' + p.id)">{{ t('Delete') }}</button>
+          </td></tr></tbody></table></section>
     </template>
     <template v-if="form === 'rules'">
-      <form v-validated-form v-if="permissions('setup')" class="panel record-form" @submit.prevent="saveConfig('rules', rule)">
-        <div class="field-wrap"><label>{{ t('Movement') }}<select data-field="kind" v-model="rule.kind" @change="rule = {kind: rule.kind}"><option v-for="kind in ['receipt', 'return', 'correction', 'opening', 'maint_issue', 'transfer_out', 'mfg_issue']" :key="kind" :value="kind">{{ t(kind) }}</option></select></label><FieldHint :label="t('Movement')" /></div>
+      <form v-validated-form v-if="permissions('setup')" class="panel record-form" @submit.prevent="saveRule">
+        <div class="field-wrap"><label>{{ t('Movement') }}<select data-field="kind" v-model="rule.kind" :disabled="!!rule.id" @change="rule = {kind: rule.kind}"><option v-for="kind in ['receipt', 'return', 'correction', 'opening', 'maint_issue', 'transfer_out', 'mfg_issue']" :key="kind" :value="kind">{{ t(kind) }}</option></select></label><FieldHint :label="t('Movement')" /></div>
         <DateInput data-field="starts" :label="t('Effective date')" v-model="rule.starts" type="date" required />
         <template v-if="['receipt','opening','maint_issue','transfer_out','mfg_issue'].includes(rule.kind ?? '')">
           <div class="field-wrap"><label>{{ t('Inventory account') }}<EntityAutocomplete v-model="rule.inventory_id" lookup="accounts" :local-items="config.accounts.filter(a => a.active && a.detail && a.kind === 'asset').map(a => ({ id: a.id, label: a.code + ' · ' + a.name }))" data-field="inventory_id" required /></label><FieldHint :label="t('Inventory account')" required /></div>
           <div class="field-wrap"><label>{{ t('Offset account') }}<EntityAutocomplete v-model="rule.offset_id" lookup="accounts" :local-items="config.accounts.filter(a => a.active && a.detail && a.kind === (rule.kind === 'opening' ? 'equity' : rule.kind === 'maint_issue' ? 'expense' : ['transfer_out','mfg_issue'].includes(rule.kind ?? '') ? 'asset' : 'liability')).map(a => ({ id: a.id, label: a.code + ' · ' + a.name }))" data-field="offset_id" required /></label><FieldHint :label="t('Offset account')" required /></div>
         </template>
         <div class="field-wrap" v-if="rule.kind === 'return' || rule.kind === 'transfer_out' || rule.kind === 'mfg_issue'"><label>{{ t('Variance account') }}<EntityAutocomplete v-model="rule.variance_id" lookup="accounts" :local-items="config.accounts.filter(a => a.active && a.detail && a.kind === 'expense').map(a => ({ id: a.id, label: a.code + ' · ' + a.name }))" data-field="variance_id" required /></label><FieldHint :label="t('Variance account')" required /></div>
-        <button class="primary" :disabled="busy">{{ t('Publish rule') }}</button>
+        <div class="actions">
+          <button class="primary" :disabled="busy">{{ t(rule.id ? 'Save' : 'Publish rule') }}</button>
+          <button v-if="rule.id" type="button" class="secondary" @click="rule = {kind: 'receipt'}">{{ t('Cancel') }}</button>
+        </div>
       </form>
-      <section class="panel table-panel"><table><thead><tr><th>{{ t('Movement') }}</th><th>{{ t('Effective date') }}</th><th>{{ t('Inventory account') }}</th><th>{{ t('Offset account') }}</th><th>{{ t('Variance account') }}</th></tr></thead>
-        <tbody><tr v-for="r in config.rules" :key="r.id"><td>{{ t(r.kind) }} · #{{ r.id }}</td><td>{{ r.starts }}</td>
+      <section class="panel table-panel"><TableToolbar :page="tbl('rules').page" :size="tbl('rules').size" :count="rulesPaged.total" :query="tbl('rules').query" @page="tbl('rules').page=$event" @size="tbl('rules').size=$event;tbl('rules').page=1" @search="tbl('rules').query=$event;tbl('rules').page=1" /><table><thead><tr><th>{{ t('Movement') }}</th><th>{{ t('Effective date') }}</th><th>{{ t('Inventory account') }}</th><th>{{ t('Offset account') }}</th><th>{{ t('Variance account') }}</th><th v-if="permissions('setup')">{{ t('Actions') }}</th></tr></thead>
+        <tbody><tr v-for="r in rulesPaged.rows" :key="r.id"><td>{{ t(r.kind) }} · #{{ r.id }}</td><td>{{ r.starts }}</td>
           <td>{{ ['return','correction'].includes(r.kind) ? t('Original receipt') : code(r.inventory_id) }}</td>
-          <td>{{ ['return','correction'].includes(r.kind) ? t('Original receipt') : code(r.offset_id) }}</td><td>{{ code(r.variance_id) }}</td></tr></tbody></table></section>
+          <td>{{ ['return','correction'].includes(r.kind) ? t('Original receipt') : code(r.offset_id) }}</td><td>{{ code(r.variance_id) }}</td>
+          <td v-if="permissions('setup')" class="actions">
+            <button type="button" class="secondary" :disabled="busy" @click="rule = {...r}">{{ t('Edit') }}</button>
+            <button type="button" class="secondary" :disabled="busy" @click="removeSetupItem('rules/' + r.id, () => { if (rule.id === r.id) rule = {kind: 'receipt'} })">{{ t('Delete') }}</button>
+          </td></tr></tbody></table></section>
     </template>
     <template v-if="form === 'cutover'">
       <form v-validated-form v-if="!config.activated_at && permissions('setup')" class="panel record-form" @submit.prevent="cutover()">
         <DateInput data-field="cutoff" :label="t('Cutover date')" v-model="cutoff" type="date" required @change="opening = undefined" />
         <button class="primary" :disabled="busy">{{ t('Preview opening balances') }}</button>
       </form>
-      <p v-if="config.activated_at">{{ t('Accounting activated.') }} · {{ config.cutoff }}</p>
+      <div v-if="config.activated_at" class="panel record-form">
+        <p><strong>{{ t('Accounting activated.') }}</strong> · {{ t('Cutover date') }}: {{ config.cutoff }}</p>
+      </div>
       <section v-if="opening" class="panel record-form purchase-form">
         <h2>{{ t('Opening balance review') }} · {{ opening.cutoff }}</h2>
         <p>{{ t('Historical movements') }} · {{ opening.movement_count }}</p>
-        <div class="table-panel"><table><thead><tr><th>{{ t('Site') }}</th><th>{{ t('Inventory value') }} AED</th></tr></thead>
-          <tbody><tr v-for="row in opening.inventory" :key="row.site_id"><td>{{ siteName(row.site_id) }}</td><td>{{ row.value }}</td></tr></tbody></table></div>
-        <div class="table-panel"><table><thead><tr><th>{{ t('Site') }}</th><th>{{ t('Movement') }}</th><th>{{ t('Supplier') }}</th><th>GRN</th><th>GRNI · AED</th></tr></thead>
-          <tbody><tr v-for="row in opening.grni" :key="row.movement_id"><td>{{ siteName(row.site_id) }}</td><td>#{{ row.movement_id }}</td><td>{{ row.supplier }}</td><td>{{ row.receipt }}</td><td>{{ row.value }}</td></tr></tbody></table></div>
-        <div v-if="opening.in_transit?.length" class="table-panel"><table><thead><tr><th>{{ t('Site') }}</th><th>{{ t('Movement') }}</th><th>{{ t('In transit') }} · AED</th></tr></thead>
-          <tbody><tr v-for="row in opening.in_transit" :key="row.movement_id"><td>{{ siteName(row.site_id) }}</td><td>#{{ row.movement_id }}</td><td>{{ row.value }}</td></tr></tbody></table></div>
+        <div class="table-panel"><TableToolbar :page="tbl('cutoverInv').page" :size="tbl('cutoverInv').size" :count="cutoverInvPaged.total" :query="tbl('cutoverInv').query" @page="tbl('cutoverInv').page=$event" @size="tbl('cutoverInv').size=$event;tbl('cutoverInv').page=1" @search="tbl('cutoverInv').query=$event;tbl('cutoverInv').page=1" /><table><thead><tr><th>{{ t('Site') }}</th><th>{{ t('Inventory value') }} AED</th></tr></thead>
+          <tbody><tr v-for="row in cutoverInvPaged.rows" :key="row.site_id"><td>{{ siteName(row.site_id) }}</td><td>{{ row.value }}</td></tr></tbody></table></div>
+        <div class="table-panel"><TableToolbar :page="tbl('cutoverGrni').page" :size="tbl('cutoverGrni').size" :count="cutoverGrniPaged.total" :query="tbl('cutoverGrni').query" @page="tbl('cutoverGrni').page=$event" @size="tbl('cutoverGrni').size=$event;tbl('cutoverGrni').page=1" @search="tbl('cutoverGrni').query=$event;tbl('cutoverGrni').page=1" /><table><thead><tr><th>{{ t('Site') }}</th><th>{{ t('Movement') }}</th><th>{{ t('Supplier') }}</th><th>GRN</th><th>GRNI · AED</th></tr></thead>
+          <tbody><tr v-for="row in cutoverGrniPaged.rows" :key="row.movement_id"><td>{{ siteName(row.site_id) }}</td><td>#{{ row.movement_id }}</td><td>{{ row.supplier }}</td><td>{{ row.receipt }}</td><td>{{ row.value }}</td></tr></tbody></table></div>
+        <div v-if="opening.in_transit?.length" class="table-panel"><TableToolbar :page="tbl('cutoverTransit').page" :size="tbl('cutoverTransit').size" :count="cutoverTransitPaged.total" :query="tbl('cutoverTransit').query" @page="tbl('cutoverTransit').page=$event" @size="tbl('cutoverTransit').size=$event;tbl('cutoverTransit').page=1" @search="tbl('cutoverTransit').query=$event;tbl('cutoverTransit').page=1" /><table><thead><tr><th>{{ t('Site') }}</th><th>{{ t('Movement') }}</th><th>{{ t('In transit') }} · AED</th></tr></thead>
+          <tbody><tr v-for="row in cutoverTransitPaged.rows" :key="row.movement_id"><td>{{ siteName(row.site_id) }}</td><td>#{{ row.movement_id }}</td><td>{{ row.value }}</td></tr></tbody></table></div>
         <div class="field-wrap"><label class="delegation-check"><input data-field="accept" v-model="accept" type="checkbox">{{ t('I reviewed inventory and open GRNI.') }}</label><FieldHint :label="t('I reviewed inventory and open GRNI.')" /></div>
         <button class="primary" :disabled="busy || !accept" @click="cutover(true)">{{ t('Approve cutover') }}</button>
       </section>
     </template>
     <template v-if="form === 'references'">
-      <form v-validated-form v-if="permissions('setup')" class="panel record-form" @submit.prevent="saveConfig('references', refForm)">
+      <form v-validated-form v-if="permissions('setup')" class="panel record-form" @submit.prevent="saveReference">
         <div class="field-wrap"><label>{{ t('Type') }}<select data-field="kind" v-model="refForm.kind"><option value="tax">{{ t('Tax code') }}</option></select></label><FieldHint :label="t('Type')" /></div>
         <div class="field-wrap"><label>{{ t('Code') }}<input data-field="code" :placeholder="t('e.g., CODE-001')" v-model="refForm.code" maxlength="24" required></label><FieldHint :label="t('Code')" required /></div>
         <div class="field-wrap"><label>{{ t('Name') }}<input data-field="name" :placeholder="t('e.g., John Doe')" v-model="refForm.name" maxlength="120" required></label><FieldHint :label="t('Name')" required /></div>
         <div class="field-wrap" v-if="refForm.kind === 'tax'"><label>{{ t('Tax rate (%)') }}<input data-field="rate" :placeholder="t('e.g., 125.50')" v-model="refForm.rate" required inputmode="decimal"></label><FieldHint :label="t('Tax rate (%)')" required /></div>
         <DateInput data-field="starts" :label="t('Effective date')" v-if="refForm.kind === 'tax'" v-model="refForm.starts" required type="date" />
-        <button class="primary" :disabled="busy">{{ t('Save') }}</button>
+        <div class="actions">
+          <button class="primary" :disabled="busy">{{ t('Save') }}</button>
+          <button v-if="refForm.id" type="button" class="secondary" @click="refForm = {kind: 'tax'}">{{ t('Cancel') }}</button>
+        </div>
       </form>
-      <section class="panel table-panel"><table><thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Type') }}</th><th>{{ t('Effective date') }}</th><th>{{ t('Tax rate (%)') }}</th></tr></thead>
-        <tbody><tr v-for="r in config.references" :key="r.id"><td>{{ r.code }}</td><td>{{ r.name }}</td><td>{{ t(r.kind === 'tax' ? 'Tax code' : 'Cost center') }}</td><td>{{ r.starts ?? '—' }}</td><td>{{ r.rate ?? '—' }}</td></tr></tbody></table></section>
+      <section class="panel table-panel"><TableToolbar :page="tbl('refs').page" :size="tbl('refs').size" :count="refsPaged.total" :query="tbl('refs').query" @page="tbl('refs').page=$event" @size="tbl('refs').size=$event;tbl('refs').page=1" @search="tbl('refs').query=$event;tbl('refs').page=1" /><table><thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Type') }}</th><th>{{ t('Effective date') }}</th><th>{{ t('Tax rate (%)') }}</th><th v-if="permissions('setup')">{{ t('Actions') }}</th></tr></thead>
+        <tbody><tr v-for="r in refsPaged.rows" :key="r.id"><td>{{ r.code }}</td><td>{{ r.name }}</td><td>{{ t(r.kind === 'tax' ? 'Tax code' : 'Cost center') }}</td><td>{{ r.starts ?? '—' }}</td><td>{{ r.rate ?? '—' }}</td>
+          <td v-if="permissions('setup')" class="actions">
+            <template v-if="r.kind === 'tax'">
+              <button type="button" class="secondary" :disabled="busy" @click="refForm = {id: r.id, kind: r.kind, code: r.code, name: r.name, rate: r.rate ?? '', starts: r.starts ?? ''}">{{ t('Edit') }}</button>
+              <button type="button" class="secondary" :disabled="busy" @click="removeSetupItem('references/' + r.id, () => { if (refForm.id === r.id) refForm = {kind: 'tax'} })">{{ t('Delete') }}</button>
+            </template>
+            <RouterLink v-else class="secondary" to="/budgeting/centers">{{ t('Cost centers') }}</RouterLink>
+          </td></tr></tbody></table></section>
+    </template>
+    <template v-if="form === 'rates'">
+      <form v-validated-form v-if="permissions('setup')" class="panel record-form" @submit.prevent="saveFxRate()">
+        <div class="field-wrap"><label>{{ t('Currency') }}<input data-field="from_currency" placeholder="USD" v-model="fxForm.from_currency" maxlength="8" required></label><FieldHint :label="t('Currency')" required /></div>
+        <div class="field-wrap"><label>{{ t('Exchange rate') }} (→ AED)<input data-field="rate" placeholder="3.67250000" v-model="fxForm.rate" inputmode="decimal" required></label><FieldHint :label="t('Exchange rate')" required /></div>
+        <div class="field-wrap"><label>{{ t('Type') }}<select data-field="rate_type" v-model="fxForm.rate_type"><option value="spot">spot</option><option value="closing">closing</option></select></label><FieldHint :label="t('Type')" /></div>
+        <DateInput data-field="effective_date" :label="t('Effective date')" v-model="fxForm.effective_date" required type="date" />
+        <div class="actions">
+          <button class="primary" :disabled="busy">{{ t('Save') }}</button>
+          <button v-if="fxForm.id" type="button" class="secondary" @click="fxForm = {from_currency: 'USD', to_currency: 'AED', rate: '', effective_date: '', rate_type: 'spot'}">{{ t('Cancel') }}</button>
+        </div>
+      </form>
+      <section class="panel table-panel"><TableToolbar :page="tbl('rates').page" :size="tbl('rates').size" :count="ratesPaged.total" :query="tbl('rates').query" @page="tbl('rates').page=$event" @size="tbl('rates').size=$event;tbl('rates').page=1" @search="tbl('rates').query=$event;tbl('rates').page=1" /><table><thead><tr><th>{{ t('Currency') }}</th><th>{{ t('Exchange rate') }}</th><th>{{ t('Type') }}</th><th>{{ t('Effective date') }}</th><th v-if="permissions('setup')">{{ t('Actions') }}</th></tr></thead>
+        <tbody><tr v-for="r in ratesPaged.rows" :key="r.id"><td>{{ r.from_currency }} → {{ r.to_currency }}</td><td>{{ r.rate }}</td><td>{{ r.rate_type }}</td><td>{{ r.effective_date }}</td>
+          <td v-if="permissions('setup')" class="actions">
+            <button type="button" class="secondary" :disabled="busy" @click="fxForm = {id: r.id, from_currency: r.from_currency, to_currency: r.to_currency, rate: r.rate, effective_date: r.effective_date, rate_type: r.rate_type}">{{ t('Edit') }}</button>
+            <button type="button" class="secondary" :disabled="busy" @click="removeSetupItem('exchange-rates/' + r.id, () => { if (fxForm.id === r.id) fxForm = {from_currency: 'USD', to_currency: 'AED', rate: '', effective_date: '', rate_type: 'spot'} })">{{ t('Delete') }}</button>
+          </td></tr></tbody></table>
+        <p v-if="!ratesPaged.total" class="empty">{{ t('No report rows.') }}</p>
+      </section>
     </template>
   </template>
 </template>

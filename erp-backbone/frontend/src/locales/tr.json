@@ -430,6 +430,7 @@
   "Delegation request sent.": "Yetki talebi gönderildi.",
   "Delegations": "Delegasyonlar",
   "Delete": "Sil",
+  "Delete this item?": "Bu öğe silinsin mi?",
   "Delete view": "Görünümü sil",
   "Deleted at": "Silinme tarihi",
   "Deleted by": "Silen",
@@ -563,6 +564,8 @@
   "Estimated total": "Tahmini toplam",
   "Estimated unit price": "Tahmini birim fiyat",
   "Estimated value": "Tahmini değer",
+  "Exchange rate": "Döviz kuru",
+  "Exchange rates": "Döviz kurları",
   "Execute maintenance": "Bakımı yürütün",
   "Existing item codes and base units are fixed.": "Mevcut ürün kodları ve temel birimler sabittir.",
   "Expand all": "Tümünü genişlet",
@@ -1241,6 +1244,7 @@
   "Remove picture": "Resmi kaldır",
   "Remove step": "Adımı kaldır",
   "Remove the null character from this field.": "Bu alandan boş karakteri kaldırın.",
+  "Reopen": "Yeniden aç",
   "Reopen project": "Projeyi yeniden aç",
   "Reopen reason": "Yeniden açma nedeni",
   "Reopen timesheet": "Zaman çizelgesini yeniden aç",
@@ -1986,6 +1990,5 @@
   "waiting": "bekliyorum",
   "weeks": "haftalar",
   "zero": "sıfır",
-  "{field} is required.": "{field} gereklidir.",
-  "Exchange rate": "Döviz kuru"
+  "{field} is required.": "{field} gereklidir."
 }

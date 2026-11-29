@@ -591,3 +591,166 @@ def revalue_fx(request):
         ledger = ledger_lock()
         period = period_for(ledger, as_of)
         return revalue_period_fx(ledger, period, as_of, user, dry_run=dry_run)
+
+
+@endpoint("DELETE", module=MODULE)
+def account_delete(request, pk):
+    user = request.user
+    require_finance(user, "setup")
+    with transaction.atomic():
+        ledger = ledger_lock()
+        row = find(Account, ledger, pk)
+        if (row.control
+                or row.account_set.exists()
+                or Line.objects.filter(account=row).exists()
+                or Accrual.objects.filter(Q(account=row) | Q(inventory_account=row)).exists()
+                or Rule.objects.filter(Q(inventory=row) | Q(offset=row) | Q(variance=row) | Q(revenue=row) | Q(fx_gain_loss=row)).exists()):
+            raise Problem("finance_account_in_use", 409)
+        code_label = f"{row.code} · {row.name}"
+        row.delete()
+        audit(user, "accounting.account.delete", code_label)
+        return {"deleted": True}
+
+
+@endpoint("PATCH", "DELETE", module=MODULE)
+def rule_detail(request, pk):
+    user = request.user
+    require_finance(user, "setup")
+    with transaction.atomic():
+        ledger = ledger_lock()
+        row = find(Rule, ledger, pk)
+        if Entry.objects.filter(rule=row).exists():
+            raise Problem("finance_rule_in_use", 409)
+        if request.method == "DELETE":
+            label = f"{row.kind} / {row.starts} / #{row.pk}"
+            row.delete()
+            audit(user, "accounting.rule.delete", label)
+            return {"deleted": True}
+        data = body(request)
+        starts = day_field(data, "starts") if data.get("starts") else row.starts
+        if ledger.activated_at and (starts < ledger.cutoff or Posting.objects.filter(
+                ledger=ledger, movement__kind=row.kind, movement__business_date__gte=starts).exclude(state="pending").exists()):
+            raise Problem("finance_rule_history_locked", 409)
+        if row.kind in ("receipt", "opening", "maint_issue", "transfer_out", "mfg_issue"):
+            inventory = find(Account, ledger, data.get("inventory_id", row.inventory_id), active=True, detail=True, kind="asset")
+            offset = find(Account, ledger, data.get("offset_id", row.offset_id), active=True, detail=True,
+                          kind={"opening": "equity", "maint_issue": "expense", "transfer_out": "asset", "mfg_issue": "asset"}.get(row.kind, "liability"))
+        else:
+            source = Rule.objects.filter(ledger=ledger, kind="receipt", starts__lte=starts).order_by("-starts").first()
+            if source is None:
+                raise Problem("finance_rule_missing", 409)
+            inventory, offset = source.inventory, source.offset
+        variance = find(Account, ledger, data.get("variance_id", row.variance_id), active=True, detail=True,
+                        kind="expense") if row.kind in ("return", "transfer_out", "mfg_issue") else None
+        if row.kind in ("transfer_out", "mfg_issue") and inventory.pk == offset.pk:
+            raise Problem("invalid_offset_id", field="offset_id", reason="invalid_choice")
+        if Rule.objects.filter(ledger=ledger, kind=row.kind, starts=starts).exclude(pk=row.pk).exists():
+            raise Problem("finance_duplicate_rule", 409)
+        row.starts, row.inventory, row.offset, row.variance = starts, inventory, offset, variance
+        row.save(update_fields=["starts", "inventory", "offset", "variance"])
+        Account.objects.filter(pk__in=[inventory.pk, offset.pk, variance.pk if variance else None]).update(control=True)
+        audit(user, "accounting.rule.update", f"{row.kind} / {starts} / #{row.pk}")
+        return {"id": row.pk}
+
+
+@endpoint("PATCH", "DELETE", module=MODULE)
+def reference_detail(request, pk):
+    user = request.user
+    require_finance(user, "setup")
+    with transaction.atomic():
+        ledger = ledger_lock()
+        row = find(Reference, ledger, pk)
+        if row.kind != "tax":
+            raise Problem("use_cost_center_setup", 409)
+        if request.method == "DELETE":
+            code_label = f"{row.kind} / {row.code}"
+            row.delete()
+            audit(user, "accounting.reference.delete", code_label)
+            return {"deleted": True}
+        data = body(request)
+        code = string(data, "code", 24).upper()
+        name = string(data, "name", 120)
+        starts = day_field(data, "starts")
+        rate = decimal_value(data.get("rate"), 3, 4, "rate")
+        if rate is None or rate > 100:
+            raise Problem("invalid_rate")
+        if Reference.objects.filter(ledger=ledger, kind="tax", code=code, starts=starts).exclude(pk=row.pk).exists():
+            raise Problem("finance_duplicate_code", 409)
+        row.code, row.name, row.starts, row.rate = code, name, starts, rate
+        row.save(update_fields=["code", "name", "starts", "rate"])
+        audit(user, "accounting.reference.update", f"tax / {code}")
+        return {"id": row.pk}
+
+
+@endpoint("POST", module=MODULE)
+def reopen_period(request, pk):
+    require_finance(request.user, "close")
+    with transaction.atomic():
+        ledger = ledger_lock()
+        period = find(Period, ledger, pk)
+        if Period.objects.filter(ledger=ledger, start__gt=period.start, closed_at__isnull=False).exists():
+            raise Problem("finance_newer_period_closed", 409)
+        if period.closed_at:
+            period.closed_at = None
+            period.save(update_fields=["closed_at"])
+            audit(request.user, "accounting.period.reopen", period.start.isoformat())
+        return {"closed_at": None}
+
+
+@endpoint("DELETE", module=MODULE)
+def period_delete(request, pk):
+    require_finance(request.user, "setup")
+    with transaction.atomic():
+        ledger = ledger_lock()
+        period = find(Period, ledger, pk)
+        if period.closed_at or Entry.objects.filter(period=period).exists():
+            raise Problem("finance_period_in_use", 409)
+        label = period.start.isoformat()
+        period.delete()
+        audit(request.user, "accounting.period.delete", label)
+        return {"deleted": True}
+
+
+@endpoint("PATCH", "DELETE", module=MODULE)
+def exchange_rate_detail(request, pk):
+    user = request.user
+    require_finance(user, "setup")
+    with transaction.atomic():
+        ledger = ledger_lock()
+        row = find(ExchangeRate, ledger, pk)
+        if request.method == "DELETE":
+            label = f"{row.from_currency}->{row.to_currency} ({row.rate_type}) @ {row.effective_date}"
+            row.delete()
+            audit(user, "accounting.exchange_rate.delete", label)
+            return {"deleted": True}
+        data = body(request)
+        from_code = string(data, "from_currency", 3).upper()
+        to_code = (string(data, "to_currency", 3, required=False) or ledger.currency).upper()
+        if from_code == to_code:
+            raise Problem("invalid_currency_pair", field="from_currency")
+        if not Currency.objects.filter(code=from_code, active=True).exists():
+            raise Problem("finance_currency_inactive", 409, field="from_currency")
+        if not Currency.objects.filter(code=to_code, active=True).exists():
+            raise Problem("finance_currency_inactive", 409, field="to_currency")
+        eff_date = day_field(data, "effective_date")
+        rate_type = (string(data, "rate_type", 16, required=False) or row.rate_type).lower()
+        valid_types = {choice for choice, _ in ExchangeRate.RateType.choices}
+        if rate_type not in valid_types:
+            raise Problem("invalid_rate_type", field="rate_type")
+        rate_val = decimal_value(str(data.get("rate", "")), 10, 8, "rate")
+        if rate_val <= 0:
+            raise Problem("invalid_rate", field="rate")
+        if ExchangeRate.objects.filter(
+            ledger=ledger, from_currency=from_code, to_currency=to_code, effective_date=eff_date, rate_type=rate_type
+        ).exclude(pk=row.pk).exists():
+            raise Problem("finance_duplicate_rate", 409)
+        row.from_currency, row.to_currency, row.effective_date, row.rate_type, row.rate = (
+            from_code, to_code, eff_date, rate_type, rate_val
+        )
+        row.save(update_fields=["from_currency", "to_currency", "effective_date", "rate_type", "rate"])
+        audit(user, "accounting.exchange_rate.update", f"{from_code}->{to_code} ({rate_type}) @ {eff_date}: {rate_val}")
+        return {
+            "id": row.pk, "from_currency": row.from_currency, "to_currency": row.to_currency,
+            "effective_date": row.effective_date.isoformat(), "rate_type": row.rate_type,
+            "rate": str(row.rate), "source": row.source,
+        }
