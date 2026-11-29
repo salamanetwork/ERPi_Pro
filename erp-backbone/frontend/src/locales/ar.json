@@ -1990,5 +1990,13 @@
   "waiting": "بانتظار التنفيذ",
   "weeks": "أسابيع",
   "zero": "حركة بقيمة صفر",
-  "{field} is required.": "حقل «{field}» مطلوب."
+  "{field} is required.": "حقل «{field}» مطلوب.",
+  "FX revaluation": "إعادة تقييم العملات",
+  "Post revaluation": "ترحيل إعادة التقييم",
+  "Carrying amount": "القيمة الدفترية",
+  "Closing rate": "سعر الإقفال",
+  "Revalued amount": "القيمة المعاد تقييمها",
+  "Unrealized FX gain/loss": "أرباح/خسائر فروق عملة غير محققة",
+  "Payables": "الذمم الدائنة",
+  "Receivables": "الذمم المدينة"
 }

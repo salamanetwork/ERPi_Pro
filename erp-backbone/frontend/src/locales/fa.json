@@ -1990,5 +1990,13 @@
   "waiting": "منتظر",
   "weeks": "هفته",
   "zero": "صفر",
-  "{field} is required.": "{field} مورد نیاز است."
+  "{field} is required.": "{field} مورد نیاز است.",
+  "FX revaluation": "تجدید ارزیابی ارز",
+  "Post revaluation": "ثبت تجدید ارزیابی",
+  "Carrying amount": "مبلغ دفتری",
+  "Closing rate": "نرخ پایان دوره",
+  "Revalued amount": "مبلغ تجدید ارزیابی‌شده",
+  "Unrealized FX gain/loss": "سود/زیان تسعیر تحقق‌نیافته",
+  "Payables": "حساب‌های پرداختنی",
+  "Receivables": "حساب‌های دریافتنی"
 }

@@ -14,6 +14,8 @@ type Period = {id: number; start: string; end: string; closed_at: string | null}
 type Rule = {id: number; kind: string; starts: string; inventory_id: number; offset_id: number; variance_id?: number | null}
 type Reference = {center_active?:boolean|null;center_site_id?:number|null;id: number; code: string; name: string; kind: string; rate: string | null; starts: string | null}
 type FxRate = {id: number; from_currency: string; to_currency: string; rate: string; effective_date: string; rate_type: string}
+type FxRevalItem = {kind?: string; invoice_id: number; number: string; site_id: number; currency: string; open_tx_amount: string; carrying_base_amount: string; closing_rate: string; revalued_base_amount: string; unrealized_fx_diff: string}
+type FxRevalResult = {as_of_date: string; dry_run: boolean; items: FxRevalItem[]; total_diff: string; entry_id?: number | null; entry_number?: string | null}
 type Setup = {cutoff: string | null; activated_at: string | null; accounts: Account[]; periods: Period[]; rules: Rule[]; references: Reference[]}
 type Line = {account_id?: number; site_id?: number | null; cost_center_id?: number | null; debit: string; credit: string}
 type Entry = {id: number; number: string; date: string; source_date: string | null; kind: string; description: string;
@@ -74,6 +76,8 @@ const acct = ref<Partial<Account>>({kind: 'asset', detail: true, active: true})
 const rule = ref<Partial<Rule>>({kind: 'receipt'})
 const refForm = ref<Partial<Reference>>({kind: 'tax'})
 const fxRates = ref<FxRate[]>([])
+const fxRevalDate = ref('')
+const fxRevalResult = ref<FxRevalResult | null>(null)
 const fxForm = ref<{id?: number; from_currency: string; to_currency: string; rate: string; effective_date: string; rate_type: string}>({from_currency: 'USD', to_currency: 'AED', rate: '', effective_date: '', rate_type: 'spot'})
 const draft = ref<{id?: number; revision?: number; date: string; description: string; lines: Line[]; reverse?: number}>()
 const blankLine = (): Line => ({debit: '0.00', credit: '0.00'})
@@ -104,6 +108,7 @@ const periodsPaged = computed(() => filterAndPage('periods', config.value?.perio
 const rulesPaged = computed(() => filterAndPage('rules', config.value?.rules ?? [], r => [r.id, r.kind, r.starts, code(r.inventory_id), code(r.offset_id), code(r.variance_id)]))
 const refsPaged = computed(() => filterAndPage('refs', config.value?.references ?? [], r => [r.code, r.name, r.kind, r.starts, r.rate]))
 const ratesPaged = computed(() => filterAndPage('rates', fxRates.value, r => [r.from_currency, r.to_currency, r.rate, r.rate_type, r.effective_date]))
+const revalPaged = computed(() => filterAndPage('revaluation', fxRevalResult.value?.items ?? [], r => [r.kind ?? 'ap', r.number, siteName(r.site_id), r.currency, r.open_tx_amount, r.unrealized_fx_diff]))
 const cutoverInvPaged = computed(() => filterAndPage('cutoverInv', opening.value?.inventory ?? [], r => [siteName(r.site_id), r.value]))
 const cutoverGrniPaged = computed(() => filterAndPage('cutoverGrni', opening.value?.grni ?? [], r => [siteName(r.site_id), r.movement_id, r.supplier, r.receipt, r.value]))
 const cutoverTransitPaged = computed(() => filterAndPage('cutoverTransit', opening.value?.in_transit ?? [], r => [siteName(r.site_id), r.movement_id, r.value]))
@@ -118,6 +123,15 @@ async function run(task: () => Promise<void>) {
 async function getSetup() {
   config.value = await api<Setup>('/accounting/setup')
   try { const fx = await api<{items: FxRate[]}>('/accounting/exchange-rates'); fxRates.value = fx.items } catch { fxRates.value = [] }
+}
+function runFxRevaluation(dryRun: boolean) {
+  void run(async () => {
+    const res = await api<FxRevalResult>('/accounting/revalue-fx', 'POST', {as_of_date: fxRevalDate.value, dry_run: dryRun})
+    fxRevalResult.value = res
+    if (!dryRun) {
+      notice.value = res.entry_number ? `${t('Journal entry')} · ${res.entry_number}` : 'Changes saved.'
+    }
+  })
 }
 function saveFxRate() {
   void run(async () => {
@@ -403,7 +417,7 @@ import DateInput from './DateInput.vue'
   </template>
   <template v-if="tab === 'Accounting setup' && config">
     <nav class="section-tabs">
-      <button v-for="item in [{id:'accounts',label: t('Chart of accounts')},{id:'periods',label: t('Financial periods')},{id:'rules',label: t('Posting rules')},{id:'cutover',label: t('Cutover')},{id:'references',label: t('Reference data')},{id:'rates',label: t('Exchange rates')}]" :key="item.id" class="tab-link"
+      <button v-for="item in [{id:'accounts',label: t('Chart of accounts')},{id:'periods',label: t('Financial periods')},{id:'rules',label: t('Posting rules')},{id:'cutover',label: t('Cutover')},{id:'references',label: t('Reference data')},{id:'rates',label: t('Exchange rates')},{id:'revaluation',label: t('FX revaluation')}]" :key="item.id" class="tab-link"
         :aria-current="form === item.id ? 'page' : undefined" @click="showSetup(item.id)">{{ t(item.label) }}</button>
     </nav>
     <template v-if="form === 'accounts'">
@@ -533,6 +547,52 @@ import DateInput from './DateInput.vue'
             <button type="button" class="secondary" :disabled="busy" @click="removeSetupItem('exchange-rates/' + r.id, () => { if (fxForm.id === r.id) fxForm = {from_currency: 'USD', to_currency: 'AED', rate: '', effective_date: '', rate_type: 'spot'} })">{{ t('Delete') }}</button>
           </td></tr></tbody></table>
         <p v-if="!ratesPaged.total" class="empty">{{ t('No report rows.') }}</p>
+      </section>
+    </template>
+    <template v-if="form === 'revaluation'">
+      <form v-validated-form class="panel record-form" @submit.prevent="runFxRevaluation(true)">
+        <h2>{{ t('FX revaluation') }} (IAS 21)</h2>
+        <DateInput data-field="as_of_date" :label="t('As of')" v-model="fxRevalDate" required type="date" />
+        <div class="actions">
+          <button type="submit" class="secondary" :disabled="busy || !fxRevalDate">{{ t('Preview') }}</button>
+          <button v-if="permissions('manual')" type="button" class="primary" :disabled="busy || !fxRevalDate || !fxRevalResult || !fxRevalResult.items.length" @click="runFxRevaluation(false)">{{ t('Post revaluation') }}</button>
+        </div>
+        <p v-if="fxRevalResult">
+          {{ t('Total') }} · <strong>{{ fxRevalResult.total_diff }} AED</strong>
+          <template v-if="fxRevalResult.entry_id"> · <button type="button" class="secondary" @click="openEntry(fxRevalResult.entry_id!)">{{ t('Journal entry') }} · {{ fxRevalResult.entry_number }}</button></template>
+        </p>
+      </form>
+      <section v-if="fxRevalResult" class="panel table-panel">
+        <TableToolbar :page="tbl('revaluation').page" :size="tbl('revaluation').size" :count="revalPaged.total" :query="tbl('revaluation').query" @page="tbl('revaluation').page=$event" @size="tbl('revaluation').size=$event;tbl('revaluation').page=1" @search="tbl('revaluation').query=$event;tbl('revaluation').page=1" />
+        <table>
+          <thead>
+            <tr>
+              <th>{{ t('Type') }}</th>
+              <th>{{ t('Record number') }}</th>
+              <th>{{ t('Site') }}</th>
+              <th>{{ t('Currency') }}</th>
+              <th>{{ t('Open balance') }}</th>
+              <th>{{ t('Carrying amount') }}</th>
+              <th>{{ t('Closing rate') }}</th>
+              <th>{{ t('Revalued amount') }}</th>
+              <th>{{ t('Unrealized FX gain/loss') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in revalPaged.rows" :key="(r.kind ?? 'ap') + '-' + r.invoice_id">
+              <td>{{ r.kind === 'ar' ? t('Receivables') : t('Payables') }}</td>
+              <td>{{ r.number }}</td>
+              <td>{{ siteName(r.site_id) }}</td>
+              <td>{{ r.currency }}</td>
+              <td>{{ r.open_tx_amount }}</td>
+              <td>{{ r.carrying_base_amount }}</td>
+              <td>{{ r.closing_rate }}</td>
+              <td>{{ r.revalued_base_amount }}</td>
+              <td>{{ r.unrealized_fx_diff }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-if="!revalPaged.total" class="empty">{{ t('No report rows.') }}</p>
       </section>
     </template>
   </template>

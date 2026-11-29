@@ -1990,5 +1990,13 @@
   "waiting": "انتظار",
   "weeks": "ہفتے",
   "zero": "صفر",
-  "{field} is required.": "{field} درکار ہے۔"
+  "{field} is required.": "{field} درکار ہے۔",
+  "FX revaluation": "زرمبادلہ کی دوبارہ تشخیص",
+  "Post revaluation": "دوبارہ تشخیص پوسٹ کریں",
+  "Carrying amount": "کتابی مالیت",
+  "Closing rate": "اختتامی شرح",
+  "Revalued amount": "دوبارہ تشخیص شدہ رقم",
+  "Unrealized FX gain/loss": "غیر محققہ زرمبادلہ نفع/نقصان",
+  "Payables": "واجب الادا رقمیں",
+  "Receivables": "وصول طلب رقمیں"
 }

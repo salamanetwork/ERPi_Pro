@@ -1990,5 +1990,13 @@
   "waiting": "प्रतीक्षा कर रहे हैं",
   "weeks": "सप्ताह",
   "zero": "शून्य",
-  "{field} is required.": "{field} आवश्यक है."
+  "{field} is required.": "{field} आवश्यक है.",
+  "FX revaluation": "विदेशी मुद्रा पुनर्मूल्यांकन",
+  "Post revaluation": "पुनर्मूल्यांकन पोस्ट करें",
+  "Carrying amount": "बही मूल्य",
+  "Closing rate": "समापन दर",
+  "Revalued amount": "पुनर्मूल्यांकित राशि",
+  "Unrealized FX gain/loss": "अवास्तविक विदेशी मुद्रा लाभ/हानि",
+  "Payables": "देय खाते",
+  "Receivables": "प्राप्य खाते"
 }

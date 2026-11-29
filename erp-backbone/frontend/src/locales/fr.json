@@ -1990,5 +1990,13 @@
   "waiting": "en attente",
   "weeks": "semaines",
   "zero": "zéro",
-  "{field} is required.": "{field} est requis."
+  "{field} is required.": "{field} est requis.",
+  "FX revaluation": "Réévaluation des devises",
+  "Post revaluation": "Comptabiliser la réévaluation",
+  "Carrying amount": "Valeur comptable",
+  "Closing rate": "Taux de clôture",
+  "Revalued amount": "Montant réévalué",
+  "Unrealized FX gain/loss": "Gain/perte de change latent(e)",
+  "Payables": "Fournisseurs",
+  "Receivables": "Clients"
 }

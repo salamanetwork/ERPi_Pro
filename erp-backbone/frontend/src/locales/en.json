@@ -1990,5 +1990,13 @@
   "waiting": "waiting",
   "weeks": "weeks",
   "zero": "zero",
-  "{field} is required.": "{field} is required."
+  "{field} is required.": "{field} is required.",
+  "FX revaluation": "FX revaluation",
+  "Post revaluation": "Post revaluation",
+  "Carrying amount": "Carrying amount",
+  "Closing rate": "Closing rate",
+  "Revalued amount": "Revalued amount",
+  "Unrealized FX gain/loss": "Unrealized FX gain/loss",
+  "Payables": "Payables",
+  "Receivables": "Receivables"
 }

@@ -1990,5 +1990,13 @@
   "waiting": "warten",
   "weeks": "Wochen",
   "zero": "Null",
-  "{field} is required.": "{field} ist erforderlich."
+  "{field} is required.": "{field} ist erforderlich.",
+  "FX revaluation": "Fremdwährungsneubewertung",
+  "Post revaluation": "Neubewertung buchen",
+  "Carrying amount": "Buchwert",
+  "Closing rate": "Stichtagskurs",
+  "Revalued amount": "Neubewerteter Betrag",
+  "Unrealized FX gain/loss": "Nicht realisierte Währungsdifferenz",
+  "Payables": "Verbindlichkeiten",
+  "Receivables": "Forderungen"
 }
