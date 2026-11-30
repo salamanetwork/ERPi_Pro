@@ -2012,5 +2012,6 @@
   "waiting": "bekliyorum",
   "weeks": "haftalar",
   "zero": "sıfır",
-  "{field} is required.": "{field} gereklidir."
+  "{field} is required.": "{field} gereklidir.",
+  "Base purchase cost": "Temel para biriminde satın alma maliyeti"
 }

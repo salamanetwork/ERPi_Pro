@@ -54,7 +54,10 @@ def run_data(run, user, *, include_payments=False):
     preparer = run.prepared_by_id == user.pk
     can_pay = has_permission(user, "payroll.pay", run.site_id)
     can_post = has_permission(user, "payroll.post", run.site_id)
+    from accounting.models import Ledger
+    base_currency = Ledger.objects.filter(pk=1).values_list("currency", flat=True).first() or "AED"
     return {"id": run.pk, "site_id": run.site_id, "month": run.month.isoformat(), "state": run.state,
+            "currency": base_currency, "fx_rates": run.fx_rates or {},
             "revision": run.revision, "entry_id": run.entry_id, "reversal_id": run.reversal_id,
             "calculated": bool(run.digest),
             "preview": run.preview if run.state == "submitted" else None,
@@ -164,7 +167,12 @@ def inputs(request, pk):
 
 
 def projection(run):
+    from accounting.models import Ledger
+    from accounting.services import convert_to_base, resolve_rate
+
     end = run.month.replace(day=calendar.monthrange(run.month.year, run.month.month)[1])
+    ledger = Ledger.objects.filter(pk=1).first()
+    base_currency = (ledger.currency if ledger and ledger.currency else "AED").upper()
     employees = list(Employee.objects.filter(site_id=run.site_id, joined__lte=end)
         .filter(Q(ended__isnull=True) | Q(ended__gte=run.month)).order_by("pk"))
     inputs_by_employee = defaultdict(list)
@@ -175,6 +183,7 @@ def projection(run):
         if item.employee_id not in eligible or not item.approved_by_id:
             issues.append({"employee":item.employee.number,"code":"payroll_input_pending"})
     slips = []
+    fx_rates = {}
     for employee in employees:
         term = employee.terms.filter(effective__lte=end).select_related("center__center_scope").order_by("-effective").first()
         center = getattr(term.center, "center_scope", None) if term else None
@@ -187,15 +196,39 @@ def projection(run):
         if (unpaid or employee.joined > run.month or employee.ended and employee.ended < end or term.effective > run.month
                 ) and not any(i.kind in ("adjustment", "review") and i.approved_by_id for i in items):
             issues.append({"employee":employee.number,"code":"payroll_manual_review_required"})
-        extra = sum((i.amount for i in items if i.kind in EARNINGS), ZERO)
-        deduction = sum((i.amount for i in items if i.kind in DEDUCTIONS), ZERO)
-        gross = term.basic + term.allowance + extra
-        if gross < deduction:
+        tx_currency = (term.currency or base_currency).upper()
+        if tx_currency == base_currency:
+            rate = Decimal("1.00000000")
+        else:
+            if tx_currency not in fx_rates:
+                fx_rates[tx_currency] = resolve_rate(ledger, tx_currency, end)
+            rate = fx_rates[tx_currency]
+        tx_extra = sum((i.amount for i in items if i.kind in EARNINGS), ZERO)
+        tx_deduction = sum((i.amount for i in items if i.kind in DEDUCTIONS), ZERO)
+        tx_gross = term.basic + term.allowance + tx_extra
+        if tx_gross < tx_deduction:
             issues.append({"employee":employee.number,"code":"payroll_negative_net"})
             continue
-        slips.append({"employee_id":employee.pk,"center_id":term.center_id,"gross":gross,"deduction":deduction,"net":gross-deduction,
+        tx_net = tx_gross - tx_deduction
+        if rate == Decimal("1.00000000"):
+            base_basic = term.basic
+            base_allowance = term.allowance
+            base_extra = tx_extra
+            base_deduction = tx_deduction
+        else:
+            base_basic = convert_to_base(term.basic, rate)
+            base_allowance = convert_to_base(term.allowance, rate)
+            base_extra = convert_to_base(tx_extra, rate)
+            base_deduction = convert_to_base(tx_deduction, rate)
+        base_gross = base_basic + base_allowance + base_extra
+        base_net = base_gross - base_deduction
+        slips.append({"employee_id":employee.pk,"center_id":term.center_id,"gross":base_gross,"deduction":base_deduction,"net":base_net,
             "snapshot":{"name":employee.name,"number":employee.number,"department":employee.department,
-                "center":term.center.name,"basic":str(term.basic),"allowance":str(term.allowance),"extra":str(extra),
+                "center":term.center.name,"currency":tx_currency,"base_currency":base_currency,
+                "exchange_rate":f"{rate:.8f}",
+                "basic":str(term.basic),"allowance":str(term.allowance),"extra":str(tx_extra),
+                "tx_gross":str(tx_gross),"tx_deduction":str(tx_deduction),"tx_net":str(tx_net),
+                "base_basic":str(base_basic),"base_allowance":str(base_allowance),"base_extra":str(base_extra),
                 "effective":term.effective.isoformat(),"unpaid_requests":unpaid,"inputs":[
                     {"id":i.pk,"kind":i.kind,"amount":str(i.amount),"reason":i.reason,"reference":i.reference,
                      "approved_by":i.approved_by_id} for i in items]}})
@@ -204,7 +237,7 @@ def projection(run):
     if slips and not any(slip["gross"] for slip in slips):
         issues.append({"employee":"","code":"payroll_zero_total"})
     digest = hashlib.sha256(json.dumps(slips, sort_keys=True, default=str).encode()).hexdigest()
-    return slips, issues, digest
+    return slips, issues, digest, {k: f"{v:.8f}" for k, v in fx_rates.items()}
 
 
 def ledger_day(data, run):
@@ -226,8 +259,9 @@ def payroll_entry(row, user, data):
     ledger, period, day = ledger_day(data, row)
     totals = defaultdict(lambda: ZERO)
     for slip in row.slips.all():
-        for key, code in (("basic","PAY-BASIC"),("allowance","PAY-ALLOW"),("extra","PAY-EXTRA")):
-            totals[code, slip.center_id] += Decimal(slip.snapshot[key])
+        for key, code in (("base_basic","PAY-BASIC"),("base_allowance","PAY-ALLOW"),("base_extra","PAY-EXTRA")):
+            raw_val = slip.snapshot.get(key) or slip.snapshot[key.replace("base_", "")]
+            totals[code, slip.center_id] += Decimal(raw_val)
         totals["PAY-NET", None] -= slip.net
         totals["PAY-DEDUCT", None] -= slip.deduction
     accounts = {code:account(ledger,code,"liability" if code in ("PAY-NET","PAY-DEDUCT") else "expense")
@@ -273,13 +307,14 @@ def advance(request, pk):
                 # Serialize cross-site reservations; employee rows also serialize source edits.
                 ledger_lock()
             list(Employee.objects.select_for_update().filter(site_id=row.site_id).order_by("pk").values_list("pk",flat=True))
-            slips, issues, digest = projection(row)
+            slips, issues, digest, fx_rates = projection(row)
             if action == "calculate":
                 row.digest = "" if issues else digest
+                row.fx_rates = {} if issues else fx_rates
                 row.preview = {field: format(sum((slip[field] for slip in slips), ZERO), ".2f")
                                for field in ("gross", "deduction", "net")}
                 row.revision += 1
-                row.save(update_fields=["digest", "preview", "revision"])
+                row.save(update_fields=["digest", "fx_rates", "preview", "revision"])
                 return {**run_data(row, user), "issues": issues, "preview": row.preview}
             if issues or not row.digest or digest != row.digest:
                 raise Problem("payroll_recalculate",409)
@@ -295,6 +330,7 @@ def advance(request, pk):
                 if Payslip.objects.filter(employee_id__in=[s["employee_id"] for s in slips],month=row.month,reserved=True).exists():
                     raise Problem("payroll_duplicate_employee",409)
                 Payslip.objects.bulk_create([Payslip(run=row,month=row.month,**slip) for slip in slips])
+                row.fx_rates = fx_rates
                 row.approved_by, row.state = user, "approved"
                 row.review_note = string(data, "reason", 500, required=False)
         elif action == "post":
@@ -317,8 +353,27 @@ def advance(request, pk):
             bank = account(ledger,"1100","asset")
             if bank.control:
                 raise Problem("finance_account_unavailable", 409)
-            entry = posted_entry(ledger,period,day,user.get_username(),f"Payroll payment batch #{row.pk}", "hr_pay",
-                [(payable,amount,row.site_id,None),(bank,-amount,row.site_id,None)])
+            raw_pay_rate = string(data, "exchange_rate", 24, required=False)
+            fx_diff = ZERO
+            if raw_pay_rate and row.fx_rates:
+                from accounting.services import convert_to_base
+                pay_rate = decimal_value(raw_pay_rate, 10, 8, "exchange_rate")
+                if pay_rate <= Decimal("0"):
+                    raise Problem("invalid_exchange_rate", field="exchange_rate")
+                # Compute realized FX difference against accrued rate for foreign-currency slips
+                fx_slips = [s for s in row.slips.all() if (s.snapshot.get("currency") or ledger.currency) != ledger.currency]
+                if fx_slips:
+                    total_fx_base = sum((s.net for s in fx_slips), ZERO)
+                    total_fx_tx = sum((Decimal(s.snapshot.get("tx_net") or s.net) for s in fx_slips), ZERO)
+                    share = amount / Decimal(aggregates(row)["net"]) if Decimal(aggregates(row)["net"]) else Decimal("1")
+                    settled_accrued_base = (total_fx_base * share).quantize(Decimal("0.01"))
+                    settled_cash_base = convert_to_base(total_fx_tx * share, pay_rate)
+                    fx_diff = settled_cash_base - settled_accrued_base
+            lines = [(payable, amount, row.site_id, None), (bank, -(amount + fx_diff), row.site_id, None)]
+            if fx_diff != ZERO:
+                fx_account = account(ledger, "FX-REALIZED", "expense")
+                lines.append((fx_account, fx_diff, row.site_id, None))
+            entry = posted_entry(ledger, period, day, user.get_username(), f"Payroll payment batch #{row.pk}", "hr_pay", lines)
             Payment.objects.create(run=row,entry=entry,amount=amount,reference=reference)
         else:
             reason = string(data,"reason",500)
@@ -346,7 +401,10 @@ def visible_slips(user):
 
 
 def slip_data(row):
+    from accounting.models import Ledger
+    base_currency = Ledger.objects.filter(pk=1).values_list("currency", flat=True).first() or "AED"
     return {"id":row.pk,"run_id":row.run_id,"state":row.run.state,"month":row.month.isoformat(),
+            "base_currency": base_currency,
             **row.snapshot, "gross":str(row.gross),"deduction":str(row.deduction),"net":str(row.net)}
 
 

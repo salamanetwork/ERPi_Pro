@@ -175,9 +175,16 @@ def employee(request, pk):
         return employee_data(row)
 
 
-def term_data(row):
+def _ledger_currency():
+    from accounting.models import Ledger
+    return Ledger.objects.filter(pk=1).values_list("currency", flat=True).first() or "AED"
+
+
+def term_data(row, base_currency=None):
+    base = base_currency or _ledger_currency()
     return {"id": row.pk, "effective": row.effective.isoformat(), "center_id": row.center_id,
-            "basic": str(row.basic), "allowance": str(row.allowance)}
+            "basic": str(row.basic), "allowance": str(row.allowance),
+            "currency": (row.currency or base).upper()}
 
 
 @never_cache
@@ -185,13 +192,22 @@ def term_data(row):
 def compensation(request, pk):
     user = request.user
     row = one(allowed_rows(Employee.objects.all(), user, "payroll.prepare"), pk)
+    base_currency = _ledger_currency()
     if request.method == "GET":
-        return {"items": [term_data(term) for term in row.terms.order_by("-effective")],
-                "centers": center_choices(row.site_id)}
+        return {"items": [term_data(term, base_currency) for term in row.terms.order_by("-effective")],
+                "centers": center_choices(row.site_id),
+                "ledger_currency": base_currency}
     data = body(request)
     day = day_field(data, "effective")
     basic = decimal_value(data.get("basic"), 14, 2, "basic")
     allowance = decimal_value(data.get("allowance"), 14, 2, "allowance")
+    from accounting.models import Currency
+    currency = string(data, "currency", 3, required=False).upper() or base_currency
+    if len(currency) != 3 or not currency.isalpha():
+        raise Problem("invalid_currency", field="currency")
+    cur_obj = Currency.objects.filter(code=currency).first()
+    if cur_obj is not None and not cur_obj.active:
+        raise Problem("finance_currency_inactive", field="currency")
     require(user, "payroll.prepare", row.site_id)
 
     def create():
@@ -200,7 +216,7 @@ def compensation(request, pk):
             raise Problem("hr_invalid_dates", field="effective", reason="employment_date")
         center = center_for_site(data.get("center_id"), current.site_id, required=True)
         record, fresh = Compensation.objects.get_or_create(employee=current, effective=day,
-            defaults={"basic": basic, "allowance": allowance, "center": center, "actor": user})
+            defaults={"basic": basic, "allowance": allowance, "currency": currency, "center": center, "actor": user})
         if not fresh:
             raise Problem("hr_compensation_exists", 409)
         audit(user, "hr.compensation.add", f"{pk} / {day}")

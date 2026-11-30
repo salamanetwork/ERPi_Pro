@@ -2012,5 +2012,6 @@
   "waiting": "waiting",
   "weeks": "weeks",
   "zero": "zero",
-  "{field} is required.": "{field} is required."
+  "{field} is required.": "{field} is required.",
+  "Base purchase cost": "Base purchase cost"
 }

@@ -67,6 +67,7 @@ class Compensation(models.Model):
     center = models.ForeignKey("accounting.Reference", on_delete=PROTECT)
     basic = models.DecimalField(max_digits=17, decimal_places=2)
     allowance = models.DecimalField(max_digits=17, decimal_places=2)
+    currency = models.CharField(max_length=3, blank=True)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=PROTECT)
 
     class Meta:
@@ -101,6 +102,7 @@ class PayrollRun(models.Model):
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=PROTECT, null=True, related_name="+")
     digest = models.CharField(max_length=64, blank=True)
     preview = models.JSONField(default=dict)
+    fx_rates = models.JSONField(default=dict, blank=True)
     review_note = models.CharField(max_length=500, blank=True)
     entry = models.OneToOneField("accounting.Entry", on_delete=PROTECT, null=True, related_name="payroll_run")
     reversal = models.OneToOneField("accounting.Entry", on_delete=PROTECT, null=True, related_name="payroll_reversal")

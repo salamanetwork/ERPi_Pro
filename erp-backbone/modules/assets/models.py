@@ -8,6 +8,8 @@ class Asset(models.Model):
     purchased_on = models.DateField(null=True, blank=True)
     purchase_cost = models.DecimalField(max_digits=17, decimal_places=2, null=True, blank=True)
     purchase_currency = models.CharField(max_length=3, blank=True)
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, null=True, blank=True)
+    base_purchase_cost = models.DecimalField(max_digits=17, decimal_places=2, null=True, blank=True)
     purchase_reference = models.CharField(max_length=120, blank=True)
     site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True)
 

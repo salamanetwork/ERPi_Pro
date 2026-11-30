@@ -4,7 +4,7 @@ import {computed, ref, watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {allows,api,requestKey,type Workspace} from './api'
 import {message,t} from './i18n'
-type Money={purchased_on:string|null;purchase_cost:string;purchase_currency:string;purchase_reference:string}
+type Money={purchased_on:string|null;purchase_cost:string;purchase_currency:string;exchange_rate:string;base_purchase_cost:string;ledger_currency:string;purchase_reference:string}
 type History={source_site__name:string|null;destination_site__name:string;transferred_on:string;recorded_at:string;reason:string;actor_id:number}
 type RecordData={id:number;name:string;tag:string;site_id:number|null;revision:number;financial?:Money;transfers:History[]}
 const {workspace}=defineProps<{workspace:Workspace}>()
@@ -54,6 +54,8 @@ import DateInput from './DateInput.vue'
         <DateInput :label="t('Purchase date')" v-model="row.financial.purchased_on" type="date" :readonly="!canCost" />
         <div class="field-wrap"><label>{{t('Purchase cost')}}<input :placeholder="t('e.g., 125.50')" v-model="row.financial.purchase_cost" inputmode="decimal" :readonly="!canCost"></label><FieldHint :label="t('Purchase cost')" :readonly="!canCost" /></div>
         <div class="field-wrap"><label>{{t('Currency')}}<input :placeholder="t('Enter {field}').replace('{field}', t('Currency'))" v-model="row.financial.purchase_currency" maxlength="3" :readonly="!canCost"></label><FieldHint :label="t('Currency')" :readonly="!canCost" /></div>
+        <div class="field-wrap"><label>{{t('Exchange rate')}}<input placeholder="1.00000000" v-model="row.financial.exchange_rate" inputmode="decimal" :readonly="!canCost"></label><FieldHint :label="t('Exchange rate')" :readonly="!canCost" /></div>
+        <div class="field-wrap"><label>{{t('Base purchase cost')}}{{row.financial.ledger_currency ? ` (${row.financial.ledger_currency})` : ''}}<input :value="row.financial.base_purchase_cost" readonly></label><FieldHint :label="t('Base purchase cost')" readonly /></div>
         <div class="field-wrap"><label>{{t('Purchase reference')}}<input :placeholder="t('Enter {field}').replace('{field}', t('Purchase reference'))" v-model="row.financial.purchase_reference" maxlength="120" :readonly="!canCost"></label><FieldHint :label="t('Purchase reference')" :readonly="!canCost" /></div>
       </template>
       <button v-if="canEdit" class="primary" :disabled="busy">{{t('Save')}}</button>

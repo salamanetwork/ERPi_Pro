@@ -2012,5 +2012,6 @@
   "waiting": "انتظار",
   "weeks": "ہفتے",
   "zero": "صفر",
-  "{field} is required.": "{field} درکار ہے۔"
+  "{field} is required.": "{field} درکار ہے۔",
+  "Base purchase cost": "بنیادی کرنسی میں خریداری کی لاگت"
 }

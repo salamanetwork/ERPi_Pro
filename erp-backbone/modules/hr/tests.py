@@ -274,3 +274,99 @@ class PayrollAcceptanceTests(TestCase):
             self.assertIn(err["error"], ("site_inactive", "not_found"))
         finally:
             Site.objects.filter(pk=self.site.pk).update(active=True)
+
+    def test_86_multicurrency_payroll_and_realized_fx_payment(self):
+        from accounting.models import Account, Currency, ExchangeRate
+
+        Currency.objects.get_or_create(code="USD", defaults={"name": "US Dollar", "active": True})
+        ExchangeRate.objects.create(
+            ledger=self.ledger,
+            from_currency="USD",
+            to_currency=self.ledger.currency,
+            rate_type=ExchangeRate.RateType.SPOT,
+            effective_date="2026-11-01",
+            rate=Decimal("3.67250000"),
+        )
+        Account.objects.get_or_create(
+            ledger=self.ledger,
+            code="FX-REALIZED",
+            defaults={
+                "name": "Realized FX Gain/Loss",
+                "kind": "expense",
+                "detail": True,
+                "control": True,
+                "active": True,
+            },
+        )
+        usd_user = self.member("usd_worker", ["hr.self"])
+        usd_worker = self.employee("E-USD", usd_user)
+        Compensation.objects.filter(employee_id=usd_worker).delete()
+        self.post(self.creator, f"/employees/{usd_worker}/compensation", {
+            "effective": self.day,
+            "center_id": self.center.pk,
+            "basic": "1000.00",
+            "allowance": "200.00",
+            "currency": "USD",
+        })
+        draft = self.run_draft()
+        calc = self.action(draft, self.creator, "calculate")
+        self.assertEqual(calc["fx_rates"].get("USD"), "3.67250000")
+        sub = self.action(calc, self.creator, "submit")
+        app = self.action(sub, self.review, "approve")
+        slip = Payslip.objects.get(run_id=app["id"], employee_id=usd_worker)
+        # 1200 USD * 3.6725 = 4407.00 AED
+        self.assertEqual(slip.gross, Decimal("4407.00"))
+        self.assertEqual(slip.snapshot["currency"], "USD")
+        posted = self.action(app, self.review, "post", posting_date=self.day)
+        # Pay full outstanding with a slightly higher settlement FX rate (3.6800) to verify FX-REALIZED line
+        paid = self.action(
+            posted,
+            self.review,
+            "pay",
+            posting_date=self.day,
+            amount=posted["outstanding"],
+            reference="BANK-FX-01",
+            exchange_rate="3.68000000",
+        )
+        self.assertEqual(paid["outstanding"], "0.00")
+        pay_obj = Payment.objects.get(reference="BANK-FX-01")
+        fx_line = pay_obj.entry.lines.filter(account__code="FX-REALIZED").first()
+        self.assertIsNotNone(fx_line)
+        # 1200 * (3.6800 - 3.6725) = 9.00 AED realized FX loss
+        self.assertEqual(fx_line.amount, Decimal("9.00"))
+
+    def test_87_asset_ias21_historical_fx_cost(self):
+        from accounting.models import Currency, ExchangeRate
+        from assets.models import Asset
+
+        Currency.objects.get_or_create(code="EUR", defaults={"name": "Euro", "active": True})
+        ExchangeRate.objects.create(
+            ledger=self.ledger,
+            from_currency="EUR",
+            to_currency=self.ledger.currency,
+            rate_type=ExchangeRate.RateType.SPOT,
+            effective_date="2026-11-01",
+            rate=Decimal("4.00000000"),
+        )
+        ModuleState.objects.update_or_create(module_id="assets", defaults={"enabled": True})
+        asset_mgr = self.member("asset_mgr", ["assets.view", "assets.edit", "assets.cost.view", "assets.cost.edit"])
+        self.client.force_login(asset_mgr)
+        asset = Asset.objects.create(name="Turbine Pump", tag="TP-900", site=self.site)
+        res = self.client.patch(
+            f"/api/assets/{asset.pk}",
+            {
+                "revision": asset.revision,
+                "name": asset.name,
+                "financial": {
+                    "purchased_on": "2026-11-15",
+                    "purchase_cost": "2500.00",
+                    "purchase_currency": "EUR",
+                },
+            },
+            content_type="application/json",
+            headers={"Idempotency-Key": "asset-fx-87"},
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        asset.refresh_from_db()
+        self.assertEqual(asset.exchange_rate, Decimal("4.00000000"))
+        self.assertEqual(asset.base_purchase_cost, Decimal("10000.00"))

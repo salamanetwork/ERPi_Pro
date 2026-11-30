@@ -2012,5 +2012,6 @@
   "waiting": "en attente",
   "weeks": "semaines",
   "zero": "zéro",
-  "{field} is required.": "{field} est requis."
+  "{field} is required.": "{field} est requis.",
+  "Base purchase cost": "Coût d'achat en devise de base"
 }

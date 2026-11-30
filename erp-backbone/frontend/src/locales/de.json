@@ -2012,5 +2012,6 @@
   "waiting": "warten",
   "weeks": "Wochen",
   "zero": "Null",
-  "{field} is required.": "{field} ist erforderlich."
+  "{field} is required.": "{field} ist erforderlich.",
+  "Base purchase cost": "Anschaffungskosten in Basiswährung"
 }

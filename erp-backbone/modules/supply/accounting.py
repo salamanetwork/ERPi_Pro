@@ -22,7 +22,7 @@ def loss_movement(user, settings, line, amount, facts):
     move = Movement.objects.create(site_id=settings.site_id, item_id=line.line.item_id, location_id=line.line.destination_id,
         original=original, kind="transfer_loss", quantity=0, value=0, actor=user.get_username(), actor_id=user.pk,
         occurred_at=now, business_date=max(business_date(settings, now), original.business_date),
-        facts={**facts, "currency": "AED", "transit_value": str(amount)})
+        facts={**facts, "currency": ledger.currency, "transit_value": str(amount)})
     observe(ledger, move)
     return move
 

@@ -2012,5 +2012,6 @@
   "waiting": "منتظر",
   "weeks": "هفته",
   "zero": "صفر",
-  "{field} is required.": "{field} مورد نیاز است."
+  "{field} is required.": "{field} مورد نیاز است.",
+  "Base purchase cost": "بهای تمام‌شده خرید به ارز پایه"
 }

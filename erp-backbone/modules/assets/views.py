@@ -75,9 +75,17 @@ def details(user, asset, include_history=True):
             "transfers": list((history if include_history else history.none()).values("source_site_id", "destination_site_id", "source_site__name",
                                             "destination_site__name", "transferred_on", "recorded_at", "reason", "actor_id"))}
     if has_permission(user, "assets.cost.view", asset.site_id):
-        data["financial"] = {"purchased_on": asset.purchased_on, "purchase_cost": str(asset.purchase_cost)
-            if asset.purchase_cost is not None else "", "purchase_currency": asset.purchase_currency,
-            "purchase_reference": asset.purchase_reference}
+        from accounting.models import Ledger
+        ledger_currency = Ledger.objects.filter(pk=1).values_list("currency", flat=True).first() or ""
+        data["financial"] = {
+            "purchased_on": asset.purchased_on,
+            "purchase_cost": str(asset.purchase_cost) if asset.purchase_cost is not None else "",
+            "purchase_currency": asset.purchase_currency,
+            "exchange_rate": f"{asset.exchange_rate:.8f}" if asset.exchange_rate is not None else "",
+            "base_purchase_cost": f"{asset.base_purchase_cost:.2f}" if asset.base_purchase_cost is not None else "",
+            "ledger_currency": ledger_currency,
+            "purchase_reference": asset.purchase_reference,
+        }
     return data
 
 
@@ -104,12 +112,31 @@ def detail(request, pk):
             values = data["financial"]
             if not isinstance(values, dict):
                 raise Problem("invalid_asset_cost")
+            from decimal import Decimal
+            from django.utils import timezone
+            from accounting.services import convert_to_base, ledger_lock, resolve_rate
+
             row.purchased_on = day_field(values, "purchased_on") if values.get("purchased_on") else None
             cost = string(values, "purchase_cost", 20, required=False)
             row.purchase_cost = decimal_value(cost, 15, 2, "purchase_cost") if cost else None
             row.purchase_currency = string(values, "purchase_currency", 3, required=False).upper()
             if (cost and row.purchase_currency not in CURRENCIES) or (not cost and row.purchase_currency):
                 raise Problem("invalid_currency")
+            raw_rate = string(values, "exchange_rate", 24, required=False)
+            if row.purchase_cost is not None:
+                ledger = ledger_lock()
+                if raw_rate:
+                    parsed_rate = decimal_value(raw_rate, 10, 8, "exchange_rate")
+                    if parsed_rate <= Decimal("0"):
+                        raise Problem("invalid_exchange_rate", field="exchange_rate")
+                    row.exchange_rate = parsed_rate.quantize(Decimal("0.00000001"))
+                else:
+                    rate_date = row.purchased_on or timezone.localdate()
+                    row.exchange_rate = resolve_rate(ledger, row.purchase_currency, rate_date)
+                row.base_purchase_cost = convert_to_base(row.purchase_cost, row.exchange_rate)
+            else:
+                row.exchange_rate = None
+                row.base_purchase_cost = None
             row.purchase_reference = string(values, "purchase_reference", 120, required=False)
         row.revision += 1
         row.save()

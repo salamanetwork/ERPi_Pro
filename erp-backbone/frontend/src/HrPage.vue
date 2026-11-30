@@ -16,10 +16,10 @@ import { useDirtyForm } from './useDirectory'
 type Employee = { id:number; number:string; name:string; site_id:number; department:string; title:string; joined:string; ended:string|null; user_id:number|null; revision:number; own?:boolean; department_ref_id:number|null; title_ref_id:number|null; grade_ref_id:number|null; grade:string }
 type Leave = { id:number; employee:string; site_id:number; start:string; end:string; paid:boolean; state:string; reason:string; decision:string; can_approve:boolean }
 type Totals = { gross:string; deduction:string; net:string; paid:string; outstanding:string }
-type Run = Totals & { id:number; site_id:number; month:string; state:string; revision:number; calculated:boolean; can_prepare:boolean; can_approve:boolean; can_post:boolean; can_reverse:boolean; can_pay:boolean; can_read_inputs:boolean; can_review_inputs:boolean; entry_id:number|null; reversal_id:number|null; review_note:string; payments:{amount:string;reference:string;posting_date:string}[]; issues?:{ employee:string; code:string }[]; preview?:Pick<Totals,'gross'|'deduction'|'net'> }
-type Term = { id:number; effective:string; basic:string; allowance:string; center_id:number }
+type Run = Totals & { id:number; site_id:number; month:string; state:string; currency?:string; fx_rates?:Record<string,string>; revision:number; calculated:boolean; can_prepare:boolean; can_approve:boolean; can_post:boolean; can_reverse:boolean; can_pay:boolean; can_read_inputs:boolean; can_review_inputs:boolean; entry_id:number|null; reversal_id:number|null; review_note:string; payments:{amount:string;reference:string;posting_date:string}[]; issues?:{ employee:string; code:string }[]; preview?:Pick<Totals,'gross'|'deduction'|'net'> }
+type Term = { id:number; effective:string; basic:string; allowance:string; currency?:string; center_id:number }
 type Adjustment = { id:number; employee:string; kind:string; amount:string; reason:string; reference:string; approved:boolean }
-type Slip = { id:number; number:string; name:string; month:string; state:string; gross:string; deduction:string; net:string }
+type Slip = { id:number; number:string; name:string; month:string; state:string; currency?:string; base_currency?:string; gross:string; deduction:string; net:string }
 type List<T> = { items:T[];count?:number }
 
 const props = defineProps<{workspace: Workspace; area?: 'payroll'}>()
@@ -67,7 +67,7 @@ const canReadPersonal = computed(() => {
   return !!row && (can('hr.manage', row.site_id) || can('hr.identity.view_full', row.site_id) ||
     (row.own === true && can('hr.self', row.site_id)))
 })
-const termForm = ref({effective:'',basic:'',allowance:'0.00',center_id:0})
+const termForm = ref({effective:'',basic:'',allowance:'0.00',currency:'',center_id:0})
 const balanceForm = ref({day:'',days:0,reason:''})
 const leaveForm = ref({employee_id:0,start:'',end:'',paid:true,reason:''})
 const runForm = ref({site_id:0,month:''})
@@ -292,7 +292,7 @@ import DateInput from './DateInput.vue'
       @changed="worker.revision = $event; employeeForm.revision = $event" />
     <form v-validated-form v-if="worker && payrollEnabled && can('payroll.prepare',worker.site_id)" class="panel hr-card" @submit.prevent="save('/hr/employees/' + selectedId + '/compensation',termForm)">
       <h3>{{ t('Compensation history') }}</h3>
-      <ul v-if="terms.length"><li v-for="term in terms" :key="term.id">{{ term.effective }} · {{ term.basic }} + {{ term.allowance }} AED · {{ centers.find(c => c.id === term.center_id)?.name ?? term.center_id }}</li></ul>
+      <ul v-if="terms.length"><li v-for="term in terms" :key="term.id">{{ term.effective }} · {{ term.basic }} + {{ term.allowance }} {{ term.currency || 'AED' }} · {{ centers.find(c => c.id === term.center_id)?.name ?? term.center_id }}</li></ul>
       <DateInput data-field="effective" :label="t('Effective date')" v-model="termForm.effective" type="date" required />
       <EntityAutocomplete
         data-field="center_id"
@@ -307,6 +307,7 @@ import DateInput from './DateInput.vue'
       />
       <div class="field-wrap"><label>{{ t('Basic salary') }}<input data-field="basic" :placeholder="t('e.g., 125.50')" v-model="termForm.basic" inputmode="decimal" required></label><FieldHint :label="t('Basic salary')" required /></div>
       <div class="field-wrap"><label>{{ t('Allowances') }}<input data-field="allowance" :placeholder="t('e.g., 125.50')" v-model="termForm.allowance" inputmode="decimal" required></label><FieldHint :label="t('Allowances')" required /></div>
+      <div class="field-wrap"><label>{{ t('Currency') }}<input data-field="currency" placeholder="AED" v-model="termForm.currency" maxlength="3"></label><FieldHint :label="t('Currency')" /></div>
       <button class="primary" :disabled="busy || !centers.length">{{ t('Save compensation') }}</button>
     </form>
     <p v-if="available !== undefined">{{ t('Available paid leave days') }} · {{ available }}</p>
@@ -359,7 +360,7 @@ import DateInput from './DateInput.vue'
     <p class="muted">{{ t('Parallel monthly payroll · AED') }}</p>
     <div class="table-wrap" v-if="!selectedId && runs.length"><TableToolbar v-if="!selectedId" :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table>
       <thead><tr><th>{{ t('Payroll run') }}</th><th>{{ t('Site') }}</th><th>{{ t('Month') }}</th><th>{{ t('Status') }}</th><th>{{ t('Net salary') }}</th></tr></thead>
-      <tbody><tr v-for="row in runs" :key="row.id"><td><RouterLink :to="'/payroll/runs/' + row.id">PAY-{{ row.id }}</RouterLink></td><td>{{ siteName(row.site_id) }}</td><td>{{ row.month.slice(0,7) }}</td><td>{{ t(row.state) }}</td><td>{{ row.net }} AED</td></tr></tbody>
+      <tbody><tr v-for="row in runs" :key="row.id"><td><RouterLink :to="'/payroll/runs/' + row.id">PAY-{{ row.id }}</RouterLink></td><td>{{ siteName(row.site_id) }}</td><td>{{ row.month.slice(0,7) }}</td><td>{{ t(row.state) }}</td><td>{{ row.net }} {{ row.currency || 'AED' }}</td></tr></tbody>
     </table></div>
     <form v-validated-form v-if="!selectedId && can('payroll.prepare')" class="panel hr-card" @submit.prevent="createRun">
       <h3>{{ t('New payroll run') }}</h3>
@@ -371,14 +372,14 @@ import DateInput from './DateInput.vue'
       <section class="panel hr-card">
         <h3>PAY-{{ run.id }} · {{ siteName(run.site_id) }} · {{ run.month.slice(0,7) }} · {{ t(run.state) }}</h3>
         <dl v-if="run.state === 'approved' || run.state === 'posted' || run.state === 'reversed'">
-          <template v-for="key in money" :key="key"><dt>{{ t(amounts[key]) }}</dt><dd>{{ run[key] }} AED</dd></template>
+          <template v-for="key in money" :key="key"><dt>{{ t(amounts[key]) }}</dt><dd>{{ run[key] }} {{ run.currency || 'AED' }}</dd></template>
         </dl>
         <p v-if="run.review_note">{{ t('Review note') }} · {{ run.review_note }}</p>
         <p v-if="run.entry_id">{{ t('Journal entry') }} #{{ run.entry_id }}<span v-if="run.reversal_id"> · {{ t('Reversal') }} #{{ run.reversal_id }}</span></p>
-        <ul v-if="run.payments.length"><li v-for="payment in run.payments" :key="payment.reference">{{ payment.posting_date }} · {{ payment.amount }} AED · {{ payment.reference }}</li></ul>
+        <ul v-if="run.payments.length"><li v-for="payment in run.payments" :key="payment.reference">{{ payment.posting_date }} · {{ payment.amount }} {{ run.currency || 'AED' }} · {{ payment.reference }}</li></ul>
         <template v-if="preview">
           <h4>{{ t('Calculation preview') }}</h4>
-          <p>{{ t('Gross salary') }} {{ preview.gross }} − {{ t('Deductions') }} {{ preview.deduction }} = {{ t('Net salary') }} {{ preview.net }} AED</p>
+          <p>{{ t('Gross salary') }} {{ preview.gross }} − {{ t('Deductions') }} {{ preview.deduction }} = {{ t('Net salary') }} {{ preview.net }} {{ run.currency || 'AED' }}</p>
           <ul v-if="breakdown?.issues?.length" role="alert"><li v-for="(issue,index) in breakdown.issues" :key="index">{{ issue.employee }} {{ t(errorLabels[issue.code] ?? issue.code) }}</li></ul>
         </template>
         <div v-if="run.state === 'draft' && run.can_prepare" class="actions">
@@ -436,7 +437,7 @@ import DateInput from './DateInput.vue'
     <h2>{{ t('Payslips') }}</h2>
     <div class="table-wrap" v-if="slips.length"><TableToolbar v-if="!selectedId" :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table>
       <thead><tr><th>{{ t('Employee') }}</th><th>{{ t('Month') }}</th><th>{{ t('Status') }}</th><th>{{ t('Net salary') }}</th><th>{{ t('Actions') }}</th></tr></thead>
-      <tbody><tr v-for="row in slips" :key="row.id"><td>{{ row.number }} · {{ row.name }}</td><td>{{ row.month.slice(0,7) }}</td><td>{{ t(row.state) }}</td><td>{{ row.net }} AED</td><td><a :href="'/hr/print/payslip/' + row.id + '?language=' + locale" target="_blank" rel="noopener">{{ t('Print or save PDF') }}</a></td></tr></tbody>
+      <tbody><tr v-for="row in slips" :key="row.id"><td>{{ row.number }} · {{ row.name }}</td><td>{{ row.month.slice(0,7) }}</td><td>{{ t(row.state) }}</td><td>{{ row.net }} {{ row.base_currency || 'AED' }}</td><td><a :href="'/hr/print/payslip/' + row.id + '?language=' + locale" target="_blank" rel="noopener">{{ t('Print or save PDF') }}</a></td></tr></tbody>
     </table></div>
     <p v-else-if="!loading">{{ t('No payslips available.') }}</p>
   </template>
