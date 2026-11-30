@@ -14,7 +14,7 @@ from purchasing.money import decimal_value
 from .chart import KINDS
 from .centers import center_for_site
 from .models import Account, Accrual, Currency, Entry, ExchangeRate, InvoiceMatch, Ledger, Line, Period, Posting, Reference, Rule, SettlementAllocation, SupplierInvoice
-from .services import revalue_period_fx, activate, ledger_lock, month_end, period_for, preview, process, write_lines
+from .services import activate, fx_exposure_report, revalue_period_fx, ledger_lock, month_end, period_for, preview, process, write_lines
 
 MODULE = "accounting"
 
@@ -452,6 +452,14 @@ def reports(request, kind):
             "supplier": row.receipt_movement.receipt.order.snapshot["supplier"]["name"] if row.receipt_movement.receipt_id else None,
         } for row in rows.order_by("receipt_movement_id")
           if row.remaining > 0 or row.pk in invoiced or request.GET.get("include_closed") == "1"]}
+    if kind == "fx_exposure":
+        as_of = day_field(request.GET, "as_of") if request.GET.get("as_of") else (
+            day_field(request.GET, "end") if request.GET.get("end") else timezone.localdate()
+        )
+        start = day_field(request.GET, "start") if request.GET.get("start") else None
+        if start and as_of < start:
+            raise Problem("invalid_report_range")
+        return fx_exposure_report(ledger, as_of, start_date=start, allowed_sites=allowed_sites, site_filter=site_filter)
     start, end = day_field(request.GET, "start"), day_field(request.GET, "end")
     if end < start:
         raise Problem("invalid_report_range")

@@ -335,3 +335,84 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertTrue(
             Account.objects.filter(ledger=new_ledger, code="FX-LOSS", kind="expense", detail=True, active=True).exists()
         )
+
+    def test_fx_exposure_report_summarizes_open_positions_and_realized_fx(self):
+        from datetime import date
+        from decimal import Decimal
+        from accounting.models import Account, Currency, ExchangeRate, Ledger, Period, Posting
+        from accounting.services import posted_entry
+        from backbone.models import Site
+        from sales.models import Customer, Document as SalesDocument, PostingEvent
+
+        ledger = Ledger.objects.get(pk=1)
+        site = Site.objects.first() or Site.objects.create(name="FX Exposure Site")
+        as_of = date(2031, 6, 15)
+        period, _ = Period.objects.get_or_create(
+            ledger=ledger,
+            start=date(2031, 6, 1),
+            end=date(2031, 6, 30),
+        )
+        Currency.objects.update_or_create(code="USD", defaults={"name": "US Dollar", "active": True})
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger,
+            from_currency="USD",
+            to_currency=ledger.currency,
+            effective_date=as_of,
+            rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.700000")},
+        )
+
+        # Post a realized FX gain entry to FX-GAIN
+        gain_acct = Account.objects.get(ledger=ledger, code="FX-GAIN")
+        bank_acct = Account.objects.filter(ledger=ledger, kind="asset", detail=True).first()
+        posted_entry(
+            ledger,
+            period,
+            as_of,
+            "tester",
+            "Test realized FX gain",
+            "manual",
+            [(bank_acct, Decimal("15.00"), site.pk, None), (gain_acct, Decimal("-15.00"), site.pk, None)],
+        )
+
+        # Create & post an open USD Sales Invoice at 3.67 (revalued at 3.70 -> +3.00 unrealized gain on 100 USD)
+        customer = Customer.objects.create(name="USD Client")
+        inv = SalesDocument.objects.create(
+            site=site,
+            kind="invoice",
+            customer=customer,
+            currency="USD",
+            exchange_rate=Decimal("3.670000"),
+            date=as_of,
+            amount=Decimal("100.00"),
+            status="issued",
+            actor="tester",
+            lines=[{"description": "Consulting", "quantity": "1", "unit_price": "100.00", "tax_rate": "0"}],
+        )
+        ar_acct = Account.objects.filter(ledger=ledger, kind="asset", detail=True).first()
+        rev_acct = Account.objects.filter(ledger=ledger, kind="revenue", detail=True).exclude(code="FX-GAIN").first()
+        inv_entry = posted_entry(
+            ledger,
+            period,
+            as_of,
+            "tester",
+            "Post USD Sales Invoice",
+            "sales_invoice",
+            [(ar_acct, Decimal("367.00"), site.pk, None), (rev_acct, Decimal("-367.00"), site.pk, None)],
+            currency="USD",
+            exchange_rate=Decimal("3.670000"),
+        )
+        pe = PostingEvent.objects.create(document=inv)
+        Posting.objects.create(ledger=ledger, sale=pe, entry=inv_entry, state="posted")
+
+        res = self.client.get(f"/api/accounting/reports/fx_exposure?as_of={as_of.isoformat()}&start={as_of.isoformat()}")
+        self.assertEqual(res.status_code, 200, res.content)
+        payload = res.json()
+        self.assertEqual(payload["base_currency"], ledger.currency)
+        usd_row = next(r for r in payload["by_currency"] if r["currency"] == "USD")
+        self.assertEqual(usd_row["ar_open_tx"], "100.00")
+        self.assertEqual(usd_row["ar_carrying_base"], "367.00")
+        self.assertEqual(usd_row["ar_revalued_base"], "370.00")
+        self.assertEqual(usd_row["unrealized_fx_gain_loss"], "3.00")
+        self.assertEqual(payload["fx_summary"]["realized_gain"], "15.00")
+        self.assertEqual(payload["fx_summary"]["net_realized_fx"], "15.00")

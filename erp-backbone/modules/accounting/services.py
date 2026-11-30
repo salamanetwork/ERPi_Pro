@@ -433,3 +433,218 @@ def revalue_period_fx(ledger, period, as_of_date, actor, dry_run=False):
         "total_unrealized_fx_diff": str(total_diff),
         "items": items,
     }
+
+def fx_exposure_report(ledger, as_of_date, start_date=None, allowed_sites=None, site_filter=None):
+    from django.db.models import Q, Sum
+    from .models import Account, Currency, Line, SupplierInvoice
+    from .payables import ZERO, exposure, transaction_exposure
+
+    def _site_allowed(sid):
+        if site_filter is not None and sid != site_filter:
+            return False
+        if allowed_sites is not None and None not in allowed_sites and sid not in allowed_sites:
+            return False
+        return True
+
+    buckets = {}
+
+    def _bucket(code):
+        if code not in buckets:
+            buckets[code] = {
+                "currency": code,
+                "ar_open_tx": ZERO,
+                "ar_carrying_base": ZERO,
+                "ap_open_tx": ZERO,
+                "ap_carrying_base": ZERO,
+            }
+        return buckets[code]
+
+    # 1. Open Foreign AP (SupplierInvoice)
+    ap_qs = (
+        SupplierInvoice.objects.filter(status="posted", entry__date__lte=as_of_date)
+        .exclude(currency=ledger.currency)
+        .order_by("currency", "pk")
+    )
+    if site_filter is not None:
+        ap_qs = ap_qs.filter(site_id=site_filter)
+    elif allowed_sites is not None and None not in allowed_sites:
+        ap_qs = ap_qs.filter(site_id__in=[s for s in allowed_sites if s is not None])
+
+    for inv in ap_qs:
+        if inv.reversal_entry_id and inv.reversal_entry.date <= as_of_date:
+            continue
+        tx_rem = transaction_exposure(inv, as_of_date)[2]
+        if tx_rem <= ZERO:
+            continue
+        carrying_base = exposure(inv, as_of_date)[2]
+        b = _bucket(inv.currency)
+        b["ap_open_tx"] += tx_rem
+        b["ap_carrying_base"] += carrying_base
+
+    # 2. Open Foreign AR (Sales Invoices)
+    from sales.models import Document as SalesDocument
+
+    ar_qs = (
+        SalesDocument.objects.filter(
+            kind="invoice",
+            postingevent__posting__state="posted",
+            postingevent__posting__entry__date__lte=as_of_date,
+        )
+        .exclude(currency=ledger.currency)
+        .order_by("currency", "pk")
+    )
+    if site_filter is not None:
+        ar_qs = ar_qs.filter(site_id=site_filter)
+    elif allowed_sites is not None and None not in allowed_sites:
+        ar_qs = ar_qs.filter(site_id__in=[s for s in allowed_sites if s is not None])
+
+    for ar_inv in ar_qs:
+        settled_tx = ZERO
+        for adj in SalesDocument.objects.filter(
+            customer_id=ar_inv.customer_id,
+            site_id=ar_inv.site_id,
+            kind__in=("credit", "receipt"),
+            postingevent__posting__state="posted",
+            postingevent__posting__entry__date__lte=as_of_date,
+        ):
+            if adj.kind == "credit" and adj.source_id == ar_inv.pk:
+                settled_tx += adj.amount
+            elif adj.kind == "receipt":
+                settled_tx += sum(
+                    (Decimal(line["amount"]) for line in adj.lines if int(line["invoice_id"]) == ar_inv.pk),
+                    ZERO,
+                )
+        open_tx = ar_inv.amount - settled_tx
+        if open_tx <= ZERO:
+            continue
+        carrying_base = convert_to_base(open_tx, ar_inv.exchange_rate or Decimal("1"))
+        b = _bucket(ar_inv.currency)
+        b["ar_open_tx"] += open_tx
+        b["ar_carrying_base"] += carrying_base
+
+    # 3. Open Foreign AR (Subscription Invoices)
+    from subscriptions.models import Cycle as SubCycle
+    from billing_core.models import Receipt as BillingReceipt
+
+    sub_cycles = (
+        SubCycle.objects.select_related("invoice", "contract")
+        .filter(invoice__isnull=False, start__lte=as_of_date)
+        .exclude(invoice__currency=ledger.currency)
+        .exclude(invoice__status="void")
+    )
+    for cyc in sub_cycles:
+        if not _site_allowed(cyc.contract.site_id):
+            continue
+        doc = cyc.invoice
+        paid_tx = (
+            BillingReceipt.objects.filter(invoice=doc, created_at__date__lte=as_of_date)
+            .aggregate(total=Sum("amount"))["total"]
+            or ZERO
+        )
+        open_tx = doc.total - paid_tx
+        if open_tx <= ZERO:
+            continue
+        carrying_base = convert_to_base(open_tx, cyc.exchange_rate or Decimal("1"))
+        b = _bucket(doc.currency)
+        b["ar_open_tx"] += open_tx
+        b["ar_carrying_base"] += carrying_base
+
+    # Ensure all active foreign currencies are represented even if zero open balance
+    for cur_code in Currency.objects.filter(active=True).exclude(code=ledger.currency).values_list("code", flat=True):
+        _bucket(cur_code)
+
+    by_currency = []
+    total_ar_carrying = ZERO
+    total_ar_revalued = ZERO
+    total_ap_carrying = ZERO
+    total_ap_revalued = ZERO
+    total_unrealized = ZERO
+
+    for code in sorted(buckets):
+        b = buckets[code]
+        try:
+            spot_rate = resolve_rate(ledger, code, as_of_date, rate_type=ExchangeRate.RateType.SPOT)
+            missing_rate = False
+        except Problem:
+            spot_rate = None
+            missing_rate = True
+
+        ar_revalued = convert_to_base(b["ar_open_tx"], spot_rate) if spot_rate is not None else b["ar_carrying_base"]
+        ap_revalued = convert_to_base(b["ap_open_tx"], spot_rate) if spot_rate is not None else b["ap_carrying_base"]
+
+        ar_unrealized = ar_revalued - b["ar_carrying_base"]
+        ap_unrealized = ap_revalued - b["ap_carrying_base"]
+        net_unrealized = ar_unrealized - ap_unrealized
+
+        net_open_tx = b["ar_open_tx"] - b["ap_open_tx"]
+        net_carrying_base = b["ar_carrying_base"] - b["ap_carrying_base"]
+        net_revalued_base = ar_revalued - ap_revalued
+
+        total_ar_carrying += b["ar_carrying_base"]
+        total_ar_revalued += ar_revalued
+        total_ap_carrying += b["ap_carrying_base"]
+        total_ap_revalued += ap_revalued
+        total_unrealized += net_unrealized
+
+        by_currency.append({
+            "currency": code,
+            "spot_rate": str(spot_rate) if spot_rate is not None else None,
+            "missing_rate": missing_rate,
+            "ar_open_tx": str(b["ar_open_tx"]),
+            "ar_carrying_base": str(b["ar_carrying_base"]),
+            "ar_revalued_base": str(ar_revalued),
+            "ap_open_tx": str(b["ap_open_tx"]),
+            "ap_carrying_base": str(b["ap_carrying_base"]),
+            "ap_revalued_base": str(ap_revalued),
+            "net_open_tx": str(net_open_tx),
+            "net_carrying_base": str(net_carrying_base),
+            "net_revalued_base": str(net_revalued_base),
+            "unrealized_fx_gain_loss": str(net_unrealized),
+        })
+
+    # 4. Realized & Posted Unrealized FX from General Ledger
+    fx_lines = Line.objects.filter(
+        entry__ledger=ledger,
+        entry__posted_at__isnull=False,
+        entry__date__lte=as_of_date,
+        account__code__in=("FX-GAIN", "FX-LOSS", "FX-UNREALIZED"),
+    )
+    if start_date is not None:
+        fx_lines = fx_lines.filter(entry__date__gte=start_date)
+    if site_filter is not None:
+        fx_lines = fx_lines.filter(site_id=site_filter)
+    elif allowed_sites is not None and None not in allowed_sites:
+        scoped_ids = [s for s in allowed_sites if s is not None]
+        fx_lines = fx_lines.filter(Q(site_id__in=scoped_ids) | Q(site_id__isnull=True))
+
+    by_code = {
+        row["account__code"]: (row["total"] or ZERO)
+        for row in fx_lines.values("account__code").annotate(total=Sum("amount"))
+    }
+    # Credit balances in FX-GAIN are negative in signed Line.amount -> negate to represent positive gain
+    realized_gain = -by_code.get("FX-GAIN", ZERO)
+    realized_loss = by_code.get("FX-LOSS", ZERO)
+    net_realized = realized_gain - realized_loss
+    posted_unrealized = -by_code.get("FX-UNREALIZED", ZERO)
+
+    return {
+        "base_currency": ledger.currency,
+        "as_of_date": as_of_date.isoformat(),
+        "start_date": start_date.isoformat() if start_date else None,
+        "by_currency": by_currency,
+        "fx_summary": {
+            "realized_gain": str(realized_gain),
+            "realized_loss": str(realized_loss),
+            "net_realized_fx": str(net_realized),
+            "posted_unrealized_fx": str(posted_unrealized),
+        },
+        "totals": {
+            "ar_carrying_base": str(total_ar_carrying),
+            "ar_revalued_base": str(total_ar_revalued),
+            "ap_carrying_base": str(total_ap_carrying),
+            "ap_revalued_base": str(total_ap_revalued),
+            "net_carrying_base": str(total_ar_carrying - total_ap_carrying),
+            "net_revalued_base": str(total_ar_revalued - total_ap_revalued),
+            "unrealized_fx_gain_loss": str(total_unrealized),
+        },
+    }
