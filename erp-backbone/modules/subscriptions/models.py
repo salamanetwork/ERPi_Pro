@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.db import models
 from backbone.business_scope import ScopedRecord
 
@@ -44,6 +45,7 @@ class Cycle(models.Model):
     due = models.DateField()
     invoice = models.OneToOneField('billing_core.Invoice', null=True, on_delete=PROTECT)
     credit_used = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal('1.000000'))
     class Meta:
         unique_together = [('contract','start')]
 

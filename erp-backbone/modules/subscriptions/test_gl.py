@@ -86,6 +86,8 @@ class RevenueTests(TestCase):
         self.mapping.bank=self.mapping.receivable;self.mapping.save()
         self.assertEqual(self.sync().warning,'distinct_gl_accounts_required')
     def test_currency_mismatch(self):
+        from accounting.models import Currency
+        Currency.objects.filter(code='AED').update(active=False)
         self.ledger.currency='USD';self.ledger.save()
         self.assertEqual(self.sync().warning,'inactive_billing_currency')
     def test_partial_receipt(self):
@@ -185,3 +187,75 @@ class RevenueTests(TestCase):
         count_before = Posting.objects.count()
         self.sync(5)
         self.assertEqual(Posting.objects.count(), count_before)
+
+    def test_foreign_currency_subscription_lifecycle_and_fx_settlement(self):
+        from accounting.models import Currency, ExchangeRate
+
+        Currency.objects.update_or_create(code='USD', defaults={'name': 'US Dollar', 'active': True})
+        ExchangeRate.objects.update_or_create(
+            ledger=self.ledger,
+            from_currency='USD',
+            to_currency='AED',
+            effective_date=self.start,
+            rate_type=ExchangeRate.RateType.SPOT,
+            defaults={'rate': D('3.670000')},
+        )
+        ExchangeRate.objects.update_or_create(
+            ledger=self.ledger,
+            from_currency='USD',
+            to_currency='AED',
+            effective_date=self.start + timedelta(days=5),
+            rate_type=ExchangeRate.RateType.SPOT,
+            defaults={'rate': D('3.700000')},
+        )
+        usd_plan = Plan.objects.create(site=self.site, code='USD-PRO', name_en='USD Pro')
+        usd_ver = PlanVersion.objects.create(
+            plan=usd_plan, version=1, currency='USD', price=D('100.00'), setup=D('0.00'), tax=D('5.000'), interval='monthly'
+        )
+        usd_contract = Contract.objects.create(
+            site=self.site,
+            party=self.contract.party,
+            version=usd_ver,
+            zone='UTC',
+            start=self.start,
+            next_date=self.start,
+            anchor=self.start,
+            status='active',
+        )
+        fx_cycle = engine.bill(usd_contract.pk, self.start)
+        self.assertEqual(fx_cycle.exchange_rate, D('3.670000'))
+        self.assertEqual(fx_cycle.invoice.currency, 'USD')
+        self.assertEqual(fx_cycle.invoice.total, D('105.00'))
+
+        # Synchronize at start: AR = 105 * 3.67 = 385.35 AED, Deferred = -367.00 AED, VAT = -18.35 AED
+        gl.sync(fx_cycle.pk)
+        inv_entry = Posting.objects.get(key=f'gl:sub_inv:{fx_cycle.invoice_id}').entry
+        self.assertEqual(inv_entry.currency, 'USD')
+        self.assertEqual(inv_entry.exchange_rate, D('3.670000'))
+        ar_line = inv_entry.lines.filter(account=self.mapping.receivable).aggregate(s=Sum('amount'))['s']
+        self.assertEqual(ar_line, D('385.35'))
+
+        # Receive full USD payment 5 days later at 3.70 -> Bank = 388.50 AED, AR cleared = -385.35 AED, FX-GAIN = -3.15 AED
+        rcpt = Receipt.objects.create(site=self.site, invoice=fx_cycle.invoice, number='RCT-USD', amount=D('105.00'))
+        Receipt.objects.filter(pk=rcpt.pk).update(
+            created_at=timezone.make_aware(timezone.datetime(2028, 4, 6))
+        )
+        self.clock.return_value = self.start + timedelta(days=5)
+        gl.sync(fx_cycle.pk)
+
+        rcpt_entry = Posting.objects.get(key=f'gl:sub_rcpt:{rcpt.pk}').entry
+        self.assertEqual(rcpt_entry.lines.aggregate(total=Sum('amount'))['total'], D('0.00'))
+        gain_acct = Account.objects.get(ledger=self.ledger, code='FX-GAIN')
+        gain_amount = rcpt_entry.lines.filter(account=gain_acct).aggregate(s=Sum('amount'))['s']
+        self.assertEqual(gain_amount, D('-3.15'))
+
+        # Complete full 30-day cycle recognition: deferred revenue cleared to 0.00 AED, revenue = -367.00 AED
+        self.clock.return_value = self.start + timedelta(days=30)
+        sched = gl.sync(fx_cycle.pk)
+        self.assertTrue(sched.complete)
+        self.assertEqual(sched.recognized, D('100.00'))
+        cycle_entries = Posting.objects.filter(cycle=fx_cycle).values_list('entry_id', flat=True)
+        def_bal = Line.objects.filter(entry_id__in=cycle_entries, account=self.mapping.deferred).aggregate(s=Sum('amount'))['s']
+        rev_bal = Line.objects.filter(entry_id__in=cycle_entries, account=self.mapping.revenue).aggregate(s=Sum('amount'))['s']
+        self.assertEqual(def_bal, D('0.00'))
+        self.assertEqual(rev_bal, D('-367.00'))

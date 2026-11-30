@@ -57,8 +57,10 @@ def bill(pk, expected, actor=None):
     c=Contract.objects.select_for_update().get(pk=pk)
     if not c.party.active:
         raise Problem('inactive_party',409)
-    from accounting.models import Ledger
-    if not Ledger.objects.filter(pk=1,activated_at__isnull=False,currency=c.version.currency).exists():
+    from accounting.models import Currency, Ledger
+    from accounting.services import resolve_rate
+    ledger = Ledger.objects.filter(pk=1, activated_at__isnull=False).first()
+    if not ledger or (c.version.currency != ledger.currency and not Currency.objects.filter(code=c.version.currency, active=True).exists()):
         raise Problem('inactive_billing_currency',409)
     existing=Cycle.objects.filter(contract=c,start=expected).first()
     if existing:
@@ -66,7 +68,8 @@ def bill(pk, expected, actor=None):
     if c.next_date!=expected or today(c)<expected or c.status not in ('active','trial','past_due') or (c.cancel_on and expected>=c.cancel_on):
         raise Problem('cycle_not_due',409)
     lines,allocations,credit,plan,end=quote(c,expected)
-    cycle=Cycle.objects.create(contract=c,version=plan,start=expected,end=end,due=expected,credit_used=credit)
+    fx_rate = resolve_rate(ledger, plan.currency, expected) if plan.currency != ledger.currency else Decimal('1.000000')
+    cycle=Cycle.objects.create(contract=c,version=plan,start=expected,end=end,due=expected,credit_used=credit,exchange_rate=fx_rate)
     for adjustment,applied in allocations:
         adjustment.remaining-=applied
         adjustment.save(update_fields=['remaining'])

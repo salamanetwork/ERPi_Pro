@@ -1,6 +1,6 @@
 from datetime import date, timedelta
 from django.db import IntegrityError
-from accounting.models import Ledger
+from accounting.models import Currency, Ledger
 from backbone.access import audit
 from backbone.business_api import choice
 from backbone.business_scope import one, page, revision, select_scope
@@ -29,7 +29,10 @@ def version(plan,data):
     tax=amount(data,'tax',6,3)
     if price<=0 or tax>100:
         raise Problem('invalid_amount',field='price' if price<=0 else 'tax')
-    return PlanVersion.objects.create(plan=plan,version=plan.revision,currency=ledger.currency,
+    currency = string(data, 'currency', 3, required=False).upper() or ledger.currency
+    if currency != ledger.currency and not Currency.objects.filter(code=currency, active=True).exists():
+        raise Problem('invalid_currency', field='currency')
+    return PlanVersion.objects.create(plan=plan,version=plan.revision,currency=currency,
         interval=interval,days=integer(data,'days',1,3650,30) if interval=='custom' else 1,
         price=price,tax=tax,setup=amount(data,'setup',14,2),trial_days=integer(data,'trial_days',0,3650,0))
 
