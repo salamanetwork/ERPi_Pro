@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
+from accounting.models import Ledger
 from accounting.views import day_field
 from backbone.access import audit, has_permission, scopes, visible
 from backbone.http import Problem, body, endpoint, identifier, once, require, string
@@ -391,7 +392,8 @@ def convert(request, pk):
             quantity = row.quantity.quantize(Decimal("0.001"))
             if row.quantity != quantity:
                 raise Problem("mfg_purchase_precision",409)
-            values = purchase_fields({"site_id":site,"title":f"MRP #{row.plan_id} · {row.item.code}","currency":"AED",
+            default_currency = Ledger.objects.values_list("currency", flat=True).first() or "AED"
+            values = purchase_fields({"site_id":site,"title":f"MRP #{row.plan_id} · {row.item.code}","currency":data.get("currency") or default_currency,
                          "lines":[{"description":row.item.name,"quantity":format(quantity,".3f"),
                                    "unit_price":data.get("unit_price","0")}]})
             row.purchase = draft_purchase(user, values)

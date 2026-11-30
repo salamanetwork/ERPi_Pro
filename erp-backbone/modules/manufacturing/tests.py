@@ -217,6 +217,20 @@ class ManufacturingTests(SupplyFixture, TestCase):
         self.assertRegex(draft["target"],r"^/purchase-requests/\d+$")
         self.assertEqual(Requisition.objects.exclude(pk=pr.pk).get().total,20)
 
+    def test_mrp_convert_buy_uses_ledger_currency(self):
+        from accounting.models import Currency, Ledger
+
+        Currency.objects.update_or_create(code="EUR", defaults={"name": "Euro", "active": True})
+        ledger = Ledger.objects.get(pk=1)
+        ledger.currency = "EUR"
+        ledger.save(update_fields=["currency"])
+        manual = [{"item_id": self.item.pk, "quantity": "4", "date": self.day}]
+        plan = self.check_post("plans", {"site_id": self.source.pk, "requirements": manual}, "eur-plan")
+        result = plan["proposals"][0]
+        self.check_post(f"proposals/{result['id']}/convert", {"unit_price": "15"}, "eur-buy")
+        created_pr = Requisition.objects.latest("pk")
+        self.assertEqual(created_pr.currency, "EUR")
+
     def test_mrp_transfer_draft_checks_source_stock(self):
         stocked = self.post("inventory/opening",{"site_id":self.dest.pk,"lines":[
             {"item_id":self.item.pk,"location_id":self.target.pk,"quantity":"10","unit_cost":"10"}]},"remote")

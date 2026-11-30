@@ -218,3 +218,58 @@ class ProjectTests(SupplyFixture, TestCase):
         mgr_id=project.memberships.get(role="manager",active=True).user_id
         res=self.run_api(f"{self.path}/member",{"revision":project.revision,"user_id":mgr_id,"role":"member","active":True},"demote-last-mgr",status=409)
         self.assertEqual(res["error"],"project_needs_manager")
+
+    def test_budget_converts_foreign_currency_po_and_respects_ledger_currency(self):
+        from decimal import Decimal
+        from accounting.models import Currency, ExchangeRate, Ledger
+        from purchasing.models import PurchaseOrder, Requisition, Supplier
+
+        self.activate()
+        ledger = Ledger.objects.get(pk=1)
+        Currency.objects.update_or_create(code="USD", defaults={"name": "US Dollar", "active": True})
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger,
+            from_currency="USD",
+            to_currency=ledger.currency,
+            effective_date=self.day,
+            rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.670000")},
+        )
+        supplier = Supplier.objects.create(code="PROJECT-USD", name="USD Vendor", currency_default="USD")
+        pr = Requisition.objects.create(site=self.source, title="USD Material", currency="USD", total=100, lines=[])
+        po = PurchaseOrder.objects.create(
+            site=self.source,
+            source_pr=pr,
+            supplier=supplier,
+            number="PO-PRJ-USD",
+            title="USD Stocks",
+            currency="USD",
+            total=100,
+            lines=[{"id": 1, "description": "USD Stock", "quantity": "1.000", "unit_price": "100.0000", "amount": "100.00"}],
+        )
+        self.run_api(self.path + "/link", {"type": "purchase", "source_id": po.pk, "line_id": 1, "task_id": self.task["id"]})
+        self.run_api(f"purchase-orders/{po.pk}/issue", {"revision": 1}, "issue-usd-po", status=200)
+        budget = self.client.get(f"/api/{self.path}/budget").json()
+        self.assertEqual(budget["currency"], ledger.currency)
+        self.assertEqual(budget["committed"], "367.00")
+        self.assertEqual(budget["purchases"][0]["currency"], "USD")
+        self.assertEqual(budget["purchases"][0]["committed"], "367.00")
+
+        # Verify non-AED base ledger currency is reflected dynamically in report()
+        from projects.costs import report as project_report
+        from projects.models import Project
+        Currency.objects.update_or_create(code="SAR", defaults={"name": "Saudi Riyal", "active": True})
+        ledger.currency = "SAR"
+        ledger.save(update_fields=["currency"])
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger,
+            from_currency="USD",
+            to_currency="SAR",
+            effective_date=self.day,
+            rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.750000")},
+        )
+        proj_obj = Project.objects.get(code=self.project["code"])
+        sar_report = project_report(proj_obj)
+        self.assertEqual(sar_report["currency"], "SAR")
+        self.assertEqual(sar_report["committed"], "375.00")

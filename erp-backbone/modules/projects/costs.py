@@ -3,7 +3,10 @@ from decimal import Decimal
 
 from django.db.models import Sum
 
-from accounting.models import InvoiceMatch, Line, SettlementAllocation
+from django.utils import timezone
+
+from accounting.models import InvoiceMatch, Ledger, Line, SettlementAllocation
+from accounting.services import convert_to_base, resolve_rate
 from inventory.models import Movement
 from .models import ExpenseLink, PurchaseLink, TimeAllocation, WorkLink
 
@@ -27,6 +30,9 @@ def purchase_costs(project):
         facts = match.accrual.receipt_movement.facts
         key = (match.invoice.order_id,facts.get("po_line_id"))
         settled[key] += match.amount-credits.get(match.pk,ZERO)
+    ledger = Ledger.objects.filter(pk=1).first()
+    base_currency = ledger.currency if ledger else "AED"
+    today = timezone.localdate()
     output = []
     for link in links:
         order = link.order
@@ -35,9 +41,16 @@ def purchase_costs(project):
             continue
         ordered = Decimal(line["amount"])
         billed = settled[(order.pk,link.line_id)]
-        committed = max(ZERO,ordered-billed) if order.status=="issued" else ZERO
+        raw_committed = max(ZERO,ordered-billed) if order.status=="issued" else ZERO
+        if raw_committed and ledger and order.currency != base_currency:
+            rate_day = order.issued_at.date() if order.issued_at else today
+            rate = resolve_rate(ledger, order.currency, rate_day)
+            committed = convert_to_base(raw_committed, rate)
+        else:
+            committed = raw_committed
         output.append({"source_id":order.pk,"reference":order.number,"line_id":link.line_id,"task":link.task.title,
-                       "state":order.status,"ordered":money(ordered),"billed_stock":money(billed),"committed":money(committed)})
+                       "state":order.status,"currency":order.currency,"ordered":money(ordered),
+                       "billed_stock":money(billed),"committed":money(committed)})
     return output
 
 
@@ -78,7 +91,8 @@ def report(project):
     planned = sum(groups.values(),ZERO)
     total_posted = posted["materials"]+posted["expense"]
     combined = total_posted+posted["labour"]
-    return {"baseline":baseline.version if baseline else None, "currency":"AED", "planned":money(planned),
+    base_currency = Ledger.objects.values_list("currency", flat=True).first() or "AED"
+    return {"baseline":baseline.version if baseline else None, "currency":base_currency, "planned":money(planned),
             "planned_hours":str(baseline.hours) if baseline else "0.00",
             "actual_hours":money(Decimal(sum(row["seconds"] for row in labour))/3600),
             "committed":money(committed),"gl_actual":money(total_posted),"labour":money(posted["labour"]),

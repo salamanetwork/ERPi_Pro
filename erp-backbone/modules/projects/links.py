@@ -18,8 +18,8 @@ def authorized_sources(project,user):
         rows = WorkOrder.objects.filter(site_id=site).exclude(status="approved")
         data["work"] = list(rows.order_by("-pk").values("id","title")[:100])
     if "purchase_orders" in active and has_permission(user,"purchasing.view",site) and has_permission(user,"purchasing.po.create",site):
-        rows = PurchaseOrder.objects.filter(site_id=site,status="draft",currency="AED")
-        data["purchase"] = list(rows.order_by("-pk").values("id","number","title","lines")[:100])
+        rows = PurchaseOrder.objects.filter(site_id=site,status="draft")
+        data["purchase"] = list(rows.order_by("-pk").values("id","number","title","currency","lines")[:100])
     if "accounting" in active and has_permission(user,"accounting.view",None) and has_permission(user,"projects.cost",site):
         rows = Line.objects.filter(site_id=site,account__kind="expense",entry__kind="manual",entry__reversal_of__isnull=True,entry__posted_at__isnull=False)
         data["expenses"] = list(rows.order_by("-pk").values("id","entry_id","entry__description","amount")[:100])
@@ -42,7 +42,7 @@ def link(user,pk,data):
             raise Problem("module_disabled",404)
         doc = PurchaseOrder.objects.select_for_update().filter(pk=source,site_id=site).first()
         line_id = identifier(data.get("line_id"),"line_id")
-        if not doc or doc.status!="draft" or doc.currency!="AED" or not any(line["id"]==line_id for line in doc.lines):
+        if not doc or doc.status!="draft" or not any(line["id"]==line_id for line in doc.lines):
             raise Problem("project_link_source",409)
         model,fields = PurchaseLink,{"order":doc,"line_id":line_id}
     elif typ=="work":
