@@ -10,7 +10,10 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("node_modules/echarts") || id.includes("node_modules/zrender")) {
+          if (id.includes("node_modules/zrender")) {
+            return "vendor-zrender"
+          }
+          if (id.includes("node_modules/echarts")) {
             return "vendor-charts"
           }
           if (id.includes("node_modules/vue") || id.includes("node_modules/vue-router")) {

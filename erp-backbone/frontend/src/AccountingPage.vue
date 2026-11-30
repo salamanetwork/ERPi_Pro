@@ -26,6 +26,8 @@ type Preview = {token: string; cutoff: string; movement_count: number; inventory
   in_transit?: {movement_id:number;site_id:number;value:string}[];
   grni: {movement_id: number; site_id: number; value: string; receipt: string | null; supplier: string | null}[]}
 type Posting = {id: number; movement_id: number | null; sale_number?: string; entry_id: number | null; kind: string; state: string; error: string; source_date: string}
+type FxExposureRow = {currency: string; spot_rate: string | null; missing_rate: boolean; ar_open_tx: string; ar_carrying_base: string; ar_revalued_base: string; ap_open_tx: string; ap_carrying_base: string; ap_revalued_base: string; net_open_tx: string; net_carrying_base: string; net_revalued_base: string; unrealized_fx_gain_loss: string}
+type FxExposureReport = {base_currency: string; as_of_date: string; start_date: string | null; by_currency: FxExposureRow[]; fx_summary: {realized_gain: string; realized_loss: string; net_realized_fx: string; posted_unrealized_fx: string}; totals: {ar_carrying_base: string; ar_revalued_base: string; ap_carrying_base: string; ap_revalued_base: string; net_carrying_base: string; net_revalued_base: string; unrealized_fx_gain_loss: string}}
 type Report = {opening?: string; items: Record<string, string | number | null>[]}
 const route = useRoute()
 const router = useRouter()
@@ -49,6 +51,9 @@ const retryDate = ref('')
 const retryReason = ref('')
 const statement = ref('trial')
 const report = ref<Report>()
+const fxExposure = ref<FxExposureReport>()
+const fxCurrencyFilter = ref('')
+const reportSiteId = ref<number | ''>('')
 const dateFrom = ref('')
 const dateTo = ref('')
 const accountId = ref<number>()
@@ -103,6 +108,11 @@ function filterAndPage<T>(key: string, items: T[], extract: (row: T) => (string 
   return {total: filtered.length, rows: filtered.slice(start, start + s.size)}
 }
 const reportPaged = computed(() => filterAndPage('report', report.value?.items ?? [], r => Object.values(r)))
+const fxExposureFiltered = computed(() => {
+  const rows = fxExposure.value?.by_currency ?? []
+  return fxCurrencyFilter.value ? rows.filter(r => r.currency === fxCurrencyFilter.value) : rows
+})
+const fxExposurePaged = computed(() => filterAndPage('fxExposure', fxExposureFiltered.value, r => [r.currency, r.spot_rate, r.ar_open_tx, r.ap_open_tx, r.unrealized_fx_gain_loss]))
 const accountsPaged = computed(() => filterAndPage('accounts', config.value?.accounts ?? [], a => [a.code, a.name, a.kind, code(a.parent_id)]))
 const periodsPaged = computed(() => filterAndPage('periods', config.value?.periods ?? [], p => [p.start, p.end, p.closed_at ? 'closed' : 'open']))
 const rulesPaged = computed(() => filterAndPage('rules', config.value?.rules ?? [], r => [r.id, r.kind, r.starts, code(r.inventory_id), code(r.offset_id), code(r.variance_id)]))
@@ -281,10 +291,25 @@ function retry() {
 }
 function loadReport() {
   void run(async () => {
+    if (statement.value === 'fx_exposure') {
+      const query = new URLSearchParams({as_of: dateTo.value})
+      if (dateFrom.value) query.set('start', dateFrom.value)
+      if (reportSiteId.value !== '') query.set('site', String(reportSiteId.value))
+      fxExposure.value = await api<FxExposureReport>('/accounting/reports/fx_exposure?' + query)
+      report.value = undefined
+      return
+    }
     const query = new URLSearchParams({start: dateFrom.value, end: dateTo.value})
     if (accountId.value) query.set('account_id', String(accountId.value))
+    fxExposure.value = undefined
     report.value = await api<Report>('/accounting/reports/' + statement.value + '?' + query)
   })
+}
+function openRevaluationFromExposure(asOfDate: string) {
+  fxRevalDate.value = asOfDate
+  setupForm.value = 'revaluation'
+  navigate('setup')
+  runFxRevaluation(true)
 }
 watch(() => route.fullPath, () => {
   void run(async () => {
@@ -393,16 +418,100 @@ import DateInput from './DateInput.vue'
 
   <template v-if="tab === 'Reports'">
     <form v-validated-form class="panel record-form" @submit.prevent="loadReport">
-      <div class="field-wrap"><label>{{ t('Report') }}<select data-field="statement" v-model="statement" @change="report = undefined">
-        <option value="trial">{{ t('Trial Balance') }}</option><option value="ledger">{{ t('General Ledger') }}</option><option value="grni">{{ t('GRNI reconciliation') }}</option>
+      <div class="field-wrap"><label>{{ t('Report') }}<select data-field="statement" v-model="statement" @change="report = undefined; fxExposure = undefined; fxCurrencyFilter = ''">
+        <option value="trial">{{ t('Trial Balance') }}</option><option value="ledger">{{ t('General Ledger') }}</option><option value="grni">{{ t('GRNI reconciliation') }}</option><option value="fx_exposure">{{ t('FX exposure') }}</option>
       </select></label><FieldHint :label="t('Report')" /></div>
-      <template v-if="statement !== 'grni'">
+      <template v-if="statement === 'fx_exposure'">
+        <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" />
+        <DateInput data-field="dateTo" :label="t('As of')" v-model="dateTo" type="date" required />
+        <div class="field-wrap"><label>{{ t('Site') }}<select data-field="reportSiteId" v-model="reportSiteId">
+          <option value="">{{ t('All sites') }}</option>
+          <option v-for="s in workspace.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select></label><FieldHint :label="t('Site')" /></div>
+      </template>
+      <template v-else-if="statement !== 'grni'">
         <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" required />
         <DateInput data-field="dateTo" :label="t('To date')" v-model="dateTo" type="date" required />
       </template>
       <div class="field-wrap" v-if="statement === 'ledger'"><label>{{ t('Account') }}<EntityAutocomplete v-model="accountId" lookup="accounts" :local-items="(config?.accounts ?? []).filter(a => a.detail).map(a => ({ id: a.id, label: a.code + ' · ' + a.name }))" data-field="accountId" required /></label><FieldHint :label="t('Account')" required /></div>
       <button class="primary" :disabled="busy">{{ t('Run report') }}</button>
     </form>
+    <section v-if="statement === 'fx_exposure' && fxExposure" class="panel table-panel approval-section">
+      <div class="actions" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+        <div>
+          <strong>{{ t('As of') }} · {{ fxExposure.as_of_date }}</strong>
+          <span v-if="fxExposure.start_date"> ({{ t('From date') }} · {{ fxExposure.start_date }})</span>
+          · {{ fxExposure.base_currency }}
+        </div>
+        <div class="actions">
+          <label v-if="fxExposure.by_currency.length">
+            <select data-field="fxCurrencyFilter" v-model="fxCurrencyFilter" :aria-label="t('Currency')">
+              <option value="">{{ t('Currency') }} · {{ t('All') }}</option>
+              <option v-for="row in fxExposure.by_currency" :key="row.currency" :value="row.currency">{{ row.currency }}</option>
+            </select>
+          </label>
+          <button type="button" class="secondary" @click="showSetup('rates'); navigate('setup')">{{ t('Manage exchange rates') }}</button>
+          <button v-if="permissions('manual')" type="button" class="primary" :disabled="busy" @click="openRevaluationFromExposure(fxExposure.as_of_date)">{{ t('Revalue at this date') }}</button>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>{{ t('Open receivables') }} ({{ fxExposure.base_currency }})</th>
+            <th>{{ t('Open payables') }} ({{ fxExposure.base_currency }})</th>
+            <th>{{ t('Net exposure') }} ({{ fxExposure.base_currency }})</th>
+            <th>{{ t('Unrealized FX gain/loss') }}</th>
+            <th>{{ t('Realized FX gain') }}</th>
+            <th>{{ t('Realized FX loss') }}</th>
+            <th>{{ t('Net realized FX') }}</th>
+            <th>{{ t('Posted unrealized FX') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>{{ fxExposure.totals.ar_carrying_base }} → <strong>{{ fxExposure.totals.ar_revalued_base }}</strong></td>
+            <td>{{ fxExposure.totals.ap_carrying_base }} → <strong>{{ fxExposure.totals.ap_revalued_base }}</strong></td>
+            <td>{{ fxExposure.totals.net_carrying_base }} → <strong>{{ fxExposure.totals.net_revalued_base }}</strong></td>
+            <td><strong>{{ fxExposure.totals.unrealized_fx_gain_loss }}</strong></td>
+            <td>{{ fxExposure.fx_summary.realized_gain }}</td>
+            <td>{{ fxExposure.fx_summary.realized_loss }}</td>
+            <td><strong>{{ fxExposure.fx_summary.net_realized_fx }}</strong></td>
+            <td>{{ fxExposure.fx_summary.posted_unrealized_fx }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <TableToolbar :page="tbl('fxExposure').page" :size="tbl('fxExposure').size" :count="fxExposurePaged.total" :query="tbl('fxExposure').query" @page="tbl('fxExposure').page=$event" @size="tbl('fxExposure').size=$event;tbl('fxExposure').page=1" @search="tbl('fxExposure').query=$event;tbl('fxExposure').page=1" />
+      <table>
+        <thead>
+          <tr>
+            <th>{{ t('Currency') }}</th>
+            <th>{{ t('Spot rate') }}</th>
+            <th>{{ t('Open receivables') }} (Tx)</th>
+            <th>{{ t('Open receivables') }} ({{ t('Carrying amount') }} → {{ t('Revalued amount') }})</th>
+            <th>{{ t('Open payables') }} (Tx)</th>
+            <th>{{ t('Open payables') }} ({{ t('Carrying amount') }} → {{ t('Revalued amount') }})</th>
+            <th>{{ t('Net exposure') }} ({{ t('Carrying amount') }} → {{ t('Revalued amount') }})</th>
+            <th>{{ t('Unrealized FX gain/loss') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in fxExposurePaged.rows" :key="row.currency">
+            <td><strong>{{ row.currency }}</strong></td>
+            <td>
+              <span v-if="!row.missing_rate && row.spot_rate">{{ row.spot_rate }}</span>
+              <span v-else class="alert">{{ t('Missing exchange rate') }}</span>
+            </td>
+            <td>{{ row.ar_open_tx }}</td>
+            <td>{{ row.ar_carrying_base }} → {{ row.ar_revalued_base }}</td>
+            <td>{{ row.ap_open_tx }}</td>
+            <td>{{ row.ap_carrying_base }} → {{ row.ap_revalued_base }}</td>
+            <td>{{ row.net_carrying_base }} → {{ row.net_revalued_base }}</td>
+            <td><strong>{{ row.unrealized_fx_gain_loss }}</strong></td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="!fxExposurePaged.total" class="empty">{{ t('No report rows.') }}</p>
+    </section>
     <section v-if="report" class="panel table-panel approval-section">
       <TableToolbar :page="tbl('report').page" :size="tbl('report').size" :count="reportPaged.total" :query="tbl('report').query" @page="tbl('report').page=$event" @size="tbl('report').size=$event;tbl('report').page=1" @search="tbl('report').query=$event;tbl('report').page=1" />
       <p v-if="report.opening" class="empty">{{ t('Opening balance') }} · {{ report.opening }} AED</p>
