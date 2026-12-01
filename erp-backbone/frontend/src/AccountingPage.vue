@@ -14,7 +14,7 @@ type Period = {id: number; start: string; end: string; closed_at: string | null}
 type Rule = {id: number; kind: string; starts: string; inventory_id: number; offset_id: number; variance_id?: number | null}
 type Reference = {center_active?:boolean|null;center_site_id?:number|null;id: number; code: string; name: string; kind: string; rate: string | null; starts: string | null}
 type FxRate = {id: number; from_currency: string; to_currency: string; rate: string; effective_date: string; rate_type: string}
-type FxRevalItem = {kind?: string; invoice_id?: number; profile_id?: number; number: string; site_id: number; currency: string; open_tx_amount: string; carrying_base_amount: string; closing_rate: string; revalued_base_amount: string; unrealized_fx_diff: string}
+type FxRevalItem = {kind?: string; invoice_id?: number; profile_id?: number; run_id?: number; claim_id?: number; number: string; site_id: number; currency: string; open_tx_amount: string; carrying_base_amount: string; closing_rate: string; revalued_base_amount: string; unrealized_fx_diff: string}
 type FxRevalResult = {run_id?: number | null; run_number?: string | null; as_of_date: string; dry_run: boolean; auto_reverse_next_period?: boolean; items: FxRevalItem[]; total_unrealized_gain?: string; total_unrealized_loss?: string; net_unrealized_delta?: string; total_unrealized_fx_diff: string; entry_id?: number | null; entry_number?: string | null; reversal_entry_id?: number | null; reversal_entry_number?: string | null}
 type Setup = {cutoff: string | null; activated_at: string | null; accounts: Account[]; periods: Period[]; rules: Rule[]; references: Reference[]}
 type Line = {account_id?: number; site_id?: number | null; cost_center_id?: number | null; debit: string; credit: string}
@@ -702,8 +702,8 @@ import DateInput from './DateInput.vue'
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in revalPaged.rows" :key="(r.kind ?? 'ap') + '-' + (r.invoice_id ?? r.profile_id)">
-              <td>{{ r.kind === 'ar' ? t('Receivables') : (r.kind === 'bank' ? t('Bank accounts') : t('Payables')) }}</td>
+            <tr v-for="r in revalPaged.rows" :key="(r.kind ?? 'ap') + '-' + (r.invoice_id ?? r.profile_id ?? r.run_id ?? r.claim_id)">
+              <td>{{ r.kind === 'ar' ? t('Receivables') : (r.kind === 'bank' ? t('Bank accounts') : (r.kind === 'payroll' ? t('Payroll liabilities') : (r.kind === 'expense' ? t('Expense claims') : t('Payables')))) }}</td>
               <td>{{ r.number }}</td>
               <td>{{ siteName(r.site_id) }}</td>
               <td>{{ r.currency }}</td>
