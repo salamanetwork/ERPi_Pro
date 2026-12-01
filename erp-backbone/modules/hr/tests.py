@@ -370,3 +370,58 @@ class PayrollAcceptanceTests(TestCase):
         asset.refresh_from_db()
         self.assertEqual(asset.exchange_rate, Decimal("4.00000000"))
         self.assertEqual(asset.base_purchase_cost, Decimal("10000.00"))
+
+    def test_88_multicurrency_payroll_partial_payment_realized_fx(self):
+        from accounting.models import Account, Currency, ExchangeRate
+
+        Currency.objects.get_or_create(code="USD", defaults={"name": "US Dollar", "active": True})
+        ExchangeRate.objects.create(
+            ledger=self.ledger,
+            from_currency="USD",
+            to_currency=self.ledger.currency,
+            rate_type=ExchangeRate.RateType.SPOT,
+            effective_date="2026-11-01",
+            rate=Decimal("3.67250000"),
+        )
+        Account.objects.get_or_create(
+            ledger=self.ledger,
+            code="FX-REALIZED",
+            defaults={
+                "name": "Realized FX Gain/Loss",
+                "kind": "expense",
+                "detail": True,
+                "control": True,
+                "active": True,
+            },
+        )
+        usd_user = self.member("usd_partial", ["hr.self"])
+        usd_worker = self.employee("E-USD-P", usd_user)
+        Compensation.objects.filter(employee_id=usd_worker).delete()
+        self.post(self.creator, f"/employees/{usd_worker}/compensation", {
+            "effective": self.day,
+            "center_id": self.center.pk,
+            "basic": "1000.00",
+            "allowance": "200.00",
+            "currency": "USD",
+        })
+        draft = self.run_draft()
+        calc = self.action(draft, self.creator, "calculate")
+        sub = self.action(calc, self.creator, "submit")
+        app = self.action(sub, self.review, "approve")
+        posted = self.action(app, self.review, "post", posting_date=self.day)
+        # Total run outstanding = 4407.00 (USD worker) + 0.60 (E1 & E2 base workers) = 4407.60
+        # Pay 2203.50 (50% of USD slip = 600 USD @ 3.6725) settled at 3.6825 (+0.01 diff -> 6.00 AED loss)
+        part1 = self.action(
+            posted,
+            self.review,
+            "pay",
+            posting_date=self.day,
+            amount="2203.50",
+            reference="BANK-FX-PART-1",
+            exchange_rate="3.68250000",
+        )
+        self.assertEqual(Decimal(part1["outstanding"]), Decimal(posted["outstanding"]) - Decimal("2203.50"))
+        pay_obj = Payment.objects.get(reference="BANK-FX-PART-1")
+        fx_line = pay_obj.entry.lines.filter(account__code="FX-REALIZED").first()
+        self.assertIsNotNone(fx_line)
+        self.assertEqual(fx_line.amount, Decimal("6.00"))

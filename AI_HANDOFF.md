@@ -1,34 +1,27 @@
-# ERPi_Pro — Project State & Handoff Summary (v2.14.0 GA)
+# ERPi Pro — Engineering Checkpoint (`v2.16.0` GA / `v2.16.1`)
 
-## 1. Repository & Workspace Overview
-- **Repository:** `https://github.com/salamanetwork/ERPi_Pro.git`
-- **Active Branch:** `master` (synced with `origin/master`)
-- **Certified Release Tag:** `v2.14.0` GA (`b6f6e17`, `CHECKPOINT_V2_14_0.md`)
-- **Previous Release Checkpoints:** `v2.11.0` (`CHECKPOINT_V2_11_0.md`), Hardening Sprints #2–#3 (`CHECKPOINT_HARDENING_SPRINT2.md`, `CHECKPOINT_HARDENING_SPRINT3.md`), `v2.12.0` (`a2d49bb`), `v2.13.0` (`a4874bc`)
-- **Workspace Path:** `C:\Users\SNW5578\Coding\ERPi_Pro` (WSL: `/mnt/c/Users/SNW5578/Coding/ERPi_Pro`)
-- **Canonical Handoff Pack:** `ERPi_Pro_Handoff_Docs/` (`01_SESSION_HANDOFF.md` – `06_ACCEPTANCE.md`)
+**Date:** December 1, 2026  
+**Baseline Tags:** `v2.15.0` (`19c4e1b`), `v2.16.0` (`a3a853b`), `v2.16.1` (Partial FX QA + Documentation)  
+**Test Suite Status:** **429 / 429 Passing** (`backbone` + `modules`) | **29 / 29 Module Contracts Passing**  
+**Frontend i18n & Build:** `2,015` paired keys across 9 locales (`npm run check:i18n` & `npm run build` verified)
 
-## 2. Architecture, Modules & Verification
-- **Tech Stack:** Full-stack ERP web application (`erp-backbone`) built with **Django 5.2**, **Python 3.11**, and **Vue 3 + TypeScript + Vite** in WSL.
-- **Test Suite Status (`426 / 426` Passing):**
-  - Core platform suite (`manage.py test backbone`): **94 passed**.
-  - All ERP modules (`manage.py test modules`): **332 passed** (including **21** in `accounting` and **44** in `subscriptions`).
-- **Multi-Currency & FX Architecture (`v2.12.0` – `v2.14.0` GA):**
-  - **Core & Subledgers (`v2.12.0` – `v2.13.0`):** Currency master, dated exchange rates, functional currency (`AED`) base amount locking, realized/unrealized FX postings across `accounting`, `sales`, `purchasing`, `expenses`, and `bank_reconciliation` (including CSV `exchange_rate` column mapping).
-  - **Projects & Manufacturing (`v2.14.0-beta.1`):** Dynamic ledger currency resolution and foreign PO base-currency conversion for project costs and manufacturing batch valuation.
-  - **Subscriptions & FX Exposure Reporting (`v2.14.0-beta.2` – `v2.14.0` GA):** Multi-currency subscription plans, billing, deferred revenue schedules, settlement realized FX postings, auto-seeded `FX-GAIN`/`FX-LOSS` accounts, and `GET /api/accounting/reports/fx_exposure`.
-- **Frontend, Localization & Docs:**
-  - `npm run build` passes (`check:i18n`: **2,002 paired translations**, **77 help topics**, and **259 field explanations** across 9 locales `[en, ar, ur, fa, fr, es, de, tr, hi]`; `vue-tsc --noEmit` + `vite build` clean).
-  - `242` bilingual (`en`/`ar`) module screenshots refreshed via `manage.py capture_module_docs`.
+---
 
-## 3. Repository Hygiene & Versioning Policy
-- **`.gitignore` Rules:** Excludes `.venv/`, `**/__pycache__/`, `**/*.py[cod]`, `**/node_modules/`, `**/dist/`, `**/staticfiles/`, `**/*.zip`, and `.env` (while tracking `.env.example` and `backbone/static/docs/screenshots/**/*.png`).
-- **Scope Boundary (Deployment Deferred):** Production deployment, server provisioning, and production versioning scheme selection (e.g., `1.0.0` vs. CalVer `26.x`) are **explicitly deferred** by project owner decision. Do not spend cycles on production/deployment setup until requested.
+## 1. Release Continuity (`v2.14.0` -> `v2.16.1`)
 
-## 4. Recommended Next Steps (`v2.15.0` Feature Cycle)
-1. **Frontend FX Exposure & Revaluation Workbench (`accounting` UI):**
-   - Build a dedicated UI view/tab in `AccountingPage.vue` consuming `GET /api/accounting/reports/fx_exposure` with currency filters, open AR/AP exposure breakdown, unrealized vs. realized FX summary cards, and one-click period-end FX revaluation execution.
-2. **Multi-Currency Payroll, Assets & Inter-Site Transfers (`payroll`, `assets`, `supply`):**
-   - Extend functional-currency conversion and rate-locking rules to multi-currency employee allowances/reimbursements, fixed asset acquisitions, and inter-site stock transfer valuations.
-3. **Frontend Bundle Code-Splitting Optimization:**
-   - Split chunks exceeding 500 kB (`vendor-charts`, `help`) via dynamic imports / `manualChunks` in `vite.config.ts` to eliminate Vite chunk size warnings.
+* **`v2.15.0` (`19c4e1b`):** Delivered FX Exposure Workbench, cross-module FX audit, optional manual FX rate override in bank reconciliation, and `echarts`/`zrender` vendor bundle code-splitting.
+* **`v2.16.0` (`a3a853b`):** Completed cross-module multi-currency support across:
+  * **Supply (`supply`):** Dynamic `ledger.currency` resolution in `modules/supply/accounting.py`.
+  * **Fixed Assets (`assets` — IAS 21):** Historical spot FX rate locking (`exchange_rate`, `base_purchase_cost` in `assets.0004_asset_fx_historical_cost`) and 9-locale UI in `AssetDetailPage.vue` (`test_87`).
+  * **HR & Payroll (`hr`/`payroll`):** Foreign-currency `Compensation.currency` (`hr.0009_multicurrency_payroll`), `PayrollRun.fx_rates` snapshotting, functional currency GL posting, and `FX-REALIZED` variance posting on settlement (`test_86`).
+* **`v2.16.1`:** Added partial-payment realized FX acceptance coverage (`test_88_multicurrency_payroll_partial_payment_realized_fx`) and finalized release checkpoint documentation.
+
+---
+
+## 2. Approved Next-Stage Roadmap (Risk-Isolated)
+
+| Version | Scope | Key Guardrails |
+| :--- | :--- | :--- |
+| **`v2.17.0`** | Period-End Unrealized FX Revaluation (`IAS 21.23(a)`) for **AR + AP + Cash/Bank** + Minimal Exposure/Revaluation UI | Reuse `FX-UNREALIZED` (`accounting.0016`) and `ExchangeRate.RateType.CLOSING`; support `auto_reverse_next_period`. |
+| **`v2.17.1`** | Extend Unrealized FX Revaluation to **Payroll & Expenses** | Isolate complex payroll/claim liability structures from core AR/AP/Bank run. |
+| **`v2.18.0`** | Fixed Asset GL Acquisition Integration (`assets` <-> `purchasing`/`accounting`) | Enforce single-entry PO -> GRN -> Asset capitalization link to prevent double-entry misstatement. |
