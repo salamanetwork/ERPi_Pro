@@ -14,8 +14,8 @@ type Period = {id: number; start: string; end: string; closed_at: string | null}
 type Rule = {id: number; kind: string; starts: string; inventory_id: number; offset_id: number; variance_id?: number | null}
 type Reference = {center_active?:boolean|null;center_site_id?:number|null;id: number; code: string; name: string; kind: string; rate: string | null; starts: string | null}
 type FxRate = {id: number; from_currency: string; to_currency: string; rate: string; effective_date: string; rate_type: string}
-type FxRevalItem = {kind?: string; invoice_id: number; number: string; site_id: number; currency: string; open_tx_amount: string; carrying_base_amount: string; closing_rate: string; revalued_base_amount: string; unrealized_fx_diff: string}
-type FxRevalResult = {as_of_date: string; dry_run: boolean; items: FxRevalItem[]; total_diff: string; entry_id?: number | null; entry_number?: string | null}
+type FxRevalItem = {kind?: string; invoice_id?: number; profile_id?: number; number: string; site_id: number; currency: string; open_tx_amount: string; carrying_base_amount: string; closing_rate: string; revalued_base_amount: string; unrealized_fx_diff: string}
+type FxRevalResult = {run_id?: number | null; run_number?: string | null; as_of_date: string; dry_run: boolean; auto_reverse_next_period?: boolean; items: FxRevalItem[]; total_unrealized_gain?: string; total_unrealized_loss?: string; net_unrealized_delta?: string; total_unrealized_fx_diff: string; entry_id?: number | null; entry_number?: string | null; reversal_entry_id?: number | null; reversal_entry_number?: string | null}
 type Setup = {cutoff: string | null; activated_at: string | null; accounts: Account[]; periods: Period[]; rules: Rule[]; references: Reference[]}
 type Line = {account_id?: number; site_id?: number | null; cost_center_id?: number | null; debit: string; credit: string}
 type Entry = {id: number; number: string; date: string; source_date: string | null; kind: string; description: string;
@@ -82,6 +82,8 @@ const rule = ref<Partial<Rule>>({kind: 'receipt'})
 const refForm = ref<Partial<Reference>>({kind: 'tax'})
 const fxRates = ref<FxRate[]>([])
 const fxRevalDate = ref('')
+const fxRevalAutoReverse = ref(true)
+const fxRevalNotes = ref('')
 const fxRevalResult = ref<FxRevalResult | null>(null)
 const fxForm = ref<{id?: number; from_currency: string; to_currency: string; rate: string; effective_date: string; rate_type: string}>({from_currency: 'USD', to_currency: 'AED', rate: '', effective_date: '', rate_type: 'spot'})
 const draft = ref<{id?: number; revision?: number; date: string; description: string; lines: Line[]; reverse?: number}>()
@@ -136,10 +138,16 @@ async function getSetup() {
 }
 function runFxRevaluation(dryRun: boolean) {
   void run(async () => {
-    const res = await api<FxRevalResult>('/accounting/revalue-fx', 'POST', {as_of_date: fxRevalDate.value, dry_run: dryRun})
+    const res = await api<FxRevalResult>('/accounting/revalue-fx', 'POST', {
+      as_of_date: fxRevalDate.value,
+      dry_run: dryRun,
+      auto_reverse_next_period: fxRevalAutoReverse.value,
+      notes: fxRevalNotes.value.trim(),
+    })
     fxRevalResult.value = res
     if (!dryRun) {
-      notice.value = res.entry_number ? `${t('Journal entry')} · ${res.entry_number}` : 'Changes saved.'
+      const parts = [res.run_number, res.entry_number ? `${t('Journal entry')} · ${res.entry_number}` : '', res.reversal_entry_number ? `${t('Auto-reversal entry')} · ${res.reversal_entry_number}` : ''].filter(Boolean)
+      notice.value = parts.length ? parts.join(' · ') : 'Changes saved.'
     }
   })
 }
@@ -660,15 +668,21 @@ import DateInput from './DateInput.vue'
     </template>
     <template v-if="form === 'revaluation'">
       <form v-validated-form class="panel record-form" @submit.prevent="runFxRevaluation(true)">
-        <h2>{{ t('FX revaluation') }} (IAS 21)</h2>
+        <h2>{{ t('FX revaluation') }} (IAS 21.23)</h2>
         <DateInput data-field="as_of_date" :label="t('As of')" v-model="fxRevalDate" required type="date" />
+        <div class="field-wrap"><label>{{ t('Notes') }}<input v-model="fxRevalNotes" maxlength="500" :placeholder="t('Period-end closing revaluation')"></label></div>
+        <label class="checkbox-row"><input type="checkbox" v-model="fxRevalAutoReverse"> {{ t('Auto-reverse on first day of next period') }}</label>
         <div class="actions">
           <button type="submit" class="secondary" :disabled="busy || !fxRevalDate">{{ t('Preview') }}</button>
-          <button v-if="permissions('manual')" type="button" class="primary" :disabled="busy || !fxRevalDate || !fxRevalResult || !fxRevalResult.items.length" @click="runFxRevaluation(false)">{{ t('Post revaluation') }}</button>
+          <button v-if="permissions('manual')" type="button" class="primary" :disabled="busy || !fxRevalDate || !fxRevalResult || !fxRevalResult.items.length || !!fxRevalResult.run_id" @click="runFxRevaluation(false)">{{ t('Post revaluation') }}</button>
         </div>
         <p v-if="fxRevalResult">
-          {{ t('Total') }} · <strong>{{ fxRevalResult.total_diff }} AED</strong>
+          <template v-if="fxRevalResult.run_number"><strong>{{ fxRevalResult.run_number }}</strong> · </template>
+          {{ t('Unrealized gain') }}: <strong>{{ fxRevalResult.total_unrealized_gain ?? '0.00' }}</strong> ·
+          {{ t('Unrealized loss') }}: <strong>{{ fxRevalResult.total_unrealized_loss ?? '0.00' }}</strong> ·
+          {{ t('Net delta') }}: <strong>{{ fxRevalResult.net_unrealized_delta ?? fxRevalResult.total_unrealized_fx_diff }}</strong>
           <template v-if="fxRevalResult.entry_id"> · <button type="button" class="secondary" @click="openEntry(fxRevalResult.entry_id!)">{{ t('Journal entry') }} · {{ fxRevalResult.entry_number }}</button></template>
+          <template v-if="fxRevalResult.reversal_entry_id"> · <button type="button" class="secondary" @click="openEntry(fxRevalResult.reversal_entry_id!)">{{ t('Auto-reversal entry') }} · {{ fxRevalResult.reversal_entry_number }}</button></template>
         </p>
       </form>
       <section v-if="fxRevalResult" class="panel table-panel">
@@ -688,8 +702,8 @@ import DateInput from './DateInput.vue'
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in revalPaged.rows" :key="(r.kind ?? 'ap') + '-' + r.invoice_id">
-              <td>{{ r.kind === 'ar' ? t('Receivables') : t('Payables') }}</td>
+            <tr v-for="r in revalPaged.rows" :key="(r.kind ?? 'ap') + '-' + (r.invoice_id ?? r.profile_id)">
+              <td>{{ r.kind === 'ar' ? t('Receivables') : (r.kind === 'bank' ? t('Bank accounts') : t('Payables')) }}</td>
               <td>{{ r.number }}</td>
               <td>{{ siteName(r.site_id) }}</td>
               <td>{{ r.currency }}</td>

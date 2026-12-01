@@ -389,7 +389,10 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
             actor="tester",
             lines=[{"description": "Consulting", "quantity": "1", "unit_price": "100.00", "tax_rate": "0"}],
         )
-        ar_acct = Account.objects.filter(ledger=ledger, kind="asset", detail=True).first()
+        ar_acct, _ = Account.objects.get_or_create(
+            ledger=ledger, code="AR-CONTROL",
+            defaults={"name": "Accounts Receivable Control", "kind": "asset", "detail": True, "control": True, "active": True},
+        )
         rev_acct = Account.objects.filter(ledger=ledger, kind="revenue", detail=True).exclude(code="FX-GAIN").first()
         inv_entry = posted_entry(
             ledger,
@@ -416,3 +419,132 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(usd_row["unrealized_fx_gain_loss"], "3.00")
         self.assertEqual(payload["fx_summary"]["realized_gain"], "15.00")
         self.assertEqual(payload["fx_summary"]["net_realized_fx"], "15.00")
+
+
+    def test_period_end_unrealized_fx_revaluation_run_and_auto_reversal(self):
+        from datetime import date
+        from decimal import Decimal
+        from accounting.models import (
+            Account,
+            Currency,
+            ExchangeRate,
+            FxRevaluationLine,
+            FxRevaluationRun,
+            Ledger,
+            Period,
+            Posting,
+        )
+        from accounting.services import posted_entry
+        from backbone.models import Site
+        from bank_reconciliation.models import BankProfile
+        from sales.models import Customer, Document as SalesDocument, PostingEvent
+
+        ledger = Ledger.objects.get(pk=1)
+        site = Site.objects.first() or Site.objects.create(name="Reval Site")
+        Currency.objects.get_or_create(code="USD", defaults={"name": "US Dollar", "active": True})
+
+        p_nov, _ = Period.objects.get_or_create(
+            ledger=ledger, start=date(2032, 11, 1), end=date(2032, 11, 30)
+        )
+        p_dec, _ = Period.objects.get_or_create(
+            ledger=ledger, start=date(2032, 12, 1), end=date(2032, 12, 31)
+        )
+        as_of = date(2032, 11, 30)
+
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger,
+            from_currency="USD",
+            to_currency=ledger.currency,
+            effective_date=as_of,
+            rate_type=ExchangeRate.RateType.CLOSING,
+            defaults={"rate": Decimal("3.70000000"), "source": "manual"},
+        )
+
+        # 1. Open AR Invoice: 100 USD @ 3.67 (carrying 367.00 -> revalued 370.00, gain +3.00)
+        cust = Customer.objects.create(name="Reval Customer", active=True)
+        ar_inv = SalesDocument.objects.create(
+            kind="invoice",
+            site=site,
+            customer=cust,
+            date=date(2032, 11, 10),
+            status="posted",
+            currency="USD",
+            exchange_rate=Decimal("3.67000000"),
+            amount=Decimal("100.00"),
+            actor="tester",
+        )
+        ar_acct, _ = Account.objects.get_or_create(
+            ledger=ledger, code="AR-CONTROL",
+            defaults={"name": "Accounts Receivable Control", "kind": "asset", "detail": True, "control": True, "active": True},
+        )
+        rev_acct = Account.objects.filter(ledger=ledger, kind="revenue", detail=True).exclude(code__startswith="FX-").first()
+        inv_entry = posted_entry(
+            ledger, p_nov, date(2032, 11, 10), "tester", "USD AR Invoice", "sales_invoice",
+            [(ar_acct, Decimal("367.00"), site.pk, None), (rev_acct, Decimal("-367.00"), site.pk, None)],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        pe = PostingEvent.objects.create(document=ar_inv)
+        Posting.objects.create(ledger=ledger, sale=pe, entry=inv_entry, state="posted")
+
+        # 2. Foreign Bank Account: 200 USD @ 3.65 (carrying 730.00 -> revalued 740.00, gain +10.00)
+        bank_acct, _ = Account.objects.get_or_create(
+            ledger=ledger, code="BANK-USD-32",
+            defaults={"name": "USD Bank 32", "kind": "asset", "detail": True, "active": True},
+        )
+        charges_acct, _ = Account.objects.get_or_create(
+            ledger=ledger, code="BANK-CHG-32",
+            defaults={"name": "Bank Charges 32", "kind": "expense", "detail": True, "active": True},
+        )
+        interest_acct, _ = Account.objects.get_or_create(
+            ledger=ledger, code="BANK-INT-32",
+            defaults={"name": "Bank Interest 32", "kind": "revenue", "detail": True, "active": True},
+        )
+        BankProfile.objects.create(
+            site=site, account=bank_acct, charges=charges_acct, interest=interest_acct,
+            name="Emirates USD", last_four="8832", currency="USD",
+        )
+        posted_entry(
+            ledger, p_nov, date(2032, 11, 12), "tester", "USD Bank Deposit", "manual",
+            [
+                (bank_acct, Decimal("730.00"), site.pk, None, Decimal("200.0000")),
+                (rev_acct, Decimal("-730.00"), site.pk, None, Decimal("-200.0000")),
+            ],
+            currency="USD", exchange_rate=Decimal("3.65000000"),
+        )
+
+        # Dry run preview first
+        dry = self.client.post(
+            "/api/accounting/revalue-fx",
+            data={"as_of_date": as_of.isoformat(), "dry_run": True},
+            content_type="application/json",
+        )
+        self.assertEqual(dry.status_code, 200, dry.content)
+        dry_data = dry.json()
+        self.assertIsNone(dry_data["run_id"])
+        self.assertEqual(dry_data["net_unrealized_delta"], "13.00")
+
+        # Actual posting with auto-reversal into Dec 2032
+        post_res = self.client.post(
+            "/api/accounting/revalue-fx",
+            data={"as_of_date": as_of.isoformat(), "dry_run": False, "auto_reverse_next_period": True},
+            content_type="application/json",
+        )
+        self.assertEqual(post_res.status_code, 200, post_res.content)
+        payload = post_res.json()
+        self.assertIsNotNone(payload["run_id"])
+        self.assertEqual(payload["net_unrealized_delta"], "13.00")
+        self.assertIsNotNone(payload["entry_id"])
+        self.assertIsNotNone(payload["reversal_entry_id"])
+
+        run = FxRevaluationRun.objects.get(pk=payload["run_id"])
+        self.assertEqual(run.status, FxRevaluationRun.Status.POSTED)
+        self.assertEqual(run.reversal_entry.date, date(2032, 12, 1))
+        self.assertEqual(FxRevaluationLine.objects.filter(run=run).count(), 2)
+
+        # Duplicate run in same period must be blocked (409)
+        dup_res = self.client.post(
+            "/api/accounting/revalue-fx",
+            data={"as_of_date": as_of.isoformat(), "dry_run": False},
+            content_type="application/json",
+        )
+        self.assertEqual(dup_res.status_code, 409)

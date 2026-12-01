@@ -333,3 +333,64 @@ def ensure_ledger_fx_accounts(sender, instance, created, **kwargs):
             "active": True,
         },
     )
+
+
+class FxRevaluationRun(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        POSTED = "posted", "Posted"
+        REVERSED = "reversed", "Reversed"
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT)
+    period = models.ForeignKey(Period, on_delete=models.PROTECT)
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
+    auto_reverse_next_period = models.BooleanField(default=True)
+    notes = models.CharField(max_length=500, blank=True)
+    total_unrealized_gain = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
+    total_unrealized_loss = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
+    net_unrealized_delta = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
+    entry = models.OneToOneField(Entry, on_delete=models.PROTECT, null=True, related_name="fx_revaluation_run")
+    reversal_entry = models.OneToOneField(Entry, on_delete=models.PROTECT, null=True, related_name="fx_revaluation_reversal")
+    created_by = models.CharField(max_length=150)
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True)
+    reversed_by = models.CharField(max_length=150, blank=True)
+    reversed_at = models.DateTimeField(null=True)
+    revision = models.PositiveIntegerField(default=1)
+
+    @property
+    def number(self):
+        return f"FXR-{self.pk:06d}"
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["ledger", "period", "status"], name="rpt_fxr_ledger_period"),
+            models.Index(fields=["ledger", "as_of_date"], name="rpt_fxr_ledger_date"),
+        ]
+
+
+class FxRevaluationLine(models.Model):
+    class SourceKind(models.TextChoices):
+        AR_INVOICE = "ar_invoice", "AR Invoice"
+        AP_INVOICE = "ap_invoice", "AP Invoice"
+        BANK_ACCOUNT = "bank_account", "Bank Account"
+
+    run = models.ForeignKey(FxRevaluationRun, on_delete=models.CASCADE, related_name="lines")
+    source_kind = models.CharField(max_length=20, choices=SourceKind.choices)
+    source_id = models.PositiveIntegerField()
+    source_reference = models.CharField(max_length=120)
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True)
+    account = models.ForeignKey(Account, on_delete=models.PROTECT)
+    currency = models.CharField(max_length=3)
+    foreign_balance = models.DecimalField(max_digits=26, decimal_places=4)
+    book_rate = models.DecimalField(max_digits=18, decimal_places=8)
+    closing_rate = models.DecimalField(max_digits=18, decimal_places=8)
+    carrying_base_amount = models.DecimalField(max_digits=26, decimal_places=2)
+    revalued_base_amount = models.DecimalField(max_digits=26, decimal_places=2)
+    unrealized_delta = models.DecimalField(max_digits=26, decimal_places=2)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["run", "source_kind"], name="rpt_fxrl_run_kind"),
+        ]

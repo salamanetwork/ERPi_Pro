@@ -300,139 +300,18 @@ def month_end(day):
     return day.replace(day=calendar.monthrange(day.year, day.month)[1])
 
 
-def revalue_period_fx(ledger, period, as_of_date, actor, dry_run=False):
-    from .models import SupplierInvoice
-    from .payables import ZERO, control, exposure, transaction_exposure
-
-    if as_of_date < period.start or as_of_date > period.end:
-        raise Problem("finance_date_outside_period", 409)
-    if period.closed_at:
-        raise Problem("finance_period_closed", 409)
-
-    open_invoices = (
-        SupplierInvoice.objects.select_for_update()
-        .filter(status="posted", entry__date__lte=as_of_date)
-        .exclude(currency=ledger.currency)
-        .order_by("site_id", "currency", "pk")
+def revalue_period_fx(ledger, period, as_of_date, actor, dry_run=False, auto_reverse_next_period=True, notes=""):
+    from .revaluation import execute_period_fx_revaluation
+    return execute_period_fx_revaluation(
+        ledger,
+        period,
+        as_of_date,
+        actor,
+        dry_run=dry_run,
+        auto_reverse_next_period=auto_reverse_next_period,
+        notes=notes,
     )
-    items = []
-    values = []
-    ap_control = None
-    fx_unrealized = None
 
-    for inv in open_invoices:
-        if inv.reversal_entry_id and inv.reversal_entry.date <= as_of_date:
-            continue
-        tx_rem = transaction_exposure(inv, as_of_date)[2]
-        if tx_rem <= ZERO:
-            continue
-        carrying_base = exposure(inv, as_of_date)[2]
-        closing_rate = resolve_rate(ledger, inv.currency, as_of_date, rate_type=ExchangeRate.RateType.CLOSING)
-        revalued_base = convert_to_base(tx_rem, closing_rate)
-        # Positive diff => liability increased in functional currency => unrealized FX loss (debit FX-UNREALIZED, credit AP)
-        diff = revalued_base - carrying_base
-        items.append({
-            "invoice_id": inv.pk,
-            "number": inv.document_number,
-            "site_id": inv.site_id,
-            "currency": inv.currency,
-            "open_tx_amount": str(tx_rem),
-            "carrying_base_amount": str(carrying_base),
-            "closing_rate": str(closing_rate),
-            "revalued_base_amount": str(revalued_base),
-            "unrealized_fx_diff": str(diff),
-        })
-        if diff:
-            if ap_control is None:
-                ap_control = control(ledger, "AP-CONTROL", "liability")
-                fx_unrealized = control(ledger, "FX-UNREALIZED", "expense")
-            values.append((fx_unrealized, diff, inv.site_id, None, ZERO))
-            values.append((ap_control, -diff, inv.site_id, None, ZERO))
-
-    from sales.models import Document as SalesDocument
-
-    open_ar = (
-        SalesDocument.objects.select_for_update(of=("self",))
-        .filter(
-            kind="invoice",
-            postingevent__posting__state="posted",
-            postingevent__posting__entry__date__lte=as_of_date,
-        )
-        .exclude(currency=ledger.currency)
-        .select_related("postingevent__posting__entry__rule")
-        .order_by("site_id", "currency", "pk")
-    )
-    for ar_inv in open_ar:
-        settled_tx = ZERO
-        for adj in SalesDocument.objects.filter(
-            customer_id=ar_inv.customer_id,
-            site_id=ar_inv.site_id,
-            kind__in=("credit", "receipt"),
-            postingevent__posting__state="posted",
-            postingevent__posting__entry__date__lte=as_of_date,
-        ):
-            if adj.kind == "credit" and adj.source_id == ar_inv.pk:
-                settled_tx += adj.amount
-            elif adj.kind == "receipt":
-                settled_tx += sum(
-                    (Decimal(line["amount"]) for line in adj.lines if int(line["invoice_id"]) == ar_inv.pk),
-                    ZERO,
-                )
-        open_tx = ar_inv.amount - settled_tx
-        if open_tx <= ZERO:
-            continue
-        carrying_base = convert_to_base(open_tx, ar_inv.exchange_rate or Decimal("1"))
-        closing_rate = resolve_rate(ledger, ar_inv.currency, as_of_date, rate_type=ExchangeRate.RateType.CLOSING)
-        revalued_base = convert_to_base(open_tx, closing_rate)
-        # For AR asset: positive diff => asset increased in functional currency => unrealized FX gain
-        diff = revalued_base - carrying_base
-        items.append({
-            "kind": "ar",
-            "invoice_id": ar_inv.pk,
-            "number": ar_inv.number,
-            "site_id": ar_inv.site_id,
-            "currency": ar_inv.currency,
-            "open_tx_amount": str(open_tx),
-            "carrying_base_amount": str(carrying_base),
-            "closing_rate": str(closing_rate),
-            "revalued_base_amount": str(revalued_base),
-            "unrealized_fx_diff": str(diff),
-        })
-        if diff:
-            ar_rule = getattr(ar_inv.postingevent.posting.entry, "rule", None)
-            ar_account = ar_rule.offset if ar_rule and ar_rule.offset_id else control(ledger, "AR-CONTROL", "asset")
-            if fx_unrealized is None:
-                fx_unrealized = control(ledger, "FX-UNREALIZED", "expense")
-            values.append((ar_account, diff, ar_inv.site_id, None, ZERO))
-            values.append((fx_unrealized, -diff, ar_inv.site_id, None, ZERO))
-
-    total_diff = sum((Decimal(item["unrealized_fx_diff"]) for item in items), ZERO)
-    entry_id = None
-    entry_number = None
-    if not dry_run and values:
-        entry = posted_entry(
-            ledger,
-            period,
-            as_of_date,
-            actor.get_username() if hasattr(actor, "get_username") else str(actor),
-            f"IAS 21 Period-End FX Revaluation ({as_of_date.isoformat()})",
-            "fx_revaluation",
-            values,
-            source_date=as_of_date,
-        )
-        entry_id = entry.pk
-        entry_number = entry.number
-        audit(actor, "accounting.fx.revalue", f"{as_of_date.isoformat()} / {entry.number} / {total_diff}")
-
-    return {
-        "as_of_date": as_of_date.isoformat(),
-        "period_id": period.pk,
-        "dry_run": dry_run,
-        "entry_id": entry_id,
-        "entry_number": entry_number,
-        "total_unrealized_fx_diff": str(total_diff),
-        "items": items,
-    }
 
 def fx_exposure_report(ledger, as_of_date, start_date=None, allowed_sites=None, site_filter=None):
     from django.db.models import Q, Sum

@@ -2013,5 +2013,12 @@
   "weeks": "هفته",
   "zero": "صفر",
   "{field} is required.": "{field} مورد نیاز است.",
-  "Base purchase cost": "بهای تمام‌شده خرید به ارز پایه"
+  "Base purchase cost": "بهای تمام‌شده خرید به ارز پایه",
+  "Auto-reversal entry": "سند برگشتی خودکار",
+  "Auto-reverse on first day of next period": "برگشت خودکار در اولین روز دوره بعد",
+  "Bank accounts": "حساب‌های بانکی",
+  "Net delta": "تفاوت خالص",
+  "Period-end closing revaluation": "تجدید ارزیابی پایان دوره",
+  "Unrealized gain": "سود تحقق‌نیافته",
+  "Unrealized loss": "زیان تحقق‌نیافته"
 }

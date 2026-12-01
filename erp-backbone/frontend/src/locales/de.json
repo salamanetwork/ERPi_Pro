@@ -2013,5 +2013,12 @@
   "weeks": "Wochen",
   "zero": "Null",
   "{field} is required.": "{field} ist erforderlich.",
-  "Base purchase cost": "Anschaffungskosten in Basiswährung"
+  "Base purchase cost": "Anschaffungskosten in Basiswährung",
+  "Auto-reversal entry": "Automatische Stornobuchung",
+  "Auto-reverse on first day of next period": "Am ersten Tag der Folgeperiode automatisch stornieren",
+  "Bank accounts": "Bankkonten",
+  "Net delta": "Nettoabweichung",
+  "Period-end closing revaluation": "Periodenabschluss-Neubewertung",
+  "Unrealized gain": "Nicht realisierter Gewinn",
+  "Unrealized loss": "Nicht realisierter Verlust"
 }

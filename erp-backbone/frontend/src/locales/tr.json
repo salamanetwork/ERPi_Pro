@@ -2013,5 +2013,12 @@
   "weeks": "haftalar",
   "zero": "sıfır",
   "{field} is required.": "{field} gereklidir.",
-  "Base purchase cost": "Temel para biriminde satın alma maliyeti"
+  "Base purchase cost": "Temel para biriminde satın alma maliyeti",
+  "Auto-reversal entry": "Otomatik ters kayıt",
+  "Auto-reverse on first day of next period": "Sonraki dönemin ilk gününde otomatik ters kayıt oluştur",
+  "Bank accounts": "Banka hesapları",
+  "Net delta": "Net fark",
+  "Period-end closing revaluation": "Dönem sonu kapanış yeniden değerlemesi",
+  "Unrealized gain": "Gerçekleşmemiş kazanç",
+  "Unrealized loss": "Gerçekleşmemiş zarar"
 }

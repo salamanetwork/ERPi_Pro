@@ -2013,5 +2013,12 @@
   "weeks": "semaines",
   "zero": "zéro",
   "{field} is required.": "{field} est requis.",
-  "Base purchase cost": "Coût d'achat en devise de base"
+  "Base purchase cost": "Coût d'achat en devise de base",
+  "Auto-reversal entry": "Écriture de contre-passation automatique",
+  "Auto-reverse on first day of next period": "Contre-passer automatiquement le premier jour de la période suivante",
+  "Bank accounts": "Comptes bancaires",
+  "Net delta": "Écart net",
+  "Period-end closing revaluation": "Réévaluation de clôture de fin de période",
+  "Unrealized gain": "Gain latent",
+  "Unrealized loss": "Perte latente"
 }
