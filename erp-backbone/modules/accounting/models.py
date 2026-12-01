@@ -375,6 +375,8 @@ class FxRevaluationLine(models.Model):
         AR_INVOICE = "ar_invoice", "AR Invoice"
         AP_INVOICE = "ap_invoice", "AP Invoice"
         BANK_ACCOUNT = "bank_account", "Bank Account"
+        PAYROLL_LIABILITY = "payroll_liability", "Payroll Liability"
+        EXPENSE_CLAIM = "expense_claim", "Expense Claim"
 
     run = models.ForeignKey(FxRevaluationRun, on_delete=models.CASCADE, related_name="lines")
     source_kind = models.CharField(max_length=20, choices=SourceKind.choices)

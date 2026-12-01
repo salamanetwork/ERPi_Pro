@@ -246,6 +246,167 @@ def execute_period_fx_revaluation(
             values.append((profile.account, diff, profile.site_id, None, ZERO))
             values.append((fx_acct, -diff, profile.site_id, None, ZERO))
 
+    # 4. Open Foreign-Currency Payroll Liabilities (PayrollRun / Payslip)
+    from collections import defaultdict
+    from hr.models import Payment as PayrollPayment, PayrollRun
+
+    posted_runs = (
+        PayrollRun.objects.filter(
+            state="posted",
+            entry__ledger=ledger,
+            entry__posted_at__isnull=False,
+            entry__date__lte=as_of_date,
+        )
+        .prefetch_related("slips")
+        .order_by("site_id", "month", "pk")
+    )
+    pay_net_acct = None
+    for prun in posted_runs:
+        if prun.reversal_id and prun.reversal.date <= as_of_date:
+            continue
+        slips = list(prun.slips.all())
+        total_run_base_net = sum((s.net for s in slips), ZERO)
+        if total_run_base_net <= ZERO:
+            continue
+        paid_as_of = sum(
+            PayrollPayment.objects.filter(
+                run=prun,
+                entry__posted_at__isnull=False,
+                entry__date__lte=as_of_date,
+            ).values_list("amount", flat=True),
+            ZERO,
+        )
+        unpaid_base_total = total_run_base_net - paid_as_of
+        if unpaid_base_total <= ZERO:
+            continue
+        unpaid_share = unpaid_base_total / total_run_base_net
+        by_ccy_tx = defaultdict(lambda: ZERO)
+        by_ccy_base = defaultdict(lambda: ZERO)
+        for s in slips:
+            snap = s.snapshot or {}
+            ccy = (snap.get("currency") or ledger.currency).upper()
+            if ccy == ledger.currency:
+                continue
+            tx_net = Decimal(str(snap.get("tx_net") or "0.00"))
+            by_ccy_tx[ccy] += tx_net
+            by_ccy_base[ccy] += s.net
+        for ccy, total_tx in sorted(by_ccy_tx.items()):
+            open_tx = (total_tx * unpaid_share).quantize(Decimal("0.01"))
+            if open_tx <= ZERO:
+                continue
+            carrying_base = (by_ccy_base[ccy] * unpaid_share).quantize(Decimal("0.01"))
+            closing_rate = resolve_rate(ledger, ccy, as_of_date, rate_type=ExchangeRate.RateType.CLOSING)
+            revalued_base = convert_to_base(open_tx, closing_rate)
+            # Liability: positive diff => liability increased => unrealized FX loss
+            diff = revalued_base - carrying_base
+            book_rate = (carrying_base / open_tx).quantize(Decimal("0.00000001"))
+            if pay_net_acct is None:
+                pay_net_acct = (
+                    Account.objects.filter(ledger=ledger, code="PAY-NET", active=True, detail=True).first()
+                    or control(ledger, "PAY-NET", "liability")
+                )
+            ref_label = f"PAY-{prun.pk:04d} ({prun.month.strftime('%Y-%m')})"
+            items.append({
+                "kind": "payroll",
+                "run_id": prun.pk,
+                "number": ref_label,
+                "site_id": prun.site_id,
+                "currency": ccy,
+                "open_tx_amount": str(open_tx),
+                "carrying_base_amount": str(carrying_base),
+                "closing_rate": str(closing_rate),
+                "revalued_base_amount": str(revalued_base),
+                "unrealized_fx_diff": str(diff),
+            })
+            line_specs.append({
+                "source_kind": FxRevaluationLine.SourceKind.PAYROLL_LIABILITY,
+                "source_id": prun.pk,
+                "source_reference": ref_label,
+                "site_id": prun.site_id,
+                "account": pay_net_acct,
+                "currency": ccy,
+                "foreign_balance": open_tx,
+                "book_rate": book_rate,
+                "closing_rate": closing_rate,
+                "carrying_base_amount": carrying_base,
+                "revalued_base_amount": revalued_base,
+                "unrealized_delta": -diff,
+            })
+            if diff:
+                fx_acct = _fx_loss_account() if diff > ZERO else _fx_gain_account()
+                values.append((fx_acct, diff, prun.site_id, None, ZERO))
+                values.append((pay_net_acct, -diff, prun.site_id, None, ZERO))
+
+    # 5. Open Foreign-Currency Employee Expense Claims (ExpenseClaim)
+    from expenses.models import ExpenseClaim, Settlement as ExpenseSettlement
+
+    open_claims = (
+        ExpenseClaim.objects.select_for_update()
+        .filter(
+            method="out_of_pocket",
+            status__in=("posted", "partially_reimbursed"),
+            entry__ledger=ledger,
+            entry__posted_at__isnull=False,
+            entry__date__lte=as_of_date,
+        )
+        .exclude(currency=ledger.currency)
+        .order_by("site_id", "currency", "pk")
+    )
+    emp_pay_acct = None
+    for claim in open_claims:
+        settled_qs = ExpenseSettlement.objects.filter(
+            claim=claim,
+            entry__posted_at__isnull=False,
+            entry__date__lte=as_of_date,
+        )
+        settled_tx = sum((s.amount for s in settled_qs), ZERO)
+        open_tx = claim.gross - settled_tx
+        if open_tx <= ZERO:
+            continue
+        book_rate = claim.exchange_rate or Decimal("1.00000000")
+        settled_carrying = sum((convert_to_base(s.amount, book_rate) for s in settled_qs), ZERO)
+        carrying_base = (claim.base_gross or convert_to_base(claim.gross, book_rate)) - settled_carrying
+        closing_rate = resolve_rate(ledger, claim.currency, as_of_date, rate_type=ExchangeRate.RateType.CLOSING)
+        revalued_base = convert_to_base(open_tx, closing_rate)
+        # Liability: positive diff => employee payable increased => unrealized FX loss
+        diff = revalued_base - carrying_base
+        if emp_pay_acct is None:
+            emp_pay_acct = (
+                Account.objects.filter(ledger=ledger, code="EMP-PAY", active=True, detail=True).first()
+                or control(ledger, "EMP-PAY", "liability")
+            )
+        ref_label = f"EC-{claim.pk}"
+        items.append({
+            "kind": "expense",
+            "claim_id": claim.pk,
+            "number": ref_label,
+            "site_id": claim.site_id,
+            "currency": claim.currency,
+            "open_tx_amount": str(open_tx),
+            "carrying_base_amount": str(carrying_base),
+            "closing_rate": str(closing_rate),
+            "revalued_base_amount": str(revalued_base),
+            "unrealized_fx_diff": str(diff),
+        })
+        line_specs.append({
+            "source_kind": FxRevaluationLine.SourceKind.EXPENSE_CLAIM,
+            "source_id": claim.pk,
+            "source_reference": ref_label,
+            "site_id": claim.site_id,
+            "account": emp_pay_acct,
+            "currency": claim.currency,
+            "foreign_balance": open_tx,
+            "book_rate": book_rate,
+            "closing_rate": closing_rate,
+            "carrying_base_amount": carrying_base,
+            "revalued_base_amount": revalued_base,
+            "unrealized_delta": -diff,
+        })
+        if diff:
+            fx_acct = _fx_loss_account() if diff > ZERO else _fx_gain_account()
+            values.append((fx_acct, diff, claim.site_id, None, ZERO))
+            values.append((emp_pay_acct, -diff, claim.site_id, None, ZERO))
+
     total_gain = sum((spec["unrealized_delta"] for spec in line_specs if spec["unrealized_delta"] > ZERO), ZERO)
     total_loss = sum((abs(spec["unrealized_delta"]) for spec in line_specs if spec["unrealized_delta"] < ZERO), ZERO)
     net_delta = sum((spec["unrealized_delta"] for spec in line_specs), ZERO)

@@ -548,3 +548,149 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
             content_type="application/json",
         )
         self.assertEqual(dup_res.status_code, 409)
+
+    def test_period_end_fx_revaluation_payroll_and_expenses(self):
+        from datetime import date
+        from decimal import Decimal
+        from accounting.models import Account, ExchangeRate, FxRevaluationLine, FxRevaluationRun, Ledger, Period
+        from accounting.services import posted_entry
+        from expenses.models import ExpenseClaim, ExpenseLine, Settlement as ExpenseSettlement
+        from django.contrib.auth import get_user_model
+        from backbone.models import Site
+        from hr.models import Employee, Payment as PayrollPayment, PayrollRun, Payslip
+
+        site = Site.objects.first()
+        user = get_user_model().objects.first()
+        ledger = Ledger.objects.get(pk=1)
+        period = Period.objects.filter(ledger=ledger, closed_at__isnull=True).order_by("start").first()
+        as_of = period.end
+
+        # Ensure required control/detail accounts exist
+        pay_net, _ = Account.objects.get_or_create(
+            ledger=ledger, code="PAY-NET",
+            defaults={"name": "Payroll Net Payable", "kind": "liability", "detail": True, "control": True, "active": True},
+        )
+        emp_pay, _ = Account.objects.get_or_create(
+            ledger=ledger, code="EMP-PAY",
+            defaults={"name": "Employee Expense Payable", "kind": "liability", "detail": True, "active": True},
+        )
+        emp_exp, _ = Account.objects.get_or_create(
+            ledger=ledger, code="EMP-EXP",
+            defaults={"name": "Employee Expenses", "kind": "expense", "detail": True, "active": True},
+        )
+        bank_acc, _ = Account.objects.get_or_create(
+            ledger=ledger, code="1100",
+            defaults={"name": "Operating Bank", "kind": "asset", "detail": True, "active": True},
+        )
+
+        # Closing rates as of period end
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency=ledger.currency,
+            effective_date=as_of, rate_type=ExchangeRate.RateType.CLOSING,
+            defaults={"rate": Decimal("3.70000000")},
+        )
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="EUR", to_currency=ledger.currency,
+            effective_date=as_of, rate_type=ExchangeRate.RateType.CLOSING,
+            defaults={"rate": Decimal("4.00000000")},
+        )
+
+        emp = Employee.objects.create(
+            number="EMP-FX-01",
+            name="FX Test Employee",
+            site=site,
+            department="Engineering",
+            title="Engineer",
+            joined=period.start,
+            user=user,
+        )
+        center = ledger.reference_set.filter(kind="center").first()
+        if center is None:
+            from accounting.models import Reference
+            center = Reference.objects.create(ledger=ledger, kind="center", code="CC-FX", name="FX Center")
+
+        # 1. Posted PayrollRun with 1,000 USD net @ 3.65 = 3,650 AED; 50% paid (1,825 AED) => 500 USD / 1,825 AED open
+        pr_entry = posted_entry(
+            ledger, period, period.start, user.username, "Payroll FX test", "hr_payroll",
+            [(emp_exp, Decimal("3650.00"), site.pk, center), (pay_net, Decimal("-3650.00"), site.pk, None)],
+        )
+        prun = PayrollRun.objects.create(
+            site=site,
+            month=period.start.replace(day=1),
+            state="posted",
+            prepared_by=user,
+            approved_by=user,
+            fx_rates={"USD": "3.65000000"},
+            entry=pr_entry,
+        )
+        Payslip.objects.create(
+            run=prun,
+            employee=emp,
+            month=prun.month,
+            center=center,
+            gross=Decimal("3650.00"),
+            deduction=Decimal("0.00"),
+            net=Decimal("3650.00"),
+            snapshot={"currency": "USD", "tx_net": "1000.00", "exchange_rate": "3.65000000"},
+        )
+        pay_entry = posted_entry(
+            ledger, period, period.start, user.username, "Payroll partial pay", "hr_pay",
+            [(pay_net, Decimal("1825.00"), site.pk, None), (bank_acc, Decimal("-1825.00"), site.pk, None)],
+        )
+        PayrollPayment.objects.create(run=prun, entry=pay_entry, amount=Decimal("1825.00"), reference="PAY-FX-PART1")
+
+        # 2. Posted ExpenseClaim with 1,000 EUR @ 4.10 = 4,100 AED; 400 EUR reimbursed => 600 EUR / 2,460 AED open
+        ec_entry = posted_entry(
+            ledger, period, period.start, user.username, "Expense FX test", "employee_expense",
+            [(emp_exp, Decimal("4100.00"), site.pk, center), (emp_pay, Decimal("-4100.00"), site.pk, None)],
+        )
+        claim = ExpenseClaim.objects.create(
+            employee=emp,
+            site=site,
+            cost_center=center,
+            creator=user,
+            currency="EUR",
+            method="out_of_pocket",
+            status="partially_reimbursed",
+            exchange_rate=Decimal("4.10000000"),
+            gross=Decimal("1000.00"),
+            base_gross=Decimal("4100.00"),
+            amount_paid=Decimal("400.00"),
+            entry=ec_entry,
+        )
+        ExpenseLine.objects.create(
+            claim=claim, category="travel", date=period.start,
+            description="Flight", net=Decimal("1000.00"), tax=Decimal("0.00"),
+        )
+        settle_entry = posted_entry(
+            ledger, period, period.start, user.username, "Expense partial settle", "expense_payment",
+            [(emp_pay, Decimal("1640.00"), site.pk, None), (bank_acc, Decimal("-1640.00"), site.pk, None)],
+        )
+        ExpenseSettlement.objects.create(
+            claim=claim, date=period.start, reference="EC-FX-S1",
+            exchange_rate=Decimal("4.10000000"), amount=Decimal("400.00"),
+            base_amount=Decimal("1640.00"), entry=settle_entry, actor=user,
+        )
+
+        # Execute revaluation:
+        # - Payroll: 500 USD * 3.70 = 1,850 vs 1,825 carrying => +25.00 liability increase => 25.00 unrealized loss
+        # - Expense: 600 EUR * 4.00 = 2,400 vs 2,460 carrying => -60.00 liability decrease => 60.00 unrealized gain
+        # - Net delta = +35.00 unrealized gain
+        resp = self.client.post(
+            "/api/accounting/revalue-fx",
+            data={"as_of_date": as_of.isoformat(), "dry_run": False, "auto_reverse_next_period": True},
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        payload = resp.json()
+        self.assertEqual(payload["total_unrealized_loss"], "25.00")
+        self.assertEqual(payload["total_unrealized_gain"], "60.00")
+        self.assertEqual(payload["net_unrealized_delta"], "35.00")
+
+        run_obj = FxRevaluationRun.objects.get(pk=payload["run_id"])
+        self.assertEqual(
+            run_obj.lines.filter(source_kind=FxRevaluationLine.SourceKind.PAYROLL_LIABILITY).count(), 1
+        )
+        self.assertEqual(
+            run_obj.lines.filter(source_kind=FxRevaluationLine.SourceKind.EXPENSE_CLAIM).count(), 1
+        )
