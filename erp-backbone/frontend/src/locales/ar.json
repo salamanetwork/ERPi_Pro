@@ -2013,5 +2013,12 @@
   "weeks": "أسابيع",
   "zero": "حركة بقيمة صفر",
   "{field} is required.": "حقل «{field}» مطلوب.",
-  "Base purchase cost": "تكلفة الشراء بالعملة الأساسية"
+  "Base purchase cost": "تكلفة الشراء بالعملة الأساسية",
+  "Auto-reversal entry": "قيد العكس التلقائي",
+  "Auto-reverse on first day of next period": "عكس تلقائي في أول يوم من الفترة التالية",
+  "Bank accounts": "الحسابات البنكية",
+  "Net delta": "صافي الفرق",
+  "Period-end closing revaluation": "إعادة تقييم الإقفال في نهاية الفترة",
+  "Unrealized gain": "ربح غير محقق",
+  "Unrealized loss": "خسارة غير محققة"
 }

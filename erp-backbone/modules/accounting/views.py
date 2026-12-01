@@ -595,10 +595,20 @@ def revalue_fx(request):
     data = body(request)
     as_of = day_field(data, "as_of_date")
     dry_run = bool(data.get("dry_run", False))
+    auto_reverse = bool(data.get("auto_reverse_next_period", True))
+    notes = string(data, "notes", 500, required=False) or ""
     with transaction.atomic():
         ledger = ledger_lock()
         period = period_for(ledger, as_of)
-        return revalue_period_fx(ledger, period, as_of, user, dry_run=dry_run)
+        return revalue_period_fx(
+            ledger,
+            period,
+            as_of,
+            user,
+            dry_run=dry_run,
+            auto_reverse_next_period=auto_reverse,
+            notes=notes,
+        )
 
 
 @endpoint("DELETE", module=MODULE)

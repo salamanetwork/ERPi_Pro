@@ -2013,5 +2013,12 @@
   "weeks": "semanas",
   "zero": "cero",
   "{field} is required.": "Se requiere {field}.",
-  "Base purchase cost": "Costo de compra en moneda base"
+  "Base purchase cost": "Costo de compra en moneda base",
+  "Auto-reversal entry": "Asiento de reversión automática",
+  "Auto-reverse on first day of next period": "Revertir automáticamente el primer día del período siguiente",
+  "Bank accounts": "Cuentas bancarias",
+  "Net delta": "Diferencia neta",
+  "Period-end closing revaluation": "Revaloración de cierre de fin de período",
+  "Unrealized gain": "Ganancia no realizada",
+  "Unrealized loss": "Pérdida no realizada"
 }

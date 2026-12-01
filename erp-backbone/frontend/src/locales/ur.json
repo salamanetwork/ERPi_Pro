@@ -2013,5 +2013,12 @@
   "weeks": "ہفتے",
   "zero": "صفر",
   "{field} is required.": "{field} درکار ہے۔",
-  "Base purchase cost": "بنیادی کرنسی میں خریداری کی لاگت"
+  "Base purchase cost": "بنیادی کرنسی میں خریداری کی لاگت",
+  "Auto-reversal entry": "خودکار ریورسل اندراج",
+  "Auto-reverse on first day of next period": "اگلے دور کے پہلے دن خودکار ریورسل",
+  "Bank accounts": "بینک اکاؤنٹس",
+  "Net delta": "خالص فرق",
+  "Period-end closing revaluation": "مدت کے اختتام پر ازسرِنو قدر پیمائی",
+  "Unrealized gain": "غیر حقیقی منافع",
+  "Unrealized loss": "غیر حقیقی نقصان"
 }

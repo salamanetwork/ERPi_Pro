@@ -2013,5 +2013,12 @@
   "weeks": "weeks",
   "zero": "zero",
   "{field} is required.": "{field} is required.",
-  "Base purchase cost": "Base purchase cost"
+  "Base purchase cost": "Base purchase cost",
+  "Auto-reversal entry": "Auto-reversal entry",
+  "Auto-reverse on first day of next period": "Auto-reverse on first day of next period",
+  "Bank accounts": "Bank accounts",
+  "Net delta": "Net delta",
+  "Period-end closing revaluation": "Period-end closing revaluation",
+  "Unrealized gain": "Unrealized gain",
+  "Unrealized loss": "Unrealized loss"
 }

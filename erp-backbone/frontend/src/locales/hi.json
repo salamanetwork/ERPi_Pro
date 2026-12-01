@@ -2013,5 +2013,12 @@
   "weeks": "सप्ताह",
   "zero": "शून्य",
   "{field} is required.": "{field} आवश्यक है.",
-  "Base purchase cost": "आधार मुद्रा में खरीद लागत"
+  "Base purchase cost": "आधार मुद्रा में खरीद लागत",
+  "Auto-reversal entry": "स्वचालित रिवर्सल प्रविष्टि",
+  "Auto-reverse on first day of next period": "अगली अवधि के पहले दिन स्वतः रिवर्स करें",
+  "Bank accounts": "बैंक खाते",
+  "Net delta": "शुद्ध अंतर",
+  "Period-end closing revaluation": "अवधि-अंत समापन पुनर्मूल्यांकन",
+  "Unrealized gain": "अवास्तविक लाभ",
+  "Unrealized loss": "अवास्तविक हानि"
 }
