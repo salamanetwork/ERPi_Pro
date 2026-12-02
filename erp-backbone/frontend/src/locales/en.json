@@ -2022,5 +2022,16 @@
   "Unrealized gain": "Unrealized gain",
   "Unrealized loss": "Unrealized loss",
   "Payroll liabilities": "Payroll liabilities",
-  "Expense claims": "Expense claims"
+  "Expense claims": "Expense claims",
+  "FX revaluation run history": "FX revaluation run history",
+  "Run number": "Run number",
+  "As-of date": "As-of date",
+  "Hide lines": "Hide lines",
+  "Lines": "Lines",
+  "No revaluation runs recorded yet.": "No revaluation runs recorded yet.",
+  "Book rate": "Book rate",
+  "Realized FX gain/loss": "Realized FX gain/loss",
+  "Import OFX / QFX": "Import OFX / QFX",
+  "Smart auto-match suggestions": "Smart auto-match suggestions",
+  "Source": "Source"
 }

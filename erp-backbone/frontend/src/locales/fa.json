@@ -2022,5 +2022,16 @@
   "Unrealized gain": "سود تحقق‌نیافته",
   "Unrealized loss": "زیان تحقق‌نیافته",
   "Payroll liabilities": "بدهی‌های حقوق و دستمزد",
-  "Expense claims": "مطالبات هزینه"
+  "Expense claims": "مطالبات هزینه",
+  "FX revaluation run history": "تاریخچه اجرای تسعیر ارز",
+  "Run number": "شماره اجرا",
+  "As-of date": "تاریخ مبنا",
+  "Hide lines": "پنهان کردن ردیف‌ها",
+  "Lines": "ردیف‌ها",
+  "No revaluation runs recorded yet.": "هنوز هیچ اجرای تسعیر ارزی ثبت نشده است.",
+  "Book rate": "نرخ دفتری",
+  "Realized FX gain/loss": "سود/زیان تسعیر تحقق‌یافته",
+  "Import OFX / QFX": "درون‌ریزی OFX / QFX",
+  "Smart auto-match suggestions": "پیشنهادهای تطبیق خودکار هوشمند",
+  "Source": "منبع"
 }

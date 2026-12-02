@@ -38,6 +38,8 @@ class BankMatch(models.Model):
     statement = models.ForeignKey(BankStatement, on_delete=PROTECT)
     actor = models.ForeignKey("auth.User", on_delete=PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
+    realized_fx_gain_loss = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    fx_posting_entry = models.ForeignKey("accounting.Entry", on_delete=PROTECT, null=True, blank=True, related_name="+")
 
 
 class BankStatementLine(models.Model):
@@ -50,6 +52,31 @@ class BankStatementLine(models.Model):
     base_amount = models.DecimalField(max_digits=22, decimal_places=2, null=True)
     running_balance = models.DecimalField(max_digits=24, decimal_places=2, null=True)
     match = models.ForeignKey(BankMatch, null=True, on_delete=PROTECT)
+
+    @property
+    def fx_diff_to_gl(self):
+        from accounting.models import ExchangeRate
+        ledger = self.statement.profile.account.ledger
+        currency = self.statement.profile.currency
+        if not currency or currency == ledger.currency:
+            return Decimal("0.00")
+        spot = (
+            ExchangeRate.objects.filter(
+                ledger=ledger,
+                from_currency=currency,
+                to_currency=ledger.currency,
+                rate_type="SPOT",
+                effective_date__lte=self.date,
+            )
+            .order_by("-effective_date", "-id")
+            .values_list("rate", flat=True)
+            .first()
+        )
+        if not spot:
+            return Decimal("0.00")
+        bank_base = self.base_amount if self.base_amount is not None else (self.amount * self.exchange_rate).quantize(Decimal("0.01"))
+        gl_spot_base = (self.amount * spot).quantize(Decimal("0.01"))
+        return (bank_base - gl_spot_base).quantize(Decimal("0.01"))
 
 
 class ClearedLine(models.Model):

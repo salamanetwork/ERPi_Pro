@@ -772,3 +772,57 @@ def exchange_rate_detail(request, pk):
             "effective_date": row.effective_date.isoformat(), "rate_type": row.rate_type,
             "rate": str(row.rate), "source": row.source,
         }
+
+
+@endpoint("GET", module=MODULE)
+def fx_revaluation_runs(request):
+    from .models import FxRevaluationRun, Ledger
+
+    require(request.user, MODULE + ".view")
+    ledger = Ledger.objects.get(pk=int(request.GET.get("ledger_id") or 1))
+    runs = (
+        FxRevaluationRun.objects.filter(ledger=ledger)
+        .select_related("period", "entry", "reversal_entry")
+        .prefetch_related("lines__account")
+        .order_by("-as_of_date", "-id")[:50]
+    )
+    items = []
+    for run in runs:
+        lines = []
+        for ln in run.lines.all():
+            lines.append(
+                {
+                    "id": ln.pk,
+                    "source_kind": ln.source_kind,
+                    "source_id": ln.source_id,
+                    "source_reference": ln.source_reference,
+                    "account_code": ln.account.code if ln.account_id else "",
+                    "account_name": ln.account.name if ln.account_id else "",
+                    "currency": ln.currency,
+                    "foreign_balance": format(ln.foreign_balance, ".2f"),
+                    "book_rate": format(ln.book_rate, ".8f"),
+                    "closing_rate": format(ln.closing_rate, ".8f"),
+                    "carrying_base_amount": format(ln.carrying_base_amount, ".2f"),
+                    "revalued_base_amount": format(ln.revalued_base_amount, ".2f"),
+                    "unrealized_delta": format(ln.unrealized_delta, ".2f"),
+                }
+            )
+        items.append(
+            {
+                "id": run.pk,
+                "number": run.number,
+                "period": f"{run.period.start}..{run.period.end}" if run.period_id else "",
+                "as_of_date": str(run.as_of_date),
+                "status": run.status,
+                "total_unrealized_gain": format(run.total_unrealized_gain, ".2f"),
+                "total_unrealized_loss": format(run.total_unrealized_loss, ".2f"),
+                "net_unrealized_delta": format(run.net_unrealized_delta, ".2f"),
+                "entry_id": run.entry_id,
+                "reversal_entry_id": run.reversal_entry_id,
+                "created_by": run.created_by,
+                "posted_by": run.posted_by,
+                "lines_count": len(lines),
+                "lines": lines,
+            }
+        )
+    return {"runs": items}

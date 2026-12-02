@@ -2022,5 +2022,16 @@
   "Unrealized gain": "Ganancia no realizada",
   "Unrealized loss": "Pérdida no realizada",
   "Payroll liabilities": "Pasivos de nómina",
-  "Expense claims": "Reclamaciones de gastos"
+  "Expense claims": "Reclamaciones de gastos",
+  "FX revaluation run history": "Historial de ejecuciones de revalorización cambiaria",
+  "Run number": "Número de ejecución",
+  "As-of date": "Fecha de corte",
+  "Hide lines": "Ocultar líneas",
+  "Lines": "Líneas",
+  "No revaluation runs recorded yet.": "Aún no se han registrado revalorizaciones.",
+  "Book rate": "Tasa contable",
+  "Realized FX gain/loss": "Ganancia/pérdida cambiaria realizada",
+  "Import OFX / QFX": "Importar OFX / QFX",
+  "Smart auto-match suggestions": "Sugerencias inteligentes de conciliación automática",
+  "Source": "Origen"
 }

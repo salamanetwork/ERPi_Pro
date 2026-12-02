@@ -2022,5 +2022,16 @@
   "Unrealized gain": "अवास्तविक लाभ",
   "Unrealized loss": "अवास्तविक हानि",
   "Payroll liabilities": "वेतन देयताएं",
-  "Expense claims": "व्यय दावे"
+  "Expense claims": "व्यय दावे",
+  "FX revaluation run history": "विदेशी मुद्रा पुनर्मूल्यांकन रन इतिहास",
+  "Run number": "रन संख्या",
+  "As-of date": "प्रभावी तिथि",
+  "Hide lines": "पंक्तियाँ छिपाएँ",
+  "Lines": "पंक्तियाँ",
+  "No revaluation runs recorded yet.": "अभी तक कोई पुनर्मूल्यांकन रन दर्ज नहीं किया गया है।",
+  "Book rate": "बही दर",
+  "Realized FX gain/loss": "वास्तविक विदेशी मुद्रा लाभ/हानि",
+  "Import OFX / QFX": "OFX / QFX आयात करें",
+  "Smart auto-match suggestions": "स्मार्ट ऑटो-मैच सुझाव",
+  "Source": "स्रोत"
 }

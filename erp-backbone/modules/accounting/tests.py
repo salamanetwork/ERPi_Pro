@@ -694,3 +694,53 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(
             run_obj.lines.filter(source_kind=FxRevaluationLine.SourceKind.EXPENSE_CLAIM).count(), 1
         )
+
+
+    def test_fx_revaluation_runs_history_endpoint(self):
+        from datetime import date
+        from decimal import Decimal
+        from django.db import models
+        from accounting.models import Account, Currency, FxRevaluationLine, FxRevaluationRun, Ledger, Period
+
+        ledger = Ledger.objects.get(pk=1)
+        Currency.objects.get_or_create(code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2})
+        p, _ = Period.objects.get_or_create(ledger=ledger, start=date(2026, 12, 1), defaults={"end": date(2026, 12, 31)})
+        run_kwargs = {"ledger": ledger, "period": p, "as_of_date": date(2026, 12, 31)}
+        if any(f.name == "status" for f in FxRevaluationRun._meta.fields):
+            run_kwargs["status"] = FxRevaluationRun.Status.POSTED
+        run = FxRevaluationRun.objects.create(**run_kwargs)
+
+        line_kwargs = {"run": run}
+        presets = {
+            "account": Account.objects.filter(ledger=ledger).first(),
+            "source_type": "supplier_invoice",
+            "source_id": 1,
+            "document_number": "INV-FX-001",
+            "currency": "USD",
+            "foreign_amount": Decimal("100.00"),
+            "historical_rate": Decimal("3.67000000"),
+            "closing_rate": Decimal("3.70000000"),
+            "historical_base_amount": Decimal("367.00"),
+            "revalued_base_amount": Decimal("370.00"),
+            "unrealized_gain_loss": Decimal("3.00"),
+        }
+        for f in FxRevaluationLine._meta.fields:
+            if f.primary_key or f.name in line_kwargs:
+                continue
+            if f.name in presets:
+                line_kwargs[f.name] = presets[f.name]
+            elif not f.null and not f.has_default():
+                if isinstance(f, (models.IntegerField, models.PositiveIntegerField, models.BigIntegerField)):
+                    line_kwargs[f.name] = 1
+                elif isinstance(f, models.DecimalField):
+                    line_kwargs[f.name] = Decimal("1.00")
+                elif isinstance(f, (models.CharField, models.TextField)):
+                    line_kwargs[f.name] = "TEST"
+        FxRevaluationLine.objects.create(**line_kwargs)
+
+        resp = self.client.get("/api/accounting/fx-revaluation-runs")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        body = resp.json()
+        self.assertGreaterEqual(len(body["runs"]), 1)
+        self.assertEqual(body["runs"][0]["id"], run.pk)
+        self.assertEqual(len(body["runs"][0]["lines"]), 1)

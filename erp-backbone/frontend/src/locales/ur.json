@@ -2022,5 +2022,16 @@
   "Unrealized gain": "غیر حقیقی منافع",
   "Unrealized loss": "غیر حقیقی نقصان",
   "Payroll liabilities": "تنخواہوں کی واجبات",
-  "Expense claims": "اخراجات کے دعوے"
+  "Expense claims": "اخراجات کے دعوے",
+  "FX revaluation run history": "زرمبادلہ کی دوبارہ تشخیص کا ریکارڈ",
+  "Run number": "رن نمبر",
+  "As-of date": "تاریخِ تشخیص",
+  "Hide lines": "سطریں چھپائیں",
+  "Lines": "سطریں",
+  "No revaluation runs recorded yet.": "ابھی تک دوبارہ تشخیص کا کوئی ریکارڈ موجود نہیں۔",
+  "Book rate": "دفتری شرح",
+  "Realized FX gain/loss": "حاصل شدہ زرمبادلہ نفع/نقصان",
+  "Import OFX / QFX": "OFX / QFX درآمد کریں",
+  "Smart auto-match suggestions": "خودکار مطابقت کی تجاویز",
+  "Source": "ماخذ"
 }

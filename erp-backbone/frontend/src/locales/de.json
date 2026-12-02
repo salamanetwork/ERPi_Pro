@@ -453,7 +453,7 @@
   "Destination location": "Zielort",
   "Destination site": "Zielseite",
   "Detach the asset hierarchy before transfer.": "Trennen Sie die Asset-Hierarchie vor der Übertragung.",
-  "Details": "Einzelheiten",
+  "Details": "Details",
   "Development": "Entwicklung",
   "Difference": "Unterschied",
   "Disable": "Disable",
@@ -2022,5 +2022,16 @@
   "Unrealized gain": "Nicht realisierter Gewinn",
   "Unrealized loss": "Nicht realisierter Verlust",
   "Payroll liabilities": "Lohnverbindlichkeiten",
-  "Expense claims": "Spesenabrechnungen"
+  "Expense claims": "Spesenabrechnungen",
+  "FX revaluation run history": "Verlauf der Fremdwährungsneubewertungen",
+  "Run number": "Laufnummer",
+  "As-of date": "Stichtag",
+  "Hide lines": "Zeilen ausblenden",
+  "Lines": "Zeilen",
+  "No revaluation runs recorded yet.": "Noch keine Neubewertungsläufe erfasst.",
+  "Book rate": "Buchkurs",
+  "Realized FX gain/loss": "Realisierter Währungsgewinn/-verlust",
+  "Import OFX / QFX": "OFX / QFX importieren",
+  "Smart auto-match suggestions": "Intelligente Abgleichvorschläge",
+  "Source": "Quelle"
 }

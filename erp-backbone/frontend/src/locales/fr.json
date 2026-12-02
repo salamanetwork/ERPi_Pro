@@ -2022,5 +2022,16 @@
   "Unrealized gain": "Gain latent",
   "Unrealized loss": "Perte latente",
   "Payroll liabilities": "Dettes de paie",
-  "Expense claims": "Notes de frais"
+  "Expense claims": "Notes de frais",
+  "FX revaluation run history": "Historique des réévaluations de change",
+  "Run number": "Numéro d'exécution",
+  "As-of date": "Date d'arrêté",
+  "Hide lines": "Masquer les lignes",
+  "Lines": "Lignes",
+  "No revaluation runs recorded yet.": "Aucune réévaluation enregistrée pour le moment.",
+  "Book rate": "Taux comptable",
+  "Realized FX gain/loss": "Gain/perte de change réalisé",
+  "Import OFX / QFX": "Importer OFX / QFX",
+  "Smart auto-match suggestions": "Suggestions de rapprochement automatique",
+  "Source": "Source"
 }

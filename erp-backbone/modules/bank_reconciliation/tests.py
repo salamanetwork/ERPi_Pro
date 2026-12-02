@@ -303,3 +303,209 @@ class BankFXIntegrationTests(BankTests):
         self.act("match", bank_ids=[line.pk], gl_ids=[gl_line.pk])
         self.assertEqual(self.state["difference"], "0.00")
         self.act("close")
+
+
+    def _fx_setup(self):
+        from accounting.models import Currency, ExchangeRate
+        from .models import BankProfile
+
+        Currency.objects.get_or_create(code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2})
+        ExchangeRate.objects.create(
+            ledger=self.ledger,
+            from_currency="USD",
+            to_currency="AED",
+            rate_type="SPOT",
+            rate=Decimal("3.67250000"),
+            effective_date=self.day,
+        )
+        usd_bank = Account.objects.create(
+            ledger=self.ledger,
+            code="1105",
+            name="USD Operating Bank",
+            kind="asset",
+                        detail=True,
+            control=False,
+            active=True,
+        )
+        prof = BankProfile.objects.create(
+            site=self.site,
+            account=usd_bank,
+            charges=self.fee,
+            interest=self.interest,
+            name="HSBC USD",
+            last_four="8841",
+            currency="USD",
+            tolerance=Decimal("0.05"),
+        )
+        st = self.post(
+            self.base + "statements",
+            dict(profile_id=prof.pk, start=str(self.day), end="2026-11-30", opening="0.00", closing="1000.00"),
+        )
+        return prof, usd_bank, st, self.base + "statements/" + str(st["id"])
+
+    def _upload_ofx(self, url, raw_bytes, revision, filename="statement.ofx", action="import_ofx", status=201):
+        upload = SimpleUploadedFile(filename, raw_bytes, content_type="application/x-ofx")
+        r = self.client.post(
+            f"{url}/{action}",
+            {"file": upload, "revision": str(revision), "attach": "true"},
+            HTTP_IDEMPOTENCY_KEY=uuid4().hex,
+        )
+        self.assertEqual(r.status_code, status, r.content)
+        return r.json()
+
+    def test_v218_ofx_2x_xml_preview_and_import_with_duplicate_guard(self):
+        _, _, st, url = self._fx_setup()
+        ofx_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<OFX>
+  <BANKMSGSRSV1><STMTTRNRS><STMTRS>
+    <CURDEF>USD</CURDEF>
+    <BANKTRANLIST>
+      <STMTTRN>
+        <TRNTYPE>CREDIT</TRNTYPE>
+        <DTPOSTED>20261105120000</DTPOSTED>
+        <TRNAMT>1000.00</TRNAMT>
+        <FITID>FIT-2026-001</FITID>
+        <NAME>Acme Client</NAME>
+        <MEMO>Wire Receipt</MEMO>
+      </STMTTRN>
+    </BANKTRANLIST>
+    <LEDGERBAL><BALAMT>1000.00</BALAMT></LEDGERBAL>
+  </STMTRS></STMTTRNRS></BANKMSGSRSV1>
+</OFX>"""
+        prev = self._upload_ofx(url, ofx_xml, st["revision"], action="preview_ofx", status=200)
+        self.assertEqual(prev["currency"], "USD")
+        self.assertEqual(prev["ledger_balance"], "1000.00")
+        self.assertEqual(prev["count"], 1)
+        self.assertEqual(prev["preview"][0]["exchange_rate"], "3.67250000")
+        self.assertEqual(prev["preview"][0]["base_amount"], "3672.50")
+
+        imported = self._upload_ofx(url, ofx_xml, st["revision"], action="import_ofx", status=201)
+        self.assertEqual(imported["computed_ending_balance"], "1000.00")
+        # Duplicate OFX upload blocked by digest guard
+        self._upload_ofx(url, ofx_xml, imported["revision"], action="import_ofx", status=409)
+
+    def test_v218_ofx_1x_sgml_cp1256_arabic_encoding(self):
+        _, _, st, url = self._fx_setup()
+        sgml = (
+            "OFXHEADER:100\r\nDATA:OFXSGML\r\nVERSION:102\r\nENCODING:USASCII\r\nCHARSET:1256\r\n\r\n"
+            "<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD<BANKTRANLIST>"
+            "<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261106<TRNAMT>-250.00<FITID>AR-991<NAME>تحويل مورد دبي<MEMO>دفعة رقم 1</STMTTRN>"
+            "</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>"
+        ).encode("cp1256")
+        res = self._upload_ofx(url, sgml, st["revision"], filename="arabic.qfx", status=201)
+        self.assertEqual(res["computed_ending_balance"], "-250.00")
+        line = BankStatementLine.objects.get(statement_id=st["id"])
+        self.assertIn("تحويل مورد دبي", line.description)
+        self.assertEqual(line.reference, "AR-991")
+
+    def test_v218_ofx_currency_mismatch_rejected(self):
+        _, _, st, url = self._fx_setup()
+        bad_ofx = b"<OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>EUR<BANKTRANLIST><STMTTRN><TRNTYPE>CREDIT<DTPOSTED>20261105<TRNAMT>100.00<FITID>EUR1</STMTTRN></BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>"
+        self._upload_ofx(url, bad_ofx, st["revision"], status=409)
+
+    def test_v218_fx_diff_to_gl_computed_property(self):
+        _, _, st, url = self._fx_setup()
+        # Bank rate 3.7000 vs SPOT 3.6725 on USD 100.00 => 370.00 - 367.25 = 2.75
+        self.post(
+            f"{url}/line",
+            dict(revision=st["revision"], date="2026-11-05", description="FX Wire", amount="100.00", exchange_rate="3.70000000"),
+        )
+        line = BankStatementLine.objects.get(statement_id=st["id"])
+        self.assertEqual(line.fx_diff_to_gl, Decimal("2.75"))
+
+    def test_v218_multi_currency_match_realized_fx_posting_and_unmatch_reversal(self):
+        _, usd_bank, st, url = self._fx_setup()
+        # GL recorded at SPOT 3.6725 => 3672.50 AED
+        gl_entry = posted_entry(
+            self.ledger,
+            self.period,
+            date(2026, 11, 5),
+            "banker",
+            "Customer USD Wire",
+            "manual",
+            [(usd_bank, Decimal("3672.50"), self.site.pk, None), (self.interest, Decimal("-3672.50"), self.site.pk, None)],
+        )
+        gl_line = gl_entry.lines.get(account=usd_bank)
+
+        st = self.post(f"{url}/start", dict(revision=st["revision"]))
+        # Bank settled at 3.7000 => 3700.00 AED (realized FX gain = +27.50 AED)
+        st = self.post(
+            f"{url}/line",
+            dict(revision=st["revision"], date="2026-11-05", description="Customer USD Wire", amount="1000.00", exchange_rate="3.70000000"),
+        )
+        b_line = BankStatementLine.objects.get(statement_id=st["id"])
+
+        st = self.post(f"{url}/match", dict(revision=st["revision"], bank_ids=[b_line.pk], gl_ids=[gl_line.pk]))
+        self.assertEqual(st["realized_fx_total"], "27.50")
+        b_line.refresh_from_db()
+        grp = b_line.match
+        self.assertEqual(grp.realized_fx_gain_loss, Decimal("27.50"))
+        self.assertIsNotNone(grp.fx_posting_entry)
+        self.assertEqual(grp.fx_posting_entry.lines.get(account__code="FX-REALIZED").amount, Decimal("-27.50"))
+
+        # Unmatch should post reversal of FX entry
+        entries_before = Entry.objects.count()
+        st = self.post(f"{url}/unmatch", dict(revision=st["revision"], match_id=grp.pk))
+        self.assertEqual(Entry.objects.count(), entries_before + 1)
+        self.assertEqual(st["realized_fx_total"], "0.00")
+
+    def test_v218_foreign_currency_bank_fee_and_interest_fx_split(self):
+        _, _, st, url = self._fx_setup()
+        st = self.post(f"{url}/start", dict(revision=st["revision"]))
+        # Fee of -10.00 USD at bank rate 3.7000 (-37.00 AED) vs SPOT 3.6725 (-36.73 AED) => -0.27 FX diff
+        st = self.post(
+            f"{url}/line",
+            dict(revision=st["revision"], date="2026-11-05", description="Wire Fee", amount="-10.00", exchange_rate="3.70000000"),
+        )
+        fee_line = BankStatementLine.objects.get(statement_id=st["id"])
+        st = self.post(f"{url}/adjust", dict(revision=st["revision"], line_id=fee_line.pk, kind="fee"))
+        fee_line.refresh_from_db()
+        self.assertEqual(fee_line.match.realized_fx_gain_loss, Decimal("-0.28"))
+
+        # Interest of +20.00 USD at bank rate 3.7000 (+74.00 AED) vs SPOT 3.6725 (+73.45 AED) => +0.55 FX diff
+        st = self.post(
+            f"{url}/line",
+            dict(revision=st["revision"], date="2026-11-06", description="Monthly Interest", amount="20.00", exchange_rate="3.70000000"),
+        )
+        int_line = BankStatementLine.objects.filter(statement_id=st["id"]).latest("pk")
+        st = self.post(f"{url}/adjust", dict(revision=st["revision"], line_id=int_line.pk, kind="interest"))
+        int_line.refresh_from_db()
+        self.assertEqual(int_line.match.realized_fx_gain_loss, Decimal("0.55"))
+
+    def test_v218_auto_suggest_1_to_1_and_1_to_n(self):
+        self.statement(end="500.00")
+        b1 = self.bankline(200)
+        b2 = self.bankline(300)
+        g1 = self.gl(200)
+        g2a = self.gl(180)
+        g2b = self.gl(120)
+        res = self.client.get(self.url + "/auto_suggest").json()
+        self.assertEqual(res["count"], 2)
+        by_id = {item["bank_line_id"]: item for item in res["suggestions"]}
+        self.assertEqual(by_id[b1]["candidates"][0]["match_type"], "1:1")
+        self.assertEqual(by_id[b1]["candidates"][0]["gl_ids"], [g1.pk])
+        self.assertEqual(by_id[b2]["candidates"][0]["match_type"], "1:2")
+        self.assertEqual(set(by_id[b2]["candidates"][0]["gl_ids"]), {g2a.pk, g2b.pk})
+
+    def test_v218_full_multi_currency_reconciliation_close_cycle(self):
+        _, usd_bank, st, url = self._fx_setup()
+        gl_entry = posted_entry(
+            self.ledger,
+            self.period,
+            date(2026, 11, 10),
+            "banker",
+            "Export Settlement",
+            "manual",
+            [(usd_bank, Decimal("3672.50"), self.site.pk, None), (self.interest, Decimal("-3672.50"), self.site.pk, None)],
+        )
+        gl_line = gl_entry.lines.get(account=usd_bank)
+        st = self.post(f"{url}/start", dict(revision=st["revision"]))
+        st = self.post(
+            f"{url}/line",
+            dict(revision=st["revision"], date="2026-11-10", description="Export Settlement", amount="1000.00", exchange_rate="3.68000000"),
+        )
+        b_line = BankStatementLine.objects.get(statement_id=st["id"])
+        st = self.post(f"{url}/match", dict(revision=st["revision"], bank_ids=[b_line.pk], gl_ids=[gl_line.pk]))
+        self.assertEqual(st["realized_fx_total"], "7.50")
+        st = self.post(f"{url}/close", dict(revision=st["revision"]))
+        self.assertEqual(st["status"], "reconciled")

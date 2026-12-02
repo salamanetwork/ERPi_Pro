@@ -2022,5 +2022,16 @@
   "Unrealized gain": "Gerçekleşmemiş kazanç",
   "Unrealized loss": "Gerçekleşmemiş zarar",
   "Payroll liabilities": "Bordro yükümlülükleri",
-  "Expense claims": "Masraf talepleri"
+  "Expense claims": "Masraf talepleri",
+  "FX revaluation run history": "Kur değerleme çalıştırma geçmişi",
+  "Run number": "Çalıştırma numarası",
+  "As-of date": "Değerleme tarihi",
+  "Hide lines": "Satırları gizle",
+  "Lines": "Satırlar",
+  "No revaluation runs recorded yet.": "Henüz kur değerleme çalıştırması kaydedilmedi.",
+  "Book rate": "Defter kuru",
+  "Realized FX gain/loss": "Gerçekleşen kur farkı kârı/zararı",
+  "Import OFX / QFX": "OFX / QFX içe aktar",
+  "Smart auto-match suggestions": "Akıllı otomatik eşleştirme önerileri",
+  "Source": "Kaynak"
 }

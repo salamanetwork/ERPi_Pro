@@ -2022,5 +2022,16 @@
   "Unrealized gain": "ربح غير محقق",
   "Unrealized loss": "خسارة غير محققة",
   "Payroll liabilities": "التزامات الرواتب",
-  "Expense claims": "مطالبات المصروفات"
+  "Expense claims": "مطالبات المصروفات",
+  "FX revaluation run history": "سجل تشغيلات إعادة تقييم العملات",
+  "Run number": "رقم التشغيلة",
+  "As-of date": "تاريخ التقييم",
+  "Hide lines": "إخفاء البنود",
+  "Lines": "البنود",
+  "No revaluation runs recorded yet.": "لم تُسجّل أي تشغيلات لإعادة التقييم بعد.",
+  "Book rate": "السعر الدفتري",
+  "Realized FX gain/loss": "ربح/خسارة عملة محقق",
+  "Import OFX / QFX": "استيراد OFX / QFX",
+  "Smart auto-match suggestions": "اقتراحات المطابقة التلقائية الذكية",
+  "Source": "المصدر"
 }

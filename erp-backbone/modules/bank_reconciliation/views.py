@@ -12,7 +12,7 @@ from .models import BankProfile, BankStatement, BankStatementLine, BankMatch, Cl
 from . import engine
 
 MODULE = "bank_reconciliation"
-ACTIONS = dict(start="reconcile",line="import",import_csv="import",match="reconcile",unmatch="reconcile",adjust="post_adjustment",close="close",edit="import")
+ACTIONS = dict(start="reconcile",line="import",import_csv="import",import_ofx="import",match="reconcile",unmatch="reconcile",adjust="post_adjustment",close="close",edit="import")
 
 
 def permission(user, action, scope):
@@ -107,6 +107,7 @@ def statements(request):
 def serialize_line(x):
     rate = getattr(x, "exchange_rate", None)
     base = getattr(x, "base_amount", None)
+    fx_diff = x.fx_diff_to_gl if getattr(x, "pk", None) else Decimal("0.00")
     return dict(
         id=x.pk,
         date=str(x.date),
@@ -115,6 +116,7 @@ def serialize_line(x):
         amount=format(x.amount, ".2f"),
         exchange_rate=None if rate is None else format(rate, ".8f"),
         base_amount=None if base is None else format(base, ".2f"),
+        fx_diff_to_gl=format(fx_diff, ".2f"),
         running_balance=None if x.running_balance is None else str(x.running_balance),
         match_id=x.match_id,
     )
@@ -158,14 +160,15 @@ def candidates(request,pk):
         for word in b.description.split()[:8]:
             if len(word)>=3:
                 ref|=Q(entry__posting__sale__document__customer__name__icontains=word)|Q(entry__supplier_settlement__supplier__name__icontains=word)|Q(entry__settlement__claim__employee__name__icontains=word)
-        rows=rows.annotate(delta=Abs(F("amount")-b.amount),affinity=Case(When(ref,then=Value(0)),default=Value(1),output_field=IntegerField()),
+        b_base=b.base_amount if b.base_amount is not None else (b.amount*b.exchange_rate).quantize(Decimal("0.01"))
+        rows=rows.annotate(delta=Abs(F("amount")-b_base),affinity=Case(When(ref,then=Value(0)),default=Value(1),output_field=IntegerField()),
                            near=Case(When(entry__date=b.date,then=Value(0)),When(entry__date__range=(b.date-timedelta(days=3),b.date+timedelta(days=3)),then=Value(1)),default=Value(2))).order_by("delta","affinity","near","-entry__date","pk")
     else:
         rows=rows.order_by("-entry__date","id")
     def serialize(x):
         ref,party=engine.source(x)
         return dict(id=x.pk,entry=x.entry_id,date=str(x.entry.date),description=x.entry.description,reference=ref,party=party,
-                    amount=str(x.amount),exact=bool(b and x.amount==b.amount),suggested=bool(b and abs(x.amount-b.amount)<=s.profile.tolerance))
+                    amount=str(x.amount),exact=bool(b and x.amount==b_base),suggested=bool(b and abs(x.amount-b_base)<=max(s.profile.tolerance,Decimal("0.01"))))
     return paginate(request,rows,serialize)
 
 
@@ -182,12 +185,41 @@ def csv_input(request):
     return f.name,content,columns,rows,mapping
 
 
+def ofx_input(request, statement):
+    f = request.FILES.get("file")
+    if not f or f.size > 2 * 1024 * 1024:
+        raise Problem("invalid_ofx_file", field="file")
+    content = f.read()
+    currency, ledger_balance, rows = engine.ofx_rows(content, statement)
+    return f.name, content, currency, ledger_balance, rows
+
+
 @endpoint("POST",module=MODULE)
 def preview(request,pk):
     s=get_statement(request.user,pk)
     permission(request.user,"import",s.profile.site_id)
     _,_,columns,rows,mapping=csv_input(request)
     return dict(columns=columns,count=len(rows),preview=[serialize_line(x) for x in engine.prepare_lines(s,rows)[:10]] if mapping else [])
+
+
+@endpoint("POST",module=MODULE)
+def preview_ofx(request,pk):
+    s=get_statement(request.user,pk)
+    permission(request.user,"import",s.profile.site_id)
+    _, _, currency, ledger_balance, rows = ofx_input(request, s)
+    return dict(
+        currency=currency,
+        ledger_balance=ledger_balance,
+        count=len(rows),
+        preview=[serialize_line(x) for x in engine.prepare_lines(s, rows)[:10]],
+    )
+
+
+@endpoint("GET",module=MODULE)
+def auto_suggest(request,pk):
+    s=get_statement(request.user,pk)
+    suggestions = engine.auto_suggest_matches(s)
+    return dict(count=len(suggestions), suggestions=suggestions)
 
 
 @endpoint("POST",module=MODULE)
@@ -205,6 +237,12 @@ def transition(request,pk,action):
         value=request.POST.get("revision","")
         data=dict(revision=int(value) if value.isascii() and value.isdecimal() and len(value)<10 else None,
                   digest=digest,mapping=mapping,attach=request.POST.get("attach")=="true")
+    elif action=="import_ofx":
+        name,content,currency,ledger_balance,rows=ofx_input(request,existing)
+        digest=hashlib.sha256(content).hexdigest()
+        value=request.POST.get("revision","")
+        data=dict(revision=int(value) if value.isascii() and value.isdecimal() and len(value)<10 else None,
+                  digest=digest,currency=currency,attach=request.POST.get("attach")=="true")
     else:
         data=body(request)
     def change():
@@ -224,11 +262,12 @@ def transition(request,pk,action):
             s.statement_ending_balance=engine.money(data.get("closing"),"closing")
         elif action=="line":
             engine.prepare_lines(s,[data])[0].save()
-        elif action=="import_csv":
+        elif action in ("import_csv", "import_ofx"):
             if StatementImport.objects.filter(statement=s,digest=digest).exists():
                 raise Problem("duplicate_import",409)
             lines=engine.prepare_lines(s,rows)
-            asset=store_internal_receipt((name,"text/csv",content)) if data["attach"] else None
+            mime="application/x-ofx" if action=="import_ofx" else "text/csv"
+            asset=store_internal_receipt((name,mime,content)) if data["attach"] else None
             StatementImport.objects.create(statement=s,digest=digest,attachment=asset)
             BankStatementLine.objects.bulk_create(lines)
         elif action=="match":
@@ -238,8 +277,7 @@ def transition(request,pk,action):
             group=BankMatch.objects.select_for_update().filter(statement=s,pk=identifier(data.get("match_id"),"match_id")).first()
             if not group or not s.lines.select_for_update().filter(match=group).exists():
                 raise Problem("line_unavailable",409)
-            s.lines.filter(match=group).update(match=None)
-            ClearedLine.objects.filter(match=group).delete()
+            engine.unmatch(s, group, user)
             target+=f"/match/{group.pk}"
         elif action=="adjust":
             target+=f"/JE/{engine.adjust(s,data,user)}"

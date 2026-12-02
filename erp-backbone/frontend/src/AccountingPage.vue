@@ -136,6 +136,29 @@ async function getSetup() {
   config.value = await api<Setup>('/accounting/setup')
   try { const fx = await api<{items: FxRate[]}>('/accounting/exchange-rates'); fxRates.value = fx.items } catch { fxRates.value = [] }
 }
+interface FxRevalRunLine {
+  id: number; source_kind: string; source_id: number; source_reference: string;
+  account_code: string; account_name: string; currency: string; foreign_balance: string;
+  book_rate: string; closing_rate: string; carrying_base_amount: string;
+  revalued_base_amount: string; unrealized_delta: string;
+}
+interface FxRevalRunRow {
+  id: number; number: string; period: string; as_of_date: string; status: string;
+  total_unrealized_gain: string; total_unrealized_loss: string; net_unrealized_delta: string;
+  entry_id: number | null; reversal_entry_id: number | null; created_by: string; posted_by: string;
+  lines_count: number; lines: FxRevalRunLine[];
+}
+const fxRevalSubTab = ref<'run' | 'history'>('run')
+const fxRevalRuns = ref<FxRevalRunRow[]>([])
+const selectedRevalRun = ref<FxRevalRunRow | null>(null)
+async function loadFxRevalRuns() {
+  try {
+    const res = await api<{runs: FxRevalRunRow[]}>('/accounting/fx-revaluation-runs')
+    fxRevalRuns.value = res.runs ?? []
+  } catch {
+    fxRevalRuns.value = []
+  }
+}
 function runFxRevaluation(dryRun: boolean) {
   void run(async () => {
     const res = await api<FxRevalResult>('/accounting/revalue-fx', 'POST', {
@@ -148,6 +171,7 @@ function runFxRevaluation(dryRun: boolean) {
     if (!dryRun) {
       const parts = [res.run_number, res.entry_number ? `${t('Journal entry')} · ${res.entry_number}` : '', res.reversal_entry_number ? `${t('Auto-reversal entry')} · ${res.reversal_entry_number}` : ''].filter(Boolean)
       notice.value = parts.length ? parts.join(' · ') : 'Changes saved.'
+      await loadFxRevalRuns()
     }
   })
 }
@@ -315,7 +339,7 @@ function loadReport() {
 }
 function openRevaluationFromExposure(asOfDate: string) {
   fxRevalDate.value = asOfDate
-  setupForm.value = 'revaluation'
+  setupForm.value = 'revaluation'; void loadFxRevalRuns()
   navigate('setup')
   runFxRevaluation(true)
 }
@@ -716,6 +740,81 @@ import DateInput from './DateInput.vue'
           </tbody>
         </table>
         <p v-if="!revalPaged.total" class="empty">{{ t('No report rows.') }}</p>
+      </section>
+      <section class="panel table-panel" style="margin-block-start: 16px;">
+        <div class="page-heading">
+          <h3>{{ t('FX revaluation run history') }}</h3>
+          <button type="button" class="secondary" :disabled="busy" @click="run(loadFxRevalRuns)">{{ t('Refresh') }}</button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>{{ t('Run number') }}</th>
+              <th>{{ t('Period') }}</th>
+              <th>{{ t('As-of date') }}</th>
+              <th>{{ t('Status') }}</th>
+              <th>{{ t('Unrealized gain') }}</th>
+              <th>{{ t('Unrealized loss') }}</th>
+              <th>{{ t('Net delta') }}</th>
+              <th>{{ t('Journal entry') }}</th>
+              <th>{{ t('Details') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="runRow in fxRevalRuns" :key="runRow.id">
+              <td><strong>{{ runRow.number }}</strong></td>
+              <td>{{ runRow.period }}</td>
+              <td>{{ runRow.as_of_date }}</td>
+              <td>{{ runRow.status }}</td>
+              <td>{{ runRow.total_unrealized_gain }}</td>
+              <td>{{ runRow.total_unrealized_loss }}</td>
+              <td><strong>{{ runRow.net_unrealized_delta }}</strong></td>
+              <td>
+                <button v-if="runRow.entry_id" type="button" class="secondary" @click="openEntry(runRow.entry_id)">#{{ runRow.entry_id }}</button>
+                <span v-else>—</span>
+              </td>
+              <td>
+                <button type="button" class="secondary" @click="selectedRevalRun = selectedRevalRun?.id === runRow.id ? null : runRow">
+                  {{ selectedRevalRun?.id === runRow.id ? t('Hide lines') : `${t('Lines')} (${runRow.lines_count})` }}
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-if="!fxRevalRuns.length" class="empty">{{ t('No revaluation runs recorded yet.') }}</p>
+        <div v-if="selectedRevalRun" class="panel" style="margin-block-start: 12px; background: var(--subtle);">
+          <h4>{{ selectedRevalRun.number }} · {{ selectedRevalRun.as_of_date }}</h4>
+          <table>
+            <thead>
+              <tr>
+                <th>{{ t('Source') }}</th>
+                <th>{{ t('Reference') }}</th>
+                <th>{{ t('Account') }}</th>
+                <th>{{ t('Currency') }}</th>
+                <th>{{ t('Open balance') }}</th>
+                <th>{{ t('Book rate') }}</th>
+                <th>{{ t('Closing rate') }}</th>
+                <th>{{ t('Carrying amount') }}</th>
+                <th>{{ t('Revalued amount') }}</th>
+                <th>{{ t('Unrealized FX gain/loss') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="ln in selectedRevalRun.lines" :key="ln.id">
+                <td>{{ ln.source_kind }}</td>
+                <td>{{ ln.source_reference }}</td>
+                <td>{{ ln.account_code }} · {{ ln.account_name }}</td>
+                <td>{{ ln.currency }}</td>
+                <td>{{ ln.foreign_balance }}</td>
+                <td>{{ ln.book_rate }}</td>
+                <td>{{ ln.closing_rate }}</td>
+                <td>{{ ln.carrying_base_amount }}</td>
+                <td>{{ ln.revalued_base_amount }}</td>
+                <td><strong>{{ ln.unrealized_delta }}</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
     </template>
   </template>
