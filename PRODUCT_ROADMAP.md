@@ -195,3 +195,15 @@ SimpleJWT، PostgreSQL FTS، Django FileSystemStorage مع محولات django-s
 - الـ Core Version الحالي: 0.1 (platform_compatibility).
 
 ---
+
+---
+
+## Current Release Status Addendum — v2.19.0 (Updated 2026-12-02)
+
+- **Active Release Tag:** `v2.19.0` (pushed to `origin/master` and `origin/v2.19.0`).
+- **Completed Milestones (`v2.17.0` – `v2.19.0`):**
+  - **`v2.17.0` & `v2.17.1`:** Period-end unrealized FX revaluation (`IAS 21.23(a)`) across AR, AP, foreign bank accounts, net payroll (`PAY-NET`), and employee expense claims (`EMP-PAY`) with next-period Day-1 auto-reversal.
+  - **`v2.18.0`:** Multi-currency bank reconciliation with native `OFX/QFX` parser, `1:1` / `1:N` auto-match suggestions, and `realized_fx` settlement adjustments.
+  - **`v2.19.0`:** `IAS 21.16` non-monetary customer & supplier prepayments (`AR-PREPAY`, `AP-PREPAY`, migration `accounting.0019_prepayments_ias21`), historical-rate invoice application with zero FX gain/loss, credit note realized FX netting (`IAS 21.28`), and partial-receipt base clamping.
+- **Quality & Verification Gates:** **444 / 444** backend tests passing, **29 / 29** module contracts passing, and **2,047** synchronized i18n keys across 9 locales.
+- **Canonical Reference Docs:** `AI_HANDOFF.md`, `CHECKPOINT_V2_19_0.md`, `FX_IAS21_COMPLETE_GUIDE.md`, and `ACCEPTANCE_V2_19_0_AR.md`.
