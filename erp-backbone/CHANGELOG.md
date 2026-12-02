@@ -1,5 +1,15 @@
 # Changelog
 
+## [v2.19.1] - 2026-12-02
+
+### Fixed
+- **IFRIC 22 Non-Monetary Prepayment Measurement (`sales`, `accounting`):** Measure covered portions of foreign-currency customer and supplier invoices at the historical prepayment exchange rate (FIFO) per IFRIC 22 para 8–9, eliminating orphaned base-currency residuals (e.g., 30.00 AED) upon full settlement.
+- **Zero-Orphan Settlement Invariant (`FC == 0` ⇔ `AED == 0`):** Clamp final base-currency allocation in `prepay_apply`, `receipt`, `credit`, and AP `apply_prepayment` to the exact remaining carrying base amount of the invoice.
+
+### Added
+- **Lifecycle Invariant Tests:** Added `test_ifric22_full_lifecycle_zero_orphan_invariant` verifying 100% prepayment coverage across differing spot/historical rates closes `SALES-AR` and `SALES-PREPAY` to `0.00` in both transaction and base currency.
+- **Canonical Account Reference:** Added `erp-backbone/docs/ACCOUNT_CODES.md` mapping canonical control accounts (`SALES-AR`, `SALES-PREPAY`, `AP-CONTROL`, `AP-PREPAY`, `FX-REALIZED`) and documentation aliases.
+
 All notable changes to **ERPi Pro (`erp-backbone`)** are documented in this file.
 
 ## [2.19.0] - 2026-12-02

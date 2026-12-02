@@ -250,7 +250,31 @@ def post_invoice(request, pk):
                     raise Problem("invalid_exchange_rate", 400)
             else:
                 inv_rate = resolve_rate(ledger, inv_currency, day)
-            ap_base_total = convert_to_base(tx_total, inv_rate)
+            # IFRIC 22 para 8-9: Measure covered portion at historical supplier prepayment exchange rate.
+            from django.db.models import Sum
+            open_prepayments = list(
+                SupplierPrepayment.objects.select_for_update()
+                .filter(
+                    supplier_id=current.supplier_id,
+                    site_id=current.site_id,
+                    currency=inv_currency,
+                    entry__date__lte=day,
+                )
+                .order_by("entry__date", "pk")
+            )
+            remaining_to_cover = tx_total
+            covered_base = ZERO
+            for dep in open_prepayments:
+                if remaining_to_cover <= ZERO:
+                    break
+                applied_tx = dep.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+                avail_tx = dep.transaction_amount - applied_tx
+                if avail_tx <= ZERO:
+                    continue
+                take_tx = min(remaining_to_cover, avail_tx)
+                covered_base += convert_to_base(take_tx, dep.exchange_rate)
+                remaining_to_cover -= take_tx
+            ap_base_total = covered_base + (convert_to_base(remaining_to_cover, inv_rate) if remaining_to_cover else ZERO)
         ap = control(ledger, "AP-CONTROL", "liability")
         values = [
             (accrual.account, Decimal(output["base_amount"]), current.site_id, None, Decimal(output["transaction_amount"]))
@@ -730,7 +754,8 @@ def apply_prepayment(request, pk):
         rem_tx_deposit = deposit.transaction_amount - applied_tx_so_far
         allocations = []
         total_tx = ZERO
-        total_base = ZERO
+        total_inv_base = ZERO
+        total_dep_base = ZERO
         for row in invoices:
             require_ap(user, "pay", row.site_id)
             if row.supplier_id != deposit.supplier_id or row.site_id != deposit.site_id:
@@ -740,27 +765,42 @@ def apply_prepayment(request, pk):
             if row.status != "posted" or not row.entry_id or day < row.entry.date:
                 raise Problem("ap_before_invoice", 409)
             tx_rem = transaction_exposure(row)[2]
+            base_rem = exposure(row)[2]
             tx_alloc = amounts[row.pk]
             if tx_alloc > tx_rem:
                 raise Problem("ap_balance_conflict", 409)
-            # IAS 21.16: Non-monetary supplier prepayment settled at historical prepayment rate without FX gain/loss.
-            base_alloc = convert_to_base(tx_alloc, deposit.exchange_rate) if is_fx else tx_alloc
-            allocations.append((row, tx_alloc, base_alloc))
+            # IAS 21.16 & IFRIC 22: Clear carrying AP base cleanly and settle non-monetary prepayment at historical rate.
+            dep_base_alloc = convert_to_base(tx_alloc, deposit.exchange_rate) if is_fx else tx_alloc
+            if not is_fx:
+                inv_base_alloc = tx_alloc
+            elif tx_alloc == tx_rem:
+                inv_base_alloc = base_rem
+            elif dep_base_alloc <= base_rem and (base_rem - dep_base_alloc) == convert_to_base(tx_rem - tx_alloc, row.exchange_rate):
+                inv_base_alloc = dep_base_alloc
+            else:
+                inv_base_alloc = (base_rem * tx_alloc / tx_rem).quantize(Decimal("0.01"))
+            allocations.append((row, tx_alloc, inv_base_alloc))
             total_tx += tx_alloc
-            total_base += base_alloc
+            total_inv_base += inv_base_alloc
+            total_dep_base += dep_base_alloc
         if total_tx <= 0 or total_tx > rem_tx_deposit:
             raise Problem("ap_prepayment_insufficient", 409)
         ap_acct = control(ledger, "AP-CONTROL", "liability")
         prepay_acct = control(ledger, "AP-PREPAY", "asset")
         tx_signed = total_tx if is_fx else ZERO
+        entry_lines = [
+            (ap_acct, total_inv_base, deposit.site_id, None, tx_signed),
+            (prepay_acct, -total_dep_base, deposit.site_id, None, -tx_signed),
+        ]
+        fx_diff = total_dep_base - total_inv_base
+        if fx_diff:
+            fx_realized = control(ledger, "FX-REALIZED", "expense")
+            entry_lines.append((fx_realized, fx_diff, deposit.site_id, None, ZERO))
         entry = posted_entry(
             ledger, period, day, user.get_username(),
             f"Apply supplier prepayment {deposit.document_number}",
             "ap_prepay_apply",
-            [
-                (ap_acct, total_base, deposit.site_id, None, tx_signed),
-                (prepay_acct, -total_base, deposit.site_id, None, -tx_signed),
-            ],
+            entry_lines,
             currency=deposit.currency,
             exchange_rate=deposit.exchange_rate,
         )

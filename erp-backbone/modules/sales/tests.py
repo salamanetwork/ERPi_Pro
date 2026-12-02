@@ -215,6 +215,7 @@ class SalesTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(Decimal(billed["amount"]), Decimal("100.00"))
 
         inv_posting = Posting.objects.get(sale__document_id=billed["id"])
+        self.assertEqual(inv_posting.state, "posted", f"error={inv_posting.error!r}")
         self.assertEqual(inv_posting.state, "posted")
         inv_lines = list(inv_posting.entry.lines.select_related("account"))
         ar_line = next(ln for ln in inv_lines if ln.amount > 0)
@@ -436,3 +437,55 @@ class SalesTests(PurchaseOrderFixture, TransactionTestCase):
             lines=[{"invoice_id": billed["id"], "amount": "1.00"}],
         )
         self.assertEqual(over_res.status_code, 409)
+
+    def test_ifric22_full_lifecycle_zero_orphan_invariant(self):
+        """IFRIC 22 Zero-Orphan Invariant: 100% covered prepayment + invoice at different rate closes AR to 0.00 AED & 0.00 FC."""
+        from accounting.models import Account, Currency, ExchangeRate, Ledger
+        Currency.objects.update_or_create(code="USD", defaults={"name": "US Dollar", "active": True})
+        ledger = Ledger.objects.first()
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=self.today, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.70000000")},
+        )
+        Account.objects.get_or_create(
+            ledger=ledger, code="FX-REALIZED",
+            defaults={"name": "Realized FX Gain/Loss", "kind": "expense", "active": True, "detail": True, "control": True},
+        )
+        dep_res = self.make(
+            "prepayment", "inv-ar-dep-1", site_id=self.east.pk, customer_id=self.customer,
+            currency="USD", exchange_rate="3.67000000", amount="1000.00",
+            reason="100% advance payment IFRIC 22",
+        )
+        self.assertEqual(dep_res.status_code, 201, dep_res.content)
+        dep = dep_res.json()
+
+        quote = self.make(
+            "quote", "inv-ar-q-1", site_id=self.east.pk, customer_id=self.customer,
+            currency="USD", expires=(self.today + timedelta(days=10)).isoformat(),
+            lines=[{"item_id": self.item.pk, "quantity": "10", "price": "100"}],
+        )
+        accepted = self.action(self.action(quote.json(), "send"), "accept")
+        order = self.action(self.make("order", "inv-ar-o-1", source_id=accepted["id"]).json(), "confirm")
+        shipped = self.dispatch(order, "10", "inv-ar-d-1").json()
+        billed = self.child("invoice", shipped, "10", "inv-ar-i-1")
+
+        # Invoice AR carrying amount must equal 3,670.00 AED (IFRIC 22 historical rate 3.67)
+        inv_posting = Posting.objects.get(sale__document_id=billed["id"])
+        inv_ar = next(ln.amount for ln in inv_posting.entry.lines.select_related("account") if ln.account.code == "SALES-AR")
+        self.assertEqual(inv_ar, Decimal("3670.00"))
+
+        app_res = self.make(
+            "prepay_apply", "inv-ar-app-1", source_id=dep["id"],
+            lines=[{"invoice_id": billed["id"], "amount": "1000.00"}],
+        )
+        self.assertEqual(app_res.status_code, 201, app_res.content)
+
+        # Verify SALES-AR and SALES-PREPAY both close to 0.00 AED and 0.00 USD
+        from accounting.models import Line
+        ar_net = sum((ln.amount for ln in Line.objects.filter(account__code="SALES-AR")), Decimal("0.00"))
+        ar_tx_net = sum((ln.transaction_amount for ln in Line.objects.filter(account__code="SALES-AR")), Decimal("0.00"))
+        prep_net = sum((ln.amount for ln in Line.objects.filter(account__code="SALES-PREPAY")), Decimal("0.00"))
+        self.assertEqual(ar_net, Decimal("0.00"))
+        self.assertEqual(ar_tx_net, Decimal("0.00"))
+        self.assertEqual(prep_net, Decimal("0.00"))
