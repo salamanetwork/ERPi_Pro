@@ -22,8 +22,8 @@ type Credit = {movement_id: number; receipt: string; ready: boolean; amount: str
 type Templates = {items: Match[]; matched: boolean; total: string; issues: string[]}
 type Aging = {as_of: string; items: (Invoice & {paid: string; credited: string; tx_balance?: string; bucket: string})[]; total: string;
   buckets: Record<string, string>; currency_totals?: Record<string, string>}
-type Order = {id: number; number: string; supplier: string; supplier_id?: number; site_id: number; currency?: string}
-type SupplierPrepayment = {id: number; number: string; supplier_id: number; supplier: string; site_id: number; reference: string; reason: string; currency: string; exchange_rate: string; transaction_amount: string; amount: string; remaining_transaction_amount: string; remaining_amount: string; posting_date: string | null; entry_id: number | null}
+type Order = {id: number; number: string; supplier: string; supplier_id?: number; site_id: number; currency?: string; exchange_rate?: string}
+type SupplierPrepayment = {id: number; number: string; supplier_id: number; supplier: string; site_id: number; purchase_order_id?: number | null; purchase_order_number?: string | null; reference: string; reason: string; status: 'open' | 'applied' | 'reversed'; currency: string; exchange_rate: string; transaction_amount: string; amount: string; remaining_transaction_amount: string; remaining_amount: string; posting_date: string | null; entry_id: number | null; reversed_entry_id?: number | null}
 
 const {workspace} = defineProps<{workspace: Workspace}>()
 const route = useRoute()
@@ -50,7 +50,19 @@ const exchangeRate = ref('')
 const preview = ref<Templates>()
 const result = ref<Aging>()
 const prepayments = ref<SupplierPrepayment[]>([])
-const prepayForm = ref({site_id: undefined as number | undefined, supplier_id: undefined as number | undefined, posting_date: today(), reference: '', currency: 'AED', exchange_rate: '1.00000000', amount: '', reason: ''})
+const prepayTotal = ref(0)
+const prepayPage = ref(1)
+const prepayPageSize = ref(25)
+const prepayQuery = ref('')
+const prepayStatusFilter = ref<'all' | 'open' | 'applied' | 'reversed'>('all')
+const editingPrepayId = ref<number | null>(null)
+const prepayView = ref<'list' | 'record' | 'edit' | 'apply' | 'refund'>('list')
+type CashAccount = {id: number; code: string; name: string; kind: string; detail: boolean; active: boolean; control: boolean}
+const bankAccounts = ref<CashAccount[]>([])
+const refundTarget = ref<SupplierPrepayment | null>(null)
+const refundForm = ref({posting_date: today(), bank_account_id: undefined as number | undefined, exchange_rate: '1.00000000', amount: '', reference: '', reason: ''})
+const baseCurrency = computed(() => (workspace as Workspace & {base_currency?: string}).base_currency || 'AED')
+const prepayForm = ref({site_id: undefined as number | undefined, supplier_id: undefined as number | undefined, purchase_order_id: undefined as number | undefined, posting_date: today(), reference: '', currency: (workspace as Workspace & {base_currency?: string}).base_currency || 'AED', exchange_rate: '1.00000000', amount: '', reason: ''})
 const applyTarget = ref<SupplierPrepayment | null>(null)
 const applyDate = ref(today())
 const applyAllocations = ref<Record<number, string>>({})
@@ -73,7 +85,7 @@ const supplierOptions = computed(() => Array.from(new Map(rows.value.map(row => 
 const candidates = computed(() => current.value ? rows.value.filter(row => row.status === 'posted' &&
   row.supplier_id === current.value?.supplier_id && row.site_id === current.value?.site_id &&
   (row.currency || 'AED') === (current.value?.currency || 'AED')) : [])
-const activeCurrency = computed(() => current.value?.currency || candidateOrders.value.find(row => row.id === order.value)?.currency || 'AED')
+const activeCurrency = computed(() => current.value?.currency || candidateOrders.value.find(row => row.id === order.value)?.currency || baseCurrency.value)
 const siteName = (id: number) => workspace.sites.find(row => row.id === id)?.name ?? String(id)
 const issue = (code: string) => t(issueLabels[code] ?? code)
 const issueLabels: Record<string, string> = {
@@ -84,6 +96,32 @@ const issueLabels: Record<string, string> = {
   ap_before_source: 'The posting date is before a source entry.',
   ap_before_invoice: 'The posting date is before the invoice date.',
   ap_total_mismatch: 'The declared amount does not match the allocated amount.',
+  ap_duplicate_prepayment: 'A prepayment with this reference already exists for this supplier.',
+  ap_prepayment_locked: 'This prepayment has already been applied or reversed and cannot be modified.',
+  ap_prepayment_already_reversed: 'This prepayment has already been reversed.',
+  ap_order_mismatch: 'Purchase order does not match the selected supplier or site.',
+  ap_currency_mismatch: 'Currency does not match the selected purchase order.',
+}
+const prepayCandidateOrders = computed(() => orders.value.filter(o =>
+  !prepayForm.value.supplier_id || !o.supplier_id || Number(o.supplier_id) === Number(prepayForm.value.supplier_id)
+))
+const supplierOpenPrepayments = computed(() => prepayForm.value.supplier_id
+  ? prepayments.value.filter(p => p.supplier_id === prepayForm.value.supplier_id && p.status === 'open' && Number(p.remaining_transaction_amount) > 0 && p.id !== editingPrepayId.value)
+  : [])
+const duplicatePrepayRef = computed(() => {
+  const refVal = prepayForm.value.reference.trim().toLowerCase()
+  if (!refVal || !prepayForm.value.supplier_id) return false
+  return prepayments.value.some(p => p.supplier_id === prepayForm.value.supplier_id && p.reference.trim().toLowerCase() === refVal && p.id !== editingPrepayId.value)
+})
+function onSelectPrepayOrder(poId: number | undefined) {
+  prepayForm.value.purchase_order_id = poId
+  if (!poId) return
+  const po = candidateOrders.value.find(o => o.id === poId)
+  if (!po) return
+  prepayForm.value.site_id = po.site_id
+  if (po.supplier_id) prepayForm.value.supplier_id = po.supplier_id
+  if (po.currency) prepayForm.value.currency = po.currency
+  if (po.exchange_rate) prepayForm.value.exchange_rate = po.exchange_rate
 }
 
 async function loadReceipts(key?: number) {
@@ -212,30 +250,140 @@ const showAging = () => run(async () => {
     supplier: agingSupplier.value}))
 })
 async function loadPrepayments() {
-  prepayments.value = (await api<{items: SupplierPrepayment[]}>('/ap/prepayments')).items
+  if (!orders.value.length) {
+    orders.value = (await api<{items: Order[]}>('/ap/orders')).items
+  }
+  const params = new URLSearchParams({
+    page: String(prepayPage.value),
+    page_size: String(prepayPageSize.value),
+    status: prepayStatusFilter.value,
+  })
+  if (prepayQuery.value.trim()) params.set('q', prepayQuery.value.trim())
+  const res = await api<{items: SupplierPrepayment[]; total: number; page: number; page_size: number}>('/ap/prepayments?' + params.toString())
+  prepayments.value = res.items
+  prepayTotal.value = res.total ?? res.items.length
+  if (res.page) prepayPage.value = res.page
+}
+function resetPrepayForm(returnToList = false) {
+  editingPrepayId.value = null
+  prepayForm.value = {
+    site_id: prepayForm.value.site_id ?? workspace.sites.find(s => s.active && permits('pay', s.id))?.id,
+    supplier_id: undefined,
+    purchase_order_id: undefined,
+    posting_date: today(),
+    reference: '',
+    currency: baseCurrency.value,
+    exchange_rate: '1.00000000',
+    amount: '',
+    reason: '',
+  }
+  if (returnToList) prepayView.value = 'list'
+}
+function openNewPrepayment() {
+  resetPrepayForm(false)
+  applyTarget.value = null
+  prepayView.value = 'record'
+}
+function startEditPrepayment(item: SupplierPrepayment) {
+  editingPrepayId.value = item.id
+  prepayForm.value = {
+    site_id: item.site_id,
+    supplier_id: item.supplier_id,
+    purchase_order_id: item.purchase_order_id ?? undefined,
+    posting_date: item.posting_date || today(),
+    reference: item.reference,
+    currency: item.currency,
+    exchange_rate: item.exchange_rate,
+    amount: item.transaction_amount,
+    reason: item.reason || '',
+  }
+  applyTarget.value = null
+  prepayView.value = 'edit'
+  window.scrollTo({top: 0, behavior: 'smooth'})
+}
+function reversePrepayment(item: SupplierPrepayment) {
+  if (!window.confirm(t('Reverse / Void') + ` ${item.number} (${item.remaining_transaction_amount} ${item.currency})?`)) return
+  return run(async () => {
+    await mutate('/ap/prepayments/' + item.id + '/reverse', {posting_date: today()})
+    if (editingPrepayId.value === item.id) resetPrepayForm(true)
+    if (applyTarget.value?.id === item.id) { applyTarget.value = null; prepayView.value = 'list' }
+    await loadPrepayments()
+    status.value = 'Supplier prepayment reversed.'
+  })
 }
 function createPrepayment() {
   return run(async () => {
-    const cur = (prepayForm.value.currency || 'AED').toUpperCase()
+    if (editingPrepayId.value) {
+      await api('/ap/prepayments/' + editingPrepayId.value, 'PATCH', {
+        reference: prepayForm.value.reference,
+        reason: prepayForm.value.reason,
+        purchase_order_id: prepayForm.value.purchase_order_id ?? null,
+      })
+      resetPrepayForm(true)
+      await loadPrepayments()
+      status.value = 'Supplier prepayment updated.'
+      return
+    }
+    const cur = (prepayForm.value.currency || baseCurrency.value).toUpperCase()
     await mutate('/ap/prepayments', {
       site_id: prepayForm.value.site_id,
       supplier_id: prepayForm.value.supplier_id,
+      ...(prepayForm.value.purchase_order_id ? {purchase_order_id: prepayForm.value.purchase_order_id} : {}),
       posting_date: prepayForm.value.posting_date,
       reference: prepayForm.value.reference,
       currency: cur,
-      ...(cur !== 'AED' && prepayForm.value.exchange_rate ? {exchange_rate: prepayForm.value.exchange_rate} : {}),
+      ...(cur !== baseCurrency.value && prepayForm.value.exchange_rate ? {exchange_rate: prepayForm.value.exchange_rate} : {}),
       amount: prepayForm.value.amount,
       reason: prepayForm.value.reason,
     })
-    prepayForm.value.reference = prepayForm.value.amount = prepayForm.value.reason = ''
+    resetPrepayForm(true)
     await loadPrepayments()
     status.value = 'Supplier prepayment recorded.'
   })
 }
-function startApplyPrepayment(item: SupplierPrepayment) {
+const applyInvoices = ref<Invoice[]>([])
+
+const applyCandidateInvoices = computed(() => {
+  if (!applyTarget.value) return []
+  const t = applyTarget.value
+  const pool = applyInvoices.value.length ? applyInvoices.value : rows.value
+  return pool.filter(r =>
+    r.status === 'posted' &&
+    Number(r.supplier_id) === Number(t.supplier_id) &&
+    Number(r.site_id) === Number(t.site_id) &&
+    (r.currency || baseCurrency.value).toUpperCase() === (t.currency || baseCurrency.value).toUpperCase() &&
+    Number(r.balance) > 0
+  )
+})
+
+const applyDraftInvoices = computed(() => {
+  if (!applyTarget.value) return []
+  const t = applyTarget.value
+  const pool = applyInvoices.value.length ? applyInvoices.value : rows.value
+  return pool.filter(r =>
+    r.status === 'draft' &&
+    Number(r.supplier_id) === Number(t.supplier_id) &&
+    Number(r.site_id) === Number(t.site_id) &&
+    (r.currency || baseCurrency.value).toUpperCase() === (t.currency || baseCurrency.value).toUpperCase()
+  )
+})
+
+async function startApplyPrepayment(item: SupplierPrepayment) {
+  const all: Invoice[] = []
+  let page = 1
+  while (true) {
+    const res = await api<{items: Invoice[]; count: number}>(`/ap/invoices?page=${page}&page_size=100`)
+    const batch = res.items || []
+    all.push(...batch)
+    if (all.length >= (res.count || 0) || batch.length < 100) break
+    page += 1
+  }
+  applyInvoices.value = all
   applyTarget.value = item
   applyDate.value = today()
   applyAllocations.value = {}
+  prepayView.value = 'apply'
+  window.scrollTo({top: 0, behavior: 'smooth'})
 }
 function submitApplyPrepayment() {
   const item = applyTarget.value
@@ -249,8 +397,54 @@ function submitApplyPrepayment() {
       allocations: lines,
     })
     applyTarget.value = null
+    prepayView.value = 'list'
     await Promise.all([loadPrepayments(), load()])
     status.value = 'Supplier prepayment applied.'
+  })
+}
+
+async function loadBankAccounts() {
+  if (bankAccounts.value.length) return
+  try {
+    const res = await api<{items?: CashAccount[]} | CashAccount[]>('/accounting/accounts')
+    const list = Array.isArray(res) ? res : (res.items || [])
+    bankAccounts.value = list.filter(a => a.kind === 'asset' && a.detail && a.active && !a.control && (a.code.startsWith('11') || a.code.startsWith('10')))
+  } catch {}
+}
+
+async function startRefundPrepayment(item: SupplierPrepayment) {
+  await loadBankAccounts()
+  const defaultBank = bankAccounts.value.find(a => a.code === '1100') ?? bankAccounts.value[0]
+  refundTarget.value = item
+  refundForm.value = {
+    posting_date: today(),
+    bank_account_id: defaultBank?.id,
+    exchange_rate: item.exchange_rate || '1.00000000',
+    amount: item.remaining_transaction_amount,
+    reference: `REFUND-${item.number}`,
+    reason: '',
+  }
+  prepayView.value = 'refund'
+  window.scrollTo({top: 0, behavior: 'smooth'})
+}
+
+function submitRefundPrepayment() {
+  const item = refundTarget.value
+  if (!item) return
+  run(async () => {
+    const isFx = item.currency.toUpperCase() !== baseCurrency.value
+    await mutate('/ap/prepayments/' + item.id + '/refund', {
+      posting_date: refundForm.value.posting_date,
+      ...(refundForm.value.bank_account_id ? {bank_account_id: refundForm.value.bank_account_id} : {}),
+      ...(isFx && refundForm.value.exchange_rate ? {exchange_rate: refundForm.value.exchange_rate} : {}),
+      amount: refundForm.value.amount,
+      reference: refundForm.value.reference,
+      reason: refundForm.value.reason,
+    })
+    refundTarget.value = null
+    prepayView.value = 'list'
+    await Promise.all([loadPrepayments(), load()])
+    status.value = 'Supplier prepayment refunded.'
   })
 }
 import DateInput from './DateInput.vue'
@@ -269,42 +463,141 @@ import DateInput from './DateInput.vue'
   <p v-if="status" class="success" role="status">{{ t(status) }}</p>
   <p v-if="loading">{{ t('Loading') }}…</p>
   <template v-else-if="section === 'prepayments'">
-    <form v-if="permits('pay')" v-validated-form class="panel record-form" @submit.prevent="createPrepayment">
-      <h2>{{ t('Record supplier prepayment') }}</h2>
-      <div class="field-wrap"><label>{{ t('Site') }}<select data-field="site_id" v-model="prepayForm.site_id" required>
+    <div class="prepay-subnav">
+      <div class="prepay-subtabs" role="tablist">
+        <button type="button" :class="{active: prepayView === 'list'}" @click="prepayView = 'list'">{{ t('Prepayments list') }} ({{ prepayTotal }})</button>
+        <button v-if="permits('pay')" type="button" :class="{active: prepayView === 'record'}" @click="openNewPrepayment">{{ t('Record prepayment') }}</button>
+        <button v-if="prepayView === 'edit' && editingPrepayId" type="button" class="active">{{ t('Edit prepayment') }}</button>
+        <button v-if="prepayView === 'apply' && applyTarget" type="button" class="active">{{ t('Apply prepayment') }} · {{ applyTarget.number }}</button>
+        <button v-if="prepayView === 'refund' && refundTarget" type="button" class="active">{{ t('Refund prepayment') }} · {{ refundTarget.number }}</button>
+      </div>
+      <button v-if="prepayView !== 'list'" type="button" class="secondary" @click="resetPrepayForm(true); applyTarget = null; refundTarget = null">‹ {{ t('Back to list') }}</button>
+    </div>
+
+    <form v-if="(prepayView === 'record' || prepayView === 'edit') && permits('pay')" v-validated-form class="panel record-form" @submit.prevent="createPrepayment">
+      <h2>{{ prepayView === 'edit' ? t('Edit prepayment') : t('Record supplier prepayment') }}</h2>
+      <EntityAutocomplete
+        data-field="purchase_order_id"
+        :label="t('Purchase order') + ' (' + t('optional') + ')'"
+        :choices="prepayCandidateOrders.map(po => ({ id: po.id, name: `${po.number} · ${po.supplier} (${po.currency || baseCurrency})` }))"
+        :placeholder="t('Search purchase order or leave empty for general advance')"
+        :empty-value="undefined"
+        :model-value="prepayForm.purchase_order_id"
+        @update:model-value="(val: unknown) => onSelectPrepayOrder(val ? Number(val) : undefined)"
+      />
+      <div class="field-wrap"><label>{{ t('Site') }}<select data-field="site_id" v-model="prepayForm.site_id" :disabled="prepayView === 'edit'" required>
         <option v-for="site in workspace.sites.filter(s => s.active && permits('pay', s.id))" :key="site.id" :value="site.id">{{ site.name }}</option>
       </select></label><FieldHint :label="t('Site')" required /></div>
-      <EntityAutocomplete data-field="supplier_id" :label="t('Supplier')" lookup="suppliers" :choices="Array.from(supplierOptions).map(([key, supplier]) => ({ id: Number(key), name: String(supplier) }))" :placeholder="t('Select supplier')" :empty-value="undefined" required v-model="prepayForm.supplier_id" />
-      <DateInput data-field="posting_date" :label="t('Posting date')" v-model="prepayForm.posting_date" type="date" required />
+      <EntityAutocomplete data-field="supplier_id" :label="t('Supplier')" lookup="suppliers" :choices="Array.from(supplierOptions).map(([key, supplier]) => ({ id: Number(key), name: String(supplier) }))" :placeholder="t('Select supplier')" :empty-value="undefined" :disabled="prepayView === 'edit'" required v-model="prepayForm.supplier_id" />
+      <p v-if="supplierOpenPrepayments.length" class="alert">
+        {{ t('Open prepayments already exist for this supplier') }}:
+        <span v-for="(op, idx) in supplierOpenPrepayments" :key="op.id">{{ idx > 0 ? ', ' : '' }}{{ op.number }} ({{ op.remaining_transaction_amount }} {{ op.currency }}{{ op.purchase_order_number ? ' · ' + op.purchase_order_number : '' }})</span>
+      </p>
+      <DateInput data-field="posting_date" :label="t('Posting date')" v-model="prepayForm.posting_date" :disabled="prepayView === 'edit'" type="date" required />
       <div class="field-wrap"><label>{{ t('Reference') }}<input data-field="reference" :placeholder="t('e.g., ADV-001')" v-model="prepayForm.reference" required maxlength="100"></label><FieldHint :label="t('Reference')" required /></div>
-      <div class="field-wrap"><label>{{ t('Currency') }}<input data-field="currency" v-model.trim="prepayForm.currency" maxlength="3" pattern="[A-Za-z]{3}" placeholder="AED" required></label><FieldHint :label="t('Currency')" required /></div>
-      <div v-if="prepayForm.currency && prepayForm.currency.toUpperCase() !== 'AED'" class="field-wrap"><label>{{ t('Exchange rate') }}<input data-field="exchange_rate" placeholder="3.67250000" v-model="prepayForm.exchange_rate" inputmode="decimal" required></label><FieldHint :label="t('Exchange rate')" required /></div>
-      <div class="field-wrap"><label>{{ t('Amount') }}<input data-field="amount" :placeholder="t('e.g., 125.50')" v-model="prepayForm.amount" inputmode="decimal" required></label><FieldHint :label="t('Amount')" required /></div>
+      <p v-if="duplicatePrepayRef" class="alert">{{ t('A prepayment with this reference already exists for this supplier.') }}</p>
+      <div class="field-wrap"><label>{{ t('Currency') }}<input data-field="currency" v-model.trim="prepayForm.currency" :disabled="prepayView === 'edit'" maxlength="3" pattern="[A-Za-z]{3}" :placeholder="baseCurrency" required></label><FieldHint :label="t('Currency')" required /></div>
+      <div v-if="prepayForm.currency && prepayForm.currency.toUpperCase() !== baseCurrency" class="field-wrap"><label>{{ t('Exchange rate') }}<input data-field="exchange_rate" placeholder="3.67250000" v-model="prepayForm.exchange_rate" :disabled="prepayView === 'edit'" inputmode="decimal" required></label><FieldHint :label="t('Exchange rate')" required /></div>
+      <div class="field-wrap"><label>{{ t('Amount') }}<input data-field="amount" :placeholder="t('e.g., 125.50')" v-model="prepayForm.amount" :disabled="prepayView === 'edit'" inputmode="decimal" required></label><FieldHint :label="t('Amount')" required /></div>
       <div class="field-wrap"><label>{{ t('Reason') }}<input data-field="reason" :placeholder="t('Explain the reason')" v-model="prepayForm.reason" maxlength="1000"></label><FieldHint :label="t('Reason')" /></div>
-      <button class="primary" :disabled="busy">{{ t('Save') }}</button>
+      <div class="actions">
+        <button class="primary" :disabled="busy || duplicatePrepayRef">{{ prepayView === 'edit' ? t('Update') : t('Save') }}</button>
+        <button type="button" class="secondary" :disabled="busy" @click="resetPrepayForm(true)">{{ t('Cancel') }}</button>
+      </div>
     </form>
-    <section class="panel table-panel">
-      <table v-if="prepayments.length">
-        <thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Reference') }}</th><th>{{ t('Supplier') }}</th><th>{{ t('Site') }}</th><th>{{ t('Currency') }}</th><th>{{ t('Exchange rate') }}</th><th>{{ t('Amount') }}</th><th>{{ t('Remaining') }}</th><th>{{ t('Base amount (AED)') }}</th><th>{{ t('Actions') }}</th></tr></thead>
+
+    <section v-else-if="prepayView === 'list'" class="panel table-panel">
+      <TableToolbar
+        :page="prepayPage"
+        :size="prepayPageSize"
+        :count="prepayTotal"
+        :query="prepayQuery"
+        @search="val => { prepayQuery = val; prepayPage = 1; run(loadPrepayments) }"
+        @page="p => { prepayPage = p; run(loadPrepayments) }"
+        @size="s => { prepayPageSize = s; prepayPage = 1; run(loadPrepayments) }"
+      >
+        <label>{{ t('Status') }}
+          <select v-model="prepayStatusFilter" @change="prepayPage = 1; run(loadPrepayments)">
+            <option value="all">{{ t('all') }}</option>
+            <option value="open">{{ t('Open') }}</option>
+            <option value="applied">{{ t('Applied') }}</option>
+            <option value="reversed">{{ t('Reversed') }}</option>
+          </select>
+        </label>
+      </TableToolbar>
+      <table v-if="prepayments.length" class="prepay-compact-table">
+        <thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Purchase order') }}</th><th>{{ t('Reference') }}</th><th>{{ t('Supplier') }}</th><th>{{ t('Site') }}</th><th>{{ t('Status') }}</th><th>{{ t('Currency') }}</th><th>{{ t('Amount') }}</th><th>{{ t('Remaining') }}</th><th>{{ t('Base amount') }} ({{ baseCurrency }})</th><th>{{ t('Actions') }}</th></tr></thead>
         <tbody><tr v-for="item in prepayments" :key="item.id">
-          <td>{{ item.number }}</td><td>{{ item.reference }}</td><td>{{ item.supplier }}</td><td>{{ siteName(item.site_id) }}</td>
-          <td>{{ item.currency }}</td><td>{{ item.exchange_rate }}</td><td>{{ item.transaction_amount }}</td><td>{{ item.remaining_transaction_amount }}</td><td>{{ item.remaining_amount }} AED</td>
-          <td><button v-if="permits('pay', item.site_id) && Number(item.remaining_transaction_amount) > 0" class="secondary" :disabled="busy" @click="startApplyPrepayment(item)">{{ t('Apply prepayment') }}</button></td>
+          <td>{{ item.number }}</td><td>{{ item.purchase_order_number || '—' }}</td><td>{{ item.reference }}</td><td>{{ item.supplier }}</td><td>{{ siteName(item.site_id) }}</td>
+          <td><span class="badge">{{ t(item.status) }}</span></td>
+          <td>{{ item.currency }}</td><td>{{ item.transaction_amount }}</td><td>{{ item.remaining_transaction_amount }}</td><td>{{ item.remaining_amount }} {{ baseCurrency }}</td>
+          <td>
+            <div class="table-actions-inline">
+              <button v-if="permits('pay', item.site_id) && item.status === 'open' && Number(item.remaining_transaction_amount) > 0" class="primary" :disabled="busy" @click="run(() => startApplyPrepayment(item))">{{ t('Apply') }}</button>
+              <button v-if="permits('pay', item.site_id) && item.status === 'open' && Number(item.remaining_transaction_amount) > 0" class="secondary" :disabled="busy" @click="startRefundPrepayment(item)">{{ t('Refund') }}</button>
+              <button v-if="permits('pay', item.site_id) && item.status === 'open' && Number(item.remaining_transaction_amount) === Number(item.transaction_amount)" class="secondary" :disabled="busy" @click="startEditPrepayment(item)">{{ t('Edit') }}</button>
+              <button v-if="permits('pay', item.site_id) && item.status === 'open' && Number(item.remaining_transaction_amount) === Number(item.transaction_amount)" class="secondary" :disabled="busy" @click="reversePrepayment(item)">{{ t('Void') }}</button>
+            </div>
+          </td>
         </tr></tbody>
       </table>
       <p v-else class="empty muted">{{ t('No supplier prepayments.') }}</p>
     </section>
-    <form v-if="applyTarget" v-validated-form class="panel record-form" @submit.prevent="submitApplyPrepayment">
+
+    <form v-else-if="prepayView === 'apply' && applyTarget" v-validated-form class="panel record-form" @submit.prevent="submitApplyPrepayment">
       <h2>{{ t('Apply prepayment') }} · {{ applyTarget.number }} ({{ applyTarget.remaining_transaction_amount }} {{ applyTarget.currency }})</h2>
       <DateInput data-field="applyDate" :label="t('Posting date')" v-model="applyDate" type="date" required />
-      <div class="field-wrap" v-for="inv in rows.filter(r => r.status === 'posted' && r.supplier_id === applyTarget!.supplier_id && r.site_id === applyTarget!.site_id && (r.currency || 'AED') === applyTarget!.currency)" :key="inv.id">
-        <label>{{ inv.number }} · {{ inv.supplier_number }} ({{ inv.currency || 'AED' }})
-          <input :placeholder="t('e.g., 125.50')" v-model="applyAllocations[inv.id]" inputmode="decimal">
-        </label><FieldHint :label="inv.number" />
+      <template v-if="applyCandidateInvoices.length">
+        <div class="field-wrap" v-for="inv in applyCandidateInvoices" :key="inv.id">
+          <label>{{ inv.number }} · {{ inv.supplier_number }} ({{ inv.currency || baseCurrency }} · {{ t('Open balance') }}: {{ inv.balance }})
+            <input :placeholder="t('e.g., 125.50')" v-model="applyAllocations[inv.id]" inputmode="decimal">
+          </label><FieldHint :label="inv.number" />
+        </div>
+      </template>
+      <div v-else class="alert">
+        <p>{{ t('No posted supplier invoices.') }} ({{ applyTarget.supplier }} · {{ applyTarget.currency }})</p>
+        <p v-if="applyDraftInvoices.length">
+          {{ t('Draft invoices exist for this supplier — match and post them in Supplier invoices first:') }}
+          <strong>{{ applyDraftInvoices.map(r => r.number).join(', ') }}</strong>
+        </p>
       </div>
       <div class="actions">
-        <button class="primary" :disabled="busy">{{ t('Post settlement') }}</button>
-        <button type="button" class="secondary" @click="applyTarget = null">{{ t('Cancel') }}</button>
+        <button class="primary" :disabled="busy || !Object.values(applyAllocations).some(v => Number(v) > 0)">{{ t('Post settlement') }}</button>
+        <button type="button" class="secondary" @click="applyTarget = null; prepayView = 'list'">{{ t('Cancel') }}</button>
+      </div>
+    </form>
+
+    <form v-else-if="prepayView === 'refund' && refundTarget" v-validated-form class="panel record-form" @submit.prevent="submitRefundPrepayment">
+      <h2>{{ t('Refund prepayment') }} · {{ refundTarget.number }} ({{ refundTarget.remaining_transaction_amount }} {{ refundTarget.currency }})</h2>
+      <p class="muted">{{ refundTarget.supplier }} · {{ siteName(refundTarget.site_id) }}</p>
+      <DateInput data-field="posting_date" :label="t('Posting date')" v-model="refundForm.posting_date" type="date" required />
+      <div v-if="bankAccounts.length" class="field-wrap">
+        <label>{{ t('Bank / cash account') }}
+          <select data-field="bank_account_id" v-model="refundForm.bank_account_id">
+            <option v-for="acc in bankAccounts" :key="acc.id" :value="acc.id">{{ acc.code }} · {{ acc.name }}</option>
+          </select>
+        </label>
+        <FieldHint :label="t('Bank / cash account')" />
+      </div>
+      <div v-if="refundTarget.currency.toUpperCase() !== baseCurrency" class="field-wrap">
+        <label>{{ t('Exchange rate') }}<input data-field="exchange_rate" v-model="refundForm.exchange_rate" inputmode="decimal" required></label>
+        <FieldHint :label="t('Exchange rate')" required />
+      </div>
+      <div class="field-wrap">
+        <label>{{ t('Refund amount') }} ({{ refundTarget.currency }})<input data-field="amount" v-model="refundForm.amount" inputmode="decimal" required></label>
+        <FieldHint :label="t('Refund amount')" required />
+      </div>
+      <div class="field-wrap">
+        <label>{{ t('Reference') }}<input data-field="reference" v-model="refundForm.reference" maxlength="100" required></label>
+        <FieldHint :label="t('Reference')" required />
+      </div>
+      <div class="field-wrap">
+        <label>{{ t('Reason') }}<input data-field="reason" v-model="refundForm.reason" maxlength="1000" :placeholder="t('Explain the reason')"></label>
+        <FieldHint :label="t('Reason')" />
+      </div>
+      <div class="actions">
+        <button class="primary" :disabled="busy || !(Number(refundForm.amount) > 0)">{{ t('Post refund') }}</button>
+        <button type="button" class="secondary" @click="refundTarget = null; prepayView = 'list'">{{ t('Cancel') }}</button>
       </div>
     </form>
   </template>
@@ -379,7 +672,7 @@ import DateInput from './DateInput.vue'
         </div>
       </form>
       <template v-if="preview">
-        <p>{{ t('Matched amount') }} · {{ preview.total }} AED</p>
+        <p>{{ t('Matched amount') }} · {{ preview.total }} {{ activeCurrency }}</p>
         <p v-for="code in preview.issues" :key="code" class="alert">{{ issue(code) }}</p>
         <ul><li v-for="row in preview.items" :key="row.movement_id">{{ row.receipt }} · #{{ row.movement_id }} · {{ t('PO price') }} {{ row.expected_price }}
           · {{ t('Unit price') }} {{ row.unit_price }} · {{ t('Available') }} {{ row.available }} · {{ row.amount }} AED
@@ -388,7 +681,7 @@ import DateInput from './DateInput.vue'
     </section>
     <section v-else-if="current" class="panel record-form approval-section">
       <h2>{{ t('Supplier settlements') }}</h2>
-      <p>{{ t('Open balance') }} · {{ current.balance }} AED ({{ current.currency || 'AED' }}) · {{ t('Posting date') }} · {{ current.posting_date }}
+      <p>{{ t('Open balance') }} · {{ current.balance }} {{ baseCurrency }}<template v-if="current.currency && current.currency !== baseCurrency"> ({{ current.currency }})</template> · {{ t('Posting date') }} · {{ current.posting_date }}
         · <RouterLink :to="{path: '/accounting/journals', query: {entry: current.entry_id}}">JE-{{ current.entry_id }}</RouterLink></p>
       <ul><li v-for="line in current.match" :key="line.movement_id">{{ line.receipt }} · #{{ line.movement_id }}
         · {{ line.quantity }} × {{ line.unit_price }} · {{ line.amount }} AED</li></ul>

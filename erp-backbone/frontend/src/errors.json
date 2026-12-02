@@ -1,7 +1,7 @@
 {
   "ap_balance_conflict": "Payment exceeds the outstanding invoice balance.",
   "ap_before_invoice": "The posting date is before the invoice date.",
-  "ap_before_source": "The posting date is before a source entry.",
+  "ap_before_source": "Posting date cannot be earlier than the original supplier prepayment date.",
   "ap_billed_correction": "Use a supplier return to remove invoiced stock.",
   "ap_credit_unavailable": "This return has no uncredited amount for this invoice.",
   "ap_due_before_invoice": "Due date must be on or after invoice date.",
@@ -81,7 +81,7 @@
   "duplicate_tag": "This name or tag already exists.",
   "extension_exists": "An extension already exists for this delegation.",
   "finance_account_structure_locked": "This account structure is locked.",
-  "finance_account_unavailable": "The posting account is unavailable.",
+  "finance_account_unavailable": "No active bank or cash account is available for posting.",
   "finance_accrual_insufficient": "The original receipt does not have enough open GRNI.",
   "finance_already_active": "Accounting is already activated.",
   "finance_before_cutoff": "Use a posting date on or after cutover and the source date.",
@@ -215,5 +215,11 @@
   "site_inactive": "Site is inactive.",
   "supplier_unavailable": "Choose an active supplier.",
   "use_cost_center_setup": "Create site cost centers in Cost centers and budgets.",
-  "warehouse_has_open_records": "Warehouse holds stock or has draft receipts."
+  "warehouse_has_open_records": "Warehouse holds stock or has draft receipts.",
+  "ap_prepayment_already_reversed": "This supplier prepayment has already been reversed.",
+  "ap_prepayment_locked": "This supplier prepayment already has invoice applications or refunds and cannot be edited or voided.",
+  "ap_prepayment_insufficient": "The refund or allocation amount exceeds the remaining unapplied prepayment balance.",
+  "ap_duplicate_prepayment": "A prepayment with this reference already exists for this supplier.",
+  "ap_duplicate_prepayment_refund": "A refund with this reference already exists for this prepayment.",
+  "ap_amount_too_small": "Amount must be greater than zero."
 }

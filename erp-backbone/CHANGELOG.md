@@ -1,5 +1,15 @@
 # Changelog
 
+## [v2.19.2] - 2026-12-02
+
+### Added
+- **Partial & Full Supplier Prepayment Refunds (`accounting`, `PayablesPage.vue`):** Added `SupplierPrepaymentRefund` model (`0021_supplierprepaymentrefund`) and `POST /api/ap/prepayments/<int:pk>/refund` supporting partial or full foreign-currency refunds, selectable bank/cash asset accounts (`bank_account_id`), and automatic IAS 21 realized FX gain/loss posting (`FX-REALIZED`) when refund exchange rates differ from historical prepayment rates.
+- **Prepayment Metadata Editing & Void Reversal (`accounting`, `PayablesPage.vue`):** Added `PATCH /api/ap/prepayments/<int:pk>` (`edit_prepayment`), `POST /api/ap/prepayments/<int:pk>/reverse` (`reverse_prepayment`), and optional `purchase_order_id` linkage (`0020_supplierprepayment_po_and_reversal`).
+- **Prepayment Validation Error Messages & i18n (`errors.json`, `locales/*.json`):** Added explicit localized error translations across all 9 locales (2075 synchronized keys) for prepayment date, lock, duplicate reference, and balance validations.
+
+### Fixed
+- **Zero-Orphan Base Residual on Fully Settled/Refunded Prepayments:** Clamped `remaining_amount` in `serialize_prepayment` to `0.00` once `remaining_transaction_amount <= 0` so multi-rate applications and refunds leave zero residual base balance.
+
 ## [v2.19.1] - 2026-12-02
 
 ### Fixed

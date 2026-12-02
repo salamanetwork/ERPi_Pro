@@ -649,10 +649,68 @@ label.sop-step input[type=checkbox] {width:auto;flex:none;margin-block-start:0.2
 .actions > label > input[type=checkbox], label.check > input[type=checkbox] { width: auto; flex: none; margin: 0; }
 form > button[type=submit], form > button.primary, .record-form > button { justify-self: start; width: auto; }
 
-/* Sticky footer across all page lengths */
+/* Fixed persistent footer & future bottom shelf dock */
 .app-footer {
-  position: sticky;
+  position: fixed;
+  inset-inline: 0;
   bottom: 0;
-  z-index: 20;
-  margin-top: auto;
+  z-index: 45;
+  background: var(--surface);
+  border-block-start: 1px solid var(--border);
+  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.14);
+}
+.main-content {
+  padding-block-end: clamp(64px, 8dvh, 96px);
+}
+
+/* Compact table action buttons & clean sub-views */
+.table-actions-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.table-actions-inline button {
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  line-height: 1.25;
+  min-height: 28px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.prepay-compact-table th,
+.prepay-compact-table td {
+  padding: 8px 10px;
+  font-size: 0.85rem;
+  vertical-align: middle;
+}
+.prepay-subnav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-block-end: 12px;
+}
+.prepay-subtabs {
+  display: inline-flex;
+  gap: 6px;
+  background: var(--surface);
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.prepay-subtabs button {
+  padding: 6px 12px;
+  font-size: 0.84rem;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted, #94a3b8);
+  cursor: pointer;
+}
+.prepay-subtabs button.active {
+  background: var(--primary, #7dd3fc);
+  color: #0f172a;
+  font-weight: 600;
 }

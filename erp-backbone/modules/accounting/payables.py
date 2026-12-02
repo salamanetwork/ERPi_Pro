@@ -71,20 +71,28 @@ def pending_reversals(reversals):
 
 
 def match_preview(order, entries, posting_day=None, *, lock=False):
-    ids = [item["movement_id"] for item in entries]
-    query = Movement.objects.filter(pk__in=ids, kind="receipt", receipt__order=order,
+    ids = [item.get("movement_id") for item in entries if item.get("movement_id")]
+    query = Movement.objects.filter(kind="receipt", receipt__order=order,
                                     receipt__status="confirmed").select_related("receipt").order_by("pk")
+    if ids:
+        query = query.filter(pk__in=ids)
     if lock:
         query = query.select_for_update(of=("self",))
     moves = {row.pk: row for row in query}
+    moves_by_line = {}
+    for row in moves.values():
+        line_key = row.facts.get("po_line_id") or row.item_id
+        if line_key and line_key not in moves_by_line:
+            moves_by_line[line_key] = row
     balances = Accrual.objects.filter(receipt_movement_id__in=moves).select_related("entry", "account").order_by("pk")
     if lock:
         balances = balances.select_for_update(of=("self",))
     accruals = {row.receipt_movement_id: row for row in balances}
     result = []
     for item in entries:
-        key = item["movement_id"]
-        move, accrual = moves.get(key), accruals.get(key)
+        key = item.get("movement_id")
+        move = moves.get(key) if key else moves_by_line.get(item.get("po_line_id") or item.get("item_id"))
+        accrual = accruals.get(move.pk) if move else None
         output = {**item, "issues": [], "amount": "0.00"}
         result.append((output, accrual))
         risks = output["issues"]

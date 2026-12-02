@@ -445,6 +445,7 @@ class FxRevaluationLine(models.Model):
 class SupplierPrepayment(models.Model):
     supplier = models.ForeignKey("purchasing.Supplier", on_delete=models.PROTECT)
     site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT)
+    purchase_order = models.ForeignKey("purchasing.PurchaseOrder", null=True, blank=True, on_delete=models.PROTECT, related_name="supplier_prepayments")
     reference = models.CharField(max_length=100)
     reason = models.CharField(max_length=1000, blank=True)
     currency = models.CharField(max_length=3, default="AED")
@@ -452,6 +453,7 @@ class SupplierPrepayment(models.Model):
     transaction_amount = models.DecimalField(max_digits=26, decimal_places=2, default=0)
     amount = models.DecimalField(max_digits=26, decimal_places=2)
     entry = models.OneToOneField(Entry, on_delete=models.PROTECT, related_name="supplier_prepayment")
+    reversed_entry = models.OneToOneField(Entry, null=True, blank=True, on_delete=models.PROTECT, related_name="reversed_supplier_prepayment")
 
     @property
     def document_number(self):
@@ -460,6 +462,25 @@ class SupplierPrepayment(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["supplier", "reference"],
                                                 name="ap_supplier_prepayment_reference")]
+
+
+class SupplierPrepaymentRefund(models.Model):
+    prepayment = models.ForeignKey(SupplierPrepayment, on_delete=models.CASCADE, related_name="refunds")
+    bank_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="prepayment_refunds")
+    reference = models.CharField(max_length=100)
+    reason = models.CharField(max_length=1000, blank=True)
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
+    transaction_amount = models.DecimalField(max_digits=26, decimal_places=2)
+    amount = models.DecimalField(max_digits=26, decimal_places=2)
+    entry = models.OneToOneField(Entry, on_delete=models.PROTECT, related_name="supplier_prepayment_refund")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["prepayment", "reference"],
+                name="ap_supplier_prepayment_refund_reference",
+            )
+        ]
 
 
 class SupplierPrepaymentApplication(models.Model):

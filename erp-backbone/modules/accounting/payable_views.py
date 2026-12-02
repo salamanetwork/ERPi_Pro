@@ -4,7 +4,8 @@ from decimal import Decimal
 from unicodedata import normalize
 
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import F, Q
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 
 from backbone.access import audit, visible
@@ -15,7 +16,8 @@ from purchasing.models import PurchaseOrder
 from purchasing.money import check_total, decimal_value
 from .models import (
     Account, Accrual, InvoiceMatch, SettlementAllocation, SupplierInvoice,
-    SupplierPrepayment, SupplierPrepaymentApplication, SupplierSettlement,
+    SupplierPrepayment, SupplierPrepaymentApplication,
+    SupplierPrepaymentRefund, SupplierSettlement,
 )
 from .payables import prorate, ZERO, control, exposure, match_preview, parse_lines, posting_drafts, posting_period, posting_reviewers, transaction_exposure
 from .services import convert_to_base, ledger_lock, posted_entry, resolve_rate
@@ -58,6 +60,11 @@ def serialize(row, detail=False):
               "declared_total": str(row.declared_total),
               "posting_date": row.entry.date.isoformat() if row.entry_id else None, "entry_id": row.entry_id,
               "reversal_entry_id": row.reversal_entry_id}
+    if row.status == "posted":
+        _, _, open_bal = exposure(row)
+        result["balance"] = str(open_bal)
+    elif row.status == "reversed":
+        result["balance"] = str(ZERO)
     if detail:
         paid, credited, balance = exposure(row)
         if row.status == "reversed":
@@ -173,10 +180,14 @@ def draft(row, data):
 def orders(request):
     user = request.user
     require_ap(user)
-    rows = visible(PurchaseOrder.objects.filter(status="issued",
-                   receipt__status="confirmed").distinct(), user, "ap.view").order_by("-id")
+    qs = PurchaseOrder.objects.exclude(status__in=["draft", "cancelled", "void"])
+    if request.GET.get("require_receipt") == "1":
+        qs = qs.filter(receipt__status="confirmed")
+    rows = visible(qs.distinct(), user, "ap.view").order_by("-id")
     return {"items": [{"id": row.pk, "number": row.number,
-                       "supplier": row.snapshot["supplier"]["name"], "site_id": row.site_id} for row in rows]}
+                       "supplier": row.snapshot["supplier"]["name"], "supplier_id": row.supplier_id, "site_id": row.site_id,
+                       "currency": getattr(row, "currency", None) or row.snapshot.get("currency") or "AED",
+                       "exchange_rate": str(getattr(row, "exchange_rate", "1.00000000") or "1.00000000")} for row in rows]}
 
 
 @never_cache
@@ -605,25 +616,52 @@ def serialize_prepayment(row):
     from django.db.models import Sum
     applied_tx = row.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
     applied_base = row.applications.aggregate(v=Sum("amount"))["v"] or ZERO
+    refunded_tx = row.refunds.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+    refunded_base = row.refunds.aggregate(v=Sum("amount"))["v"] or ZERO
+    is_reversed = bool(row.reversed_entry_id)
+    rem_tx = ZERO if is_reversed else (row.transaction_amount - applied_tx - refunded_tx)
+    rem_base = ZERO if (is_reversed or rem_tx <= ZERO) else (row.amount - applied_base - refunded_base)
+    status_val = "reversed" if is_reversed else ("applied" if rem_tx <= ZERO else "open")
     return {
         "id": row.pk,
         "number": row.document_number,
         "supplier_id": row.supplier_id,
         "supplier": row.supplier.name,
         "site_id": row.site_id,
+        "purchase_order_id": row.purchase_order_id,
+        "purchase_order_number": row.purchase_order.number if row.purchase_order_id else None,
         "reference": row.reference,
         "reason": row.reason,
+        "status": status_val,
         "currency": row.currency,
         "exchange_rate": str(row.exchange_rate),
         "transaction_amount": str(row.transaction_amount),
         "amount": str(row.amount),
         "applied_transaction_amount": str(applied_tx),
         "applied_amount": str(applied_base),
-        "remaining_transaction_amount": str(row.transaction_amount - applied_tx),
-        "remaining_amount": str(row.amount - applied_base),
+        "refunded_transaction_amount": str(refunded_tx),
+        "refunded_amount": str(refunded_base),
+        "remaining_transaction_amount": str(rem_tx),
+        "remaining_amount": str(rem_base),
         "posting_date": row.entry.date.isoformat() if row.entry_id else None,
         "entry_id": row.entry_id,
+        "reversed_entry_id": row.reversed_entry_id,
     }
+
+
+def _resolve_prepay_po(po_raw, supplier_id, site_id, currency):
+    if po_raw in (None, "", 0, "0"):
+        return None
+    po_id = identifier(po_raw, "order")
+    po = PurchaseOrder.objects.filter(pk=po_id).first()
+    if po is None:
+        raise Problem("invalid_order")
+    if po.supplier_id != supplier_id or po.site_id != site_id:
+        raise Problem("ap_order_mismatch", 409)
+    po_cur = (getattr(po, "currency", None) or po.snapshot.get("currency") or "AED").upper()
+    if po_cur != currency:
+        raise Problem("ap_currency_mismatch", 409)
+    return po
 
 
 @never_cache
@@ -632,12 +670,49 @@ def prepayments(request):
     user = request.user
     require_ap(user)
     if request.method == "GET":
-        rows = visible(
-            SupplierPrepayment.objects.select_related("supplier", "entry").order_by("-id"),
+        from django.db.models import Q, Sum, Value, DecimalField
+        from django.db.models.functions import Coalesce
+        qs = visible(
+            SupplierPrepayment.objects.select_related("supplier", "entry", "purchase_order").annotate(
+                settled_tx=(Coalesce(Sum("applications__transaction_amount"), Value(ZERO, output_field=DecimalField(max_digits=26, decimal_places=2))) + Coalesce(Sum("refunds__transaction_amount"), Value(ZERO, output_field=DecimalField(max_digits=26, decimal_places=2))))
+            ).order_by("-id"),
             user,
             "ap.view",
         )
-        return {"items": [serialize_prepayment(row) for row in rows]}
+        q = (request.GET.get("q") or "").strip()
+        if q:
+            q_filter = (
+                Q(reference__icontains=q)
+                | Q(reason__icontains=q)
+                | Q(supplier__name__icontains=q)
+                | Q(purchase_order__number__icontains=q)
+            )
+            digits = "".join(ch for ch in q if ch.isdigit())
+            if digits:
+                q_filter |= Q(pk=int(digits))
+            qs = qs.filter(q_filter)
+        st = (request.GET.get("status") or "all").strip().lower()
+        if st == "open":
+            qs = qs.filter(reversed_entry__isnull=True, settled_tx__lt=F("transaction_amount"))
+        elif st == "applied":
+            qs = qs.filter(reversed_entry__isnull=True, settled_tx__gte=F("transaction_amount"))
+        elif st == "reversed":
+            qs = qs.filter(reversed_entry__isnull=False)
+        try:
+            page = max(1, int(request.GET.get("page") or 1))
+        except ValueError:
+            page = 1
+        try:
+            page_size = min(100, max(5, int(request.GET.get("page_size") or 25)))
+        except ValueError:
+            page_size = 25
+        total = qs.count()
+        pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, pages)
+        offset = (page - 1) * page_size
+        items = [serialize_prepayment(row) for row in qs[offset:offset + page_size]]
+        return {"items": items, "total": total, "page": page, "page_size": page_size, "pages": pages}
+
     data = body(request)
     site_id = identifier(data.get("site_id"), "site")
     require_ap(user, "pay", site_id)
@@ -659,9 +734,12 @@ def prepayments(request):
         if supplier is None:
             raise Problem("invalid_supplier")
         active_supplier(supplier.pk)
+        if SupplierPrepayment.objects.filter(supplier_id=supplier.pk, reference__iexact=reference).exists():
+            raise Problem("ap_duplicate_prepayment", 409)
         ledger = ledger_lock()
         period = posting_period(ledger, day)
         code = (string(data, "currency", 3) if "currency" in data else (ledger.currency or "AED")).upper()
+        po = _resolve_prepay_po(data.get("purchase_order_id"), supplier.pk, site_id, code)
         if code == ledger.currency:
             rate = Decimal("1.00000000")
             base_amount = tx_amount
@@ -683,11 +761,12 @@ def prepayments(request):
         if bank is None:
             raise Problem("finance_account_unavailable", 409)
         prepay_acct = control(ledger, "AP-PREPAY", "asset")
+        memo = f"Supplier prepayment {reference}" + (f" ({po.number})" if po else "")
         try:
             with transaction.atomic():
                 entry = posted_entry(
                     ledger, period, day, user.get_username(),
-                    f"Supplier prepayment {reference}",
+                    memo,
                     "ap_prepay",
                     [
                         (prepay_acct, base_amount, site_id, None, tx_signed),
@@ -699,6 +778,7 @@ def prepayments(request):
                 row = SupplierPrepayment.objects.create(
                     supplier=supplier,
                     site_id=site_id,
+                    purchase_order=po,
                     reference=reference,
                     reason=reason,
                     currency=code,
@@ -715,6 +795,199 @@ def prepayments(request):
         return serialize_prepayment(row)
 
     return once(request, "ap.prepayment", data, commit)
+
+
+@never_cache
+@endpoint("PATCH", module="supplier_invoices")
+def edit_prepayment(request, pk):
+    user = request.user
+    prepay = visible(SupplierPrepayment.objects.all(), user, "ap.view").filter(pk=pk).first()
+    if prepay is None:
+        raise Problem("not_found", 404)
+    require_ap(user, "pay", prepay.site_id)
+    data = body(request)
+    reference = string(data, "reference", 100) if "reference" in data else prepay.reference
+    reason = string(data, "reason", 1000, required=False) if "reason" in data else prepay.reason
+    with transaction.atomic():
+        deposit = SupplierPrepayment.objects.select_for_update().filter(pk=pk).first()
+        if deposit.reversed_entry_id:
+            raise Problem("ap_prepayment_already_reversed", 409)
+        if deposit.reversed_entry_id or deposit.applications.exists() or deposit.refunds.exists():
+            raise Problem("ap_prepayment_locked", 409)
+        if reference.lower() != deposit.reference.lower() and SupplierPrepayment.objects.filter(
+            supplier_id=deposit.supplier_id, reference__iexact=reference
+        ).exclude(pk=deposit.pk).exists():
+            raise Problem("ap_duplicate_prepayment", 409)
+        if "purchase_order_id" in data:
+            po = _resolve_prepay_po(data.get("purchase_order_id"), deposit.supplier_id, deposit.site_id, deposit.currency)
+            deposit.purchase_order = po
+        deposit.reference = reference
+        deposit.reason = reason
+        deposit.save(update_fields=["reference", "reason", "purchase_order"])
+        audit(user, "ap.prepayment.edit", f"{deposit.document_number} / {deposit.reference}")
+        return serialize_prepayment(deposit)
+
+
+@never_cache
+@endpoint("POST", module="supplier_invoices")
+def reverse_prepayment(request, pk):
+    user = request.user
+    prepay = visible(SupplierPrepayment.objects.all(), user, "ap.view").filter(pk=pk).first()
+    if prepay is None:
+        raise Problem("not_found", 404)
+    require_ap(user, "pay", prepay.site_id)
+    data = body(request) if request.body else {}
+    day = day_field(data, "posting_date") if data.get("posting_date") else timezone.localdate()
+    reason = string(data, "reason", 1000, required=False) or "Void / reverse unused prepayment"
+
+    def commit():
+        deposit = SupplierPrepayment.objects.select_for_update().filter(pk=pk).first()
+        if deposit.reversed_entry_id:
+            raise Problem("ap_prepayment_already_reversed", 409)
+        if deposit.applications.exists() or deposit.refunds.exists():
+            raise Problem("ap_prepayment_locked", 409)
+        ledger = ledger_lock()
+        period = posting_period(ledger, day)
+        if day < deposit.entry.date:
+            raise Problem("ap_before_source", 409)
+        bank = Account.objects.filter(
+            ledger=ledger, code="1100", kind="asset", detail=True, active=True, control=False
+        ).first()
+        if bank is None:
+            raise Problem("finance_account_unavailable", 409)
+        prepay_acct = control(ledger, "AP-PREPAY", "asset")
+        is_fx = deposit.currency != ledger.currency
+        tx_signed = deposit.transaction_amount if is_fx else ZERO
+        with transaction.atomic():
+            rev_entry = posted_entry(
+                ledger, period, day, user.get_username(),
+                f"Reverse prepayment {deposit.document_number} ({deposit.reference}): {reason}",
+                "ap_prepay_void",
+                [
+                    (bank, deposit.amount, deposit.site_id, None, tx_signed),
+                    (prepay_acct, -deposit.amount, deposit.site_id, None, -tx_signed),
+                ],
+                currency=deposit.currency,
+                exchange_rate=deposit.exchange_rate,
+            )
+            deposit.reversed_entry = rev_entry
+            if reason and not deposit.reason:
+                deposit.reason = reason
+            deposit.save(update_fields=["reversed_entry", "reason"])
+        audit(user, "ap.prepayment.reverse", f"{deposit.document_number} / {rev_entry.number}")
+        return serialize_prepayment(deposit)
+
+    return once(request, "ap.prepayment.reverse", {"pk": pk, **data}, commit)
+
+
+
+
+@never_cache
+@endpoint("POST", module="supplier_invoices")
+def refund_prepayment(request, pk):
+    user = request.user
+    prepay = visible(SupplierPrepayment.objects.all(), user, "ap.view").filter(pk=pk).first()
+    if prepay is None:
+        raise Problem("not_found", 404)
+    require_ap(user, "pay", prepay.site_id)
+    data = body(request)
+    day = day_field(data, "posting_date")
+    reference = string(data, "reference", 100)
+    reason = string(data, "reason", 1000, required=False) or ""
+    tx_refund = decimal_value(data.get("amount"), 15, 2, "amount")
+    if tx_refund <= 0:
+        raise Problem("ap_amount_too_small", 409)
+    bank_id = identifier(data.get("bank_account_id"), "bank_account") if data.get("bank_account_id") else None
+
+    def commit():
+        from django.db.models import Sum
+        deposit = SupplierPrepayment.objects.select_for_update().filter(pk=pk).first()
+        if deposit.reversed_entry_id:
+            raise Problem("ap_prepayment_already_reversed", 409)
+        if SupplierPrepaymentRefund.objects.filter(prepayment=deposit, reference__iexact=reference).exists():
+            raise Problem("ap_duplicate_prepayment_refund", 409)
+        ledger = ledger_lock()
+        period = posting_period(ledger, day)
+        if day < deposit.entry.date:
+            raise Problem("ap_before_source", 409)
+
+        applied_tx = deposit.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+        applied_base = deposit.applications.aggregate(v=Sum("amount"))["v"] or ZERO
+        refunded_tx = deposit.refunds.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+        refunded_base = deposit.refunds.aggregate(v=Sum("amount"))["v"] or ZERO
+        rem_tx = deposit.transaction_amount - applied_tx - refunded_tx
+        rem_base = deposit.amount - applied_base - refunded_base
+
+        if rem_tx <= ZERO or tx_refund > rem_tx:
+            raise Problem("ap_prepayment_insufficient", 409)
+
+        if bank_id:
+            bank = Account.objects.filter(
+                ledger=ledger, pk=bank_id, kind="asset", detail=True, active=True, control=False
+            ).first()
+        else:
+            bank = Account.objects.filter(
+                ledger=ledger, code="1100", kind="asset", detail=True, active=True, control=False
+            ).first()
+        if bank is None:
+            raise Problem("finance_account_unavailable", 409)
+
+        is_fx = deposit.currency != ledger.currency
+        if not is_fx:
+            refund_rate = Decimal("1.00000000")
+            bank_base = tx_refund
+            prepay_base = tx_refund
+            tx_signed = ZERO
+        else:
+            if data.get("exchange_rate") is not None:
+                refund_rate = decimal_value(data.get("exchange_rate"), 18, 8, "exchange_rate")
+                if refund_rate <= 0:
+                    raise Problem("invalid_exchange_rate", 400)
+            else:
+                refund_rate = resolve_rate(ledger, deposit.currency, day)
+            bank_base = convert_to_base(tx_refund, refund_rate)
+            prepay_base = rem_base if tx_refund == rem_tx else convert_to_base(tx_refund, deposit.exchange_rate)
+            tx_signed = tx_refund
+
+        prepay_acct = control(ledger, "AP-PREPAY", "asset")
+        entry_lines = [
+            (bank, bank_base, deposit.site_id, None, tx_signed),
+            (prepay_acct, -prepay_base, deposit.site_id, None, -tx_signed),
+        ]
+        fx_diff = prepay_base - bank_base
+        if fx_diff:
+            fx_realized = control(ledger, "FX-REALIZED", "expense")
+            entry_lines.append((fx_realized, fx_diff, deposit.site_id, None, ZERO))
+
+        memo = f"Refund supplier prepayment {deposit.document_number} ({reference})" + (f": {reason}" if reason else "")
+        try:
+            with transaction.atomic():
+                rev_entry = posted_entry(
+                    ledger, period, day, user.get_username(),
+                    memo,
+                    "ap_prepay_refund",
+                    entry_lines,
+                    currency=deposit.currency,
+                    exchange_rate=refund_rate,
+                )
+                SupplierPrepaymentRefund.objects.create(
+                    prepayment=deposit,
+                    bank_account=bank,
+                    reference=reference,
+                    reason=reason,
+                    exchange_rate=refund_rate,
+                    transaction_amount=tx_refund,
+                    amount=bank_base,
+                    entry=rev_entry,
+                )
+        except IntegrityError as failure:
+            if getattr(getattr(failure.__cause__, "diag", None), "constraint_name", None) == "ap_supplier_prepayment_refund_reference":
+                raise Problem("ap_duplicate_prepayment_refund", 409) from None
+            raise
+        audit(user, "ap.prepayment.refund", f"{deposit.document_number} / {rev_entry.number}")
+        return serialize_prepayment(deposit)
+
+    return once(request, "ap.prepayment.refund", {"pk": pk, **data}, commit)
 
 
 @never_cache
@@ -751,7 +1024,8 @@ def apply_prepayment(request, pk):
             raise Problem("ap_before_source", 409)
         is_fx = deposit.currency != ledger.currency
         applied_tx_so_far = deposit.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-        rem_tx_deposit = deposit.transaction_amount - applied_tx_so_far
+        refunded_tx_so_far = deposit.refunds.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+        rem_tx_deposit = deposit.transaction_amount - applied_tx_so_far - refunded_tx_so_far
         allocations = []
         total_tx = ZERO
         total_inv_base = ZERO
