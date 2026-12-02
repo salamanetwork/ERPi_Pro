@@ -34,7 +34,7 @@ const router = createRouter({
     ['/payroll/:section(runs|payslips)?/:id(\\d+)?', 'payroll'],
     ['/budgeting/:section(centers|budgets|report|details)?', 'budgeting'],
     ['/reports/:board(finance|stock|sales|maintenance)?', 'reportsDashboard'], ['/reports/detail/:metric', 'reportsDetail'],
-    ['/payables/:section(invoices|aging)?/:id(\\d+)?', 'payables'],
+    ['/payables/:section(invoices|prepayments|aging)?/:id(\\d+)?', 'payables'],
     ['/accounting/:section(journals|postings|reports|setup|periods)?', 'accounting'],
     ['/inventory/:section(receipts|balances|movements|opening|setup)?', 'inventory'],
     ['/inventory/receipts/:id(\\d+)', 'receipt'], ['/inventory/receive/:id(\\d+)', 'receive'],

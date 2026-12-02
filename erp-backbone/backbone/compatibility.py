@@ -1,3 +1,4 @@
+from pathlib import Path
 """Read manifests without importing extension packages."""
 import json
 import re
@@ -6,7 +7,15 @@ from django.core.exceptions import ImproperlyConfigured
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 PLATFORM_VERSION = "0.1"
-RELEASE_VERSION = "2.12.0"
+def _read_release_version() -> str:
+    release_file = Path(__file__).resolve().parent.parent / ".erp-release"
+    if release_file.exists():
+        val = release_file.read_text(encoding="utf-8").strip()
+        if val:
+            return val
+    return "2.19.1"
+
+RELEASE_VERSION = _read_release_version()
 
 
 def extension_manifests(root, packages):

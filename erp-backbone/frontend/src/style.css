@@ -648,3 +648,11 @@ label.sop-step input[type=checkbox] {width:auto;flex:none;margin-block-start:0.2
 .actions > label:has(> input[type=checkbox]) { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .actions > label > input[type=checkbox], label.check > input[type=checkbox] { width: auto; flex: none; margin: 0; }
 form > button[type=submit], form > button.primary, .record-form > button { justify-self: start; width: auto; }
+
+/* Sticky footer across all page lengths */
+.app-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  margin-top: auto;
+}
