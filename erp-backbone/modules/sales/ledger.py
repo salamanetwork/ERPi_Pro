@@ -4,7 +4,7 @@ from django.db import transaction
 
 from accounting.models import Posting, Reference
 from accounting.payables import ZERO, control
-from accounting.services import convert_to_base, period_for, posted_entry, rule_for
+from accounting.services import compute_realized_fx_on_settlement, convert_to_base, period_for, posted_entry, rule_for
 from backbone.http import Problem
 
 
@@ -55,12 +55,39 @@ def sales_lines(ledger, doc):
         return rule, lines
 
     if doc.kind == "receipt":
+        from .models import Document
+
         lines = [(rule.inventory, base_amount, tx_val)]
         total_alloc_base = ZERO
         for line in doc.lines:
             inv = doc.allocations[int(line["invoice_id"])]
+            inv_rate = inv.exchange_rate or Decimal("1")
             alloc_tx = Decimal(line["amount"])
-            alloc_base = convert_to_base(alloc_tx, inv.exchange_rate or Decimal("1")) if is_fx else alloc_tx
+            if is_fx:
+                inv_base_total = convert_to_base(inv.amount, inv_rate)
+                prior_tx = ZERO
+                prior_base = ZERO
+                for adj in Document.objects.filter(
+                    customer_id=inv.customer_id,
+                    site_id=inv.site_id,
+                    kind__in=("credit", "receipt"),
+                    postingevent__posting__state="posted",
+                ).exclude(pk=doc.pk):
+                    if adj.kind == "credit" and adj.source_id == inv.pk:
+                        prior_tx += adj.amount
+                        prior_base += convert_to_base(adj.amount, adj.exchange_rate or Decimal("1"))
+                    elif adj.kind == "receipt":
+                        for prev_line in adj.lines:
+                            if int(prev_line["invoice_id"]) == inv.pk:
+                                p_tx = Decimal(prev_line["amount"])
+                                prior_tx += p_tx
+                                prior_base += convert_to_base(p_tx, inv_rate)
+                if prior_tx + alloc_tx == inv.amount:
+                    alloc_base = inv_base_total - prior_base
+                else:
+                    alloc_base = convert_to_base(alloc_tx, inv_rate)
+            else:
+                alloc_base = alloc_tx
             alloc_tx_signed = -alloc_tx if is_fx else ZERO
             lines.append((originating_rule(inv).offset, -alloc_base, alloc_tx_signed))
             total_alloc_base += alloc_base
@@ -72,10 +99,23 @@ def sales_lines(ledger, doc):
 
     if doc.kind == "credit":
         delivery = originating_rule(doc.source.source if doc.source.source_id else doc.source)
-        return rule, [
-            (delivery.revenue, base_amount, tx_val),
+        source_rate = doc.source.exchange_rate or Decimal("1")
+        base_source = convert_to_base(tx_amount, source_rate) if is_fx else tx_amount
+        lines = [
+            (delivery.revenue, base_source, tx_val),
             (original.offset, -base_amount, -tx_val),
         ]
+        if is_fx:
+            fx_amount = compute_realized_fx_on_settlement(
+                original_rate=source_rate,
+                settlement_rate=rate,
+                foreign_amount=tx_amount,
+                is_asset=True,
+            )
+            if fx_amount:
+                fx_realized = control(ledger, "FX-REALIZED", "expense")
+                lines.append((fx_realized, -fx_amount, ZERO))
+        return rule, lines
 
     shipped = doc.source.source.source if doc.source.kind == "credit" else doc.source
     original = originating_rule(shipped)

@@ -86,3 +86,16 @@ def compute_realized_fx_on_settlement(
     delta = sett_base - orig_base
     return -delta if is_asset else delta
 ```
+
+---
+
+## Implementation Status (`feature/v2.19.0-credit-notes-fx`)
+
+- **Shared FX Settlement Helper (`modules/accounting/services.py`):** Added `compute_realized_fx_on_settlement()` for consistent IAS 21 realized FX gain/loss computation across AR and AP settlements.
+- **Sales Credit Notes & Partial Receipts (`modules/sales/views.py`, `modules/sales/ledger.py`):**
+  - Resolved spot exchange rate at credit note date via `resolve_sales_fx` (with optional explicit `exchange_rate` override).
+  - Posted realized FX differences (`FX-REALIZED`) when credit note exchange rate differs from the original invoice rate.
+  - Clamped final partial receipt base AR settlement to exact remaining invoice base balance to eliminate multi-tranche rounding drift.
+- **Supplier Credit Notes (`modules/accounting/payable_views.py`):**
+  - Extended `GET/POST /api/ap/invoices/<pk>/credits` to support foreign-currency supplier credit notes, rate resolution, and automatic `FX-REALIZED` posting via `post_settlement()`.
+- **Verification:** Full test suite passed (`94/94` tests OK across all modules, including dedicated integration tests in `sales/tests.py` and `accounting/test_payables.py`).

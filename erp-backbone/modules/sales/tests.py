@@ -303,3 +303,71 @@ class SalesTests(PurchaseOrderFixture, TransactionTestCase):
         again = self.post("/api/accounting/revalue-fx", {"as_of_date": self.date, "dry_run": False})
         self.assertEqual(again.status_code, 409, again.content)
         self.assertEqual(again.json().get("error"), "finance_fx_revaluation_already_posted")
+
+    def test_credit_note_realized_fx_and_multiple_partial_payments_clamping(self):
+        from accounting.models import Account, Currency, ExchangeRate, Ledger, Posting
+
+        ledger = Ledger.objects.first()
+        Currency.objects.update_or_create(
+            code="USD",
+            defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True},
+        )
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=self.today, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.67000000")},
+        )
+        for code, name in (("FX-REALIZED", "Realized FX Gain/Loss"), ("FX-UNREALIZED", "Unrealized FX Gain/Loss")):
+            Account.objects.get_or_create(
+                ledger=ledger, code=code,
+                defaults={"name": name, "kind": "expense", "active": True, "detail": True, "control": True},
+            )
+
+        # 1. Invoice 1,000 USD @ 3.67 = 3,670.00 AED
+        quote = self.make(
+            "quote", "cn-fx-q", site_id=self.east.pk, customer_id=self.customer,
+            currency="USD", expires=(self.today + timedelta(days=10)).isoformat(),
+            lines=[{"item_id": self.item.pk, "quantity": "10", "price": "100"}],
+        )
+        accepted = self.action(self.action(quote.json(), "send"), "accept")
+        order = self.action(self.make("order", "cn-fx-o", source_id=accepted["id"]).json(), "confirm")
+        shipped = self.dispatch(order, "10", "cn-fx-d").json()
+        billed = self.child("invoice", shipped, "10", "cn-fx-i")
+
+        # 2. Credit note for 5 units (500 USD) @ 3.70 = 1,850.00 AED vs 1,835.00 AED original revenue
+        # Expected: Dr Revenue 1,835.00, Cr AR -1,850.00, Dr FX-REALIZED +15.00
+        cn_doc = self.child(
+            "credit", billed, "5", "cn-fx-c1",
+            exchange_rate="3.70000000",
+            reason="Damaged batch FX adjustment",
+        )
+        self.assertEqual(Decimal(cn_doc["exchange_rate"]), Decimal("3.70000000"))
+        cn_posting = Posting.objects.get(sale__document_id=cn_doc["id"])
+        self.assertEqual(cn_posting.state, "posted", f"error={cn_posting.error!r}")
+        cn_lines = list(cn_posting.entry.lines.select_related("account"))
+        rev_line = next(ln for ln in cn_lines if ln.account.kind == "revenue")
+        ar_line = next(ln for ln in cn_lines if ln.account.kind == "asset")
+        fx_line = next(ln for ln in cn_lines if ln.account.code == "FX-REALIZED")
+        self.assertEqual(rev_line.amount, Decimal("1835.00"))
+        self.assertEqual(ar_line.amount, Decimal("-1850.00"))
+        self.assertEqual(fx_line.amount, Decimal("15.00"))
+
+        # 3. Settle remaining 500 USD in two partial receipts @ 3.675 to verify base AR residual clamping
+        rec1 = self.make(
+            "receipt", "cn-fx-r1", source_id=billed["id"],
+            currency="USD", exchange_rate="3.67500000",
+            lines=[{"invoice_id": billed["id"], "amount": "333.33"}],
+        )
+        self.assertEqual(rec1.status_code, 201, rec1.content)
+        rec2 = self.make(
+            "receipt", "cn-fx-r2", source_id=billed["id"],
+            currency="USD", exchange_rate="3.67500000",
+            lines=[{"invoice_id": billed["id"], "amount": "166.67"}],
+        )
+        self.assertEqual(rec2.status_code, 201, rec2.content)
+        r2_posting = Posting.objects.get(sale__document_id=rec2.json()["id"])
+        r2_ar = next(ln for ln in r2_posting.entry.lines.select_related("account") if ln.account.code == "SALES-AR")
+        # Total AR base settled across credit (1850.00) + rec1 (1223.32) + rec2 must equal 3670.00 exactly
+        r1_posting = Posting.objects.get(sale__document_id=rec1.json()["id"])
+        r1_ar = next(ln for ln in r1_posting.entry.lines.select_related("account") if ln.account.code == "SALES-AR")
+        self.assertEqual(ar_line.amount + r1_ar.amount + r2_ar.amount, Decimal("-3670.00"))

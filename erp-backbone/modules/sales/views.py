@@ -390,8 +390,9 @@ def credit(user, bill, data):
         if amount <= 0:
             raise Problem("sales_amount_too_small", 409)
         lines.append({**source, "invoice_line_id": source["id"], "quantity": str(qty), "amount": str(amount)})
+    currency, rate = resolve_sales_fx(data, day, currency=bill.currency, ledger=ledger)
     row = create(user, "credit", bill.site_id, bill.customer, day, lines, source=bill, order=bill.order,
-                 currency=bill.currency, exchange_rate=bill.exchange_rate,
+                 currency=currency, exchange_rate=rate,
                  snapshot=bill.snapshot, status="issued", reason=string(data, "reason", 1000))
     post_document(row, ledger, [bill])
     return row

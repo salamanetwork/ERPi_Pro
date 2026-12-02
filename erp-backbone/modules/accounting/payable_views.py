@@ -14,7 +14,7 @@ from inventory.models import Movement
 from purchasing.models import PurchaseOrder
 from purchasing.money import check_total, decimal_value
 from .models import Account, Accrual, InvoiceMatch, SettlementAllocation, SupplierInvoice, SupplierSettlement
-from .payables import ZERO, control, exposure, match_preview, parse_lines, posting_drafts, posting_period, posting_reviewers, transaction_exposure
+from .payables import prorate, ZERO, control, exposure, match_preview, parse_lines, posting_drafts, posting_period, posting_reviewers, transaction_exposure
 from .services import convert_to_base, ledger_lock, posted_entry, resolve_rate
 from .views import day_field
 
@@ -411,10 +411,25 @@ def credits(request, pk):
     user = request.user
     row = find(user, pk)
     if request.method == "GET":
-        return {"items": [{"movement_id": move.pk, "receipt": move.receipt.number, "match_id": match.pk,
-                            "amount": part["amount"], "quantity": part["quantity"],
-                            "ready": hasattr(move, "posting") and bool(move.posting.entry_id)}
-                           for move, match, part in open_credits(row)]}
+        items = []
+        for move, match, part in open_credits(row):
+            base_amt = Decimal(part["amount"])
+            tx_amt = (
+                prorate(match.transaction_amount, Decimal(part["quantity"]), match.quantity)
+                if match.transaction_amount and match.quantity
+                else base_amt
+            )
+            items.append({
+                "movement_id": move.pk,
+                "receipt": move.receipt.number,
+                "match_id": match.pk,
+                "currency": row.currency or "AED",
+                "transaction_amount": str(tx_amt),
+                "amount": part["amount"],
+                "quantity": part["quantity"],
+                "ready": hasattr(move, "posting") and bool(move.posting.entry_id),
+            })
+        return {"items": items}
     require_ap(user, "credit", row.site_id)
     data = body(request)
     day = day_field(data, "posting_date")
@@ -424,6 +439,16 @@ def credits(request, pk):
         current = find(user, pk, lock=True)
         ledger = ledger_lock()
         period = posting_period(ledger, day)
+        inv_currency = current.currency or ledger.currency
+        is_fx = inv_currency != ledger.currency
+        if not is_fx:
+            credit_rate = Decimal("1.00000000")
+        elif data.get("exchange_rate") is not None:
+            credit_rate = decimal_value(data.get("exchange_rate"), 18, 8, "exchange_rate")
+            if credit_rate <= 0:
+                raise Problem("invalid_exchange_rate", 400)
+        else:
+            credit_rate = resolve_rate(ledger, inv_currency, day)
         allocations = []
         for move, match, part in open_credits(current):
             if move.pk != move_id:
@@ -432,15 +457,33 @@ def credits(request, pk):
                 raise Problem("ap_return_not_posted", 409)
             if day < max(current.entry.date, move.posting.entry.date):
                 raise Problem("ap_before_source", 409)
-            allocations.append({"invoice": current, "return_movement": move, "match": match,
-                                "amount": Decimal(part["amount"])})
+            base_amt = Decimal(part["amount"])
+            tx_amt = (
+                prorate(match.transaction_amount, Decimal(part["quantity"]), match.quantity)
+                if is_fx and match.transaction_amount and match.quantity
+                else base_amt
+            )
+            allocations.append({
+                "invoice": current,
+                "return_movement": move,
+                "match": match,
+                "transaction_amount": tx_amt,
+                "amount": base_amt,
+            })
         if not allocations:
             raise Problem("ap_credit_unavailable", 409)
         declared = decimal_value(data.get("amount"), 15, 2, "amount")
-        if declared != sum((item["amount"] for item in allocations), ZERO):
+        expected_declared = sum((item["transaction_amount"] if is_fx else item["amount"] for item in allocations), ZERO)
+        if declared != expected_declared:
             raise Problem("ap_total_mismatch", 409)
-        return post_settlement(user, ledger, period, day, "credit", current, data, allocations,
-                               control(ledger, "AP-CONTROL", "liability"), control(ledger, "AP-RETURNS", "asset"))
+        tx_total = sum((item["transaction_amount"] for item in allocations), ZERO)
+        ap_base_total = sum((item["amount"] for item in allocations), ZERO)
+        credit_base_total = convert_to_base(tx_total, credit_rate) if is_fx else ap_base_total
+        return post_settlement(
+            user, ledger, period, day, "credit", current, data, allocations,
+            control(ledger, "AP-CONTROL", "liability"), control(ledger, "AP-RETURNS", "asset"),
+            currency_code=inv_currency, rate=credit_rate, bank_base_total=credit_base_total,
+        )
 
     return once(request, "ap.credit", {"id": pk, **data}, commit)
 

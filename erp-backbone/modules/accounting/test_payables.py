@@ -299,3 +299,63 @@ class PayablesTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(accounts["AP-CONTROL"], Decimal("-3700.00"))
         self.assertEqual(accounts["FX-UNREALIZED"], Decimal("30.00"))
         self.assertEqual(sum(accounts.values()), Decimal("0.00"))
+
+    def test_supplier_credit_note_realized_fx(self):
+        from purchasing.models import Requisition
+        self.activate()
+        self.post("/api/accounting/currencies", {"code": "USD", "name": "US Dollar", "symbol": "$", "decimal_places": 2})
+        self.post("/api/accounting/exchange-rates", {"from_currency": "USD", "to_currency": "AED", "rate": "3.67000000", "effective_date": "2026-11-01", "rate_type": "spot"})
+
+        req = Requisition.objects.create(
+            number="PR-USD-CN", site=self.east, currency="USD", total=Decimal("1000.00"), status="approved",
+            lines=[{"line_id": 1, "description": "Valve", "quantity": "10", "unit_price": "100.00"}],
+        )
+        po_draft = self.convert(source=req, key="conv-usd-cn").json()
+        po_usd = self.post(f"/api/purchase-orders/{po_draft['id']}/issue", {"revision": po_draft["revision"]}).json()
+
+        rec = self.post("/api/inventory/receipts", {
+            "order_id": po_usd["id"], "warehouse_id": self.warehouse.pk,
+            "lines": [{"order_line_id": 1, "quantity": "10", "item_id": self.item.pk, "unit_id": self.unit.pk, "location_id": self.location.pk}],
+        }, HTTP_IDEMPOTENCY_KEY="usd-cn-grn-create").json()
+        with patch("inventory.stock.business_date", return_value=date(2026, 11, 5)):
+            conf = self.post(f"/api/inventory/receipts/{rec['id']}/confirm", {"revision": rec["revision"]}, HTTP_IDEMPOTENCY_KEY="usd-cn-grn")
+        move_id = conf.json()["lines"][0]["movement_id"]
+
+        inv_draft = self.post("/api/ap/invoices", {
+            "order_id": po_usd["id"], "supplier_number": "USD-INV-CN",
+            "invoice_date": "2026-11-05", "due_date": "2026-12-15", "declared_total": "1000.00",
+            "lines": [{"movement_id": move_id, "quantity": "10", "unit_price": "100.00"}],
+        }, HTTP_IDEMPOTENCY_KEY="usd-cn-inv").json()
+        self.post(f"/api/ap/invoices/{inv_draft['id']}/post", {
+            "revision": inv_draft["revision"], "posting_date": "2026-11-05",
+        }, self.poster, HTTP_IDEMPOTENCY_KEY="usd-cn-inv-post")
+
+        # Return 5 units (500 USD) and issue supplier credit note at 3.70 AED/USD (1,850.00 AED vs 1,835.00 AED)
+        with patch("inventory.views.business_date", return_value=date(2026, 11, 10)), patch(
+                "inventory.stock.business_date", return_value=date(2026, 11, 10)):
+            returned = self.post(f"/api/inventory/movements/{move_id}/reverse", {
+                "kind": "return", "quantity": "5", "reason": "Defective batch",
+            }, HTTP_IDEMPOTENCY_KEY="usd-cn-return")
+        self.assertEqual(returned.status_code, 201, returned.content)
+
+        open_cn = self.poster.get(f"/api/ap/invoices/{inv_draft['id']}/credits").json()["items"]
+        self.assertEqual(len(open_cn), 1)
+        self.assertEqual(open_cn[0]["currency"], "USD")
+        self.assertEqual(open_cn[0]["transaction_amount"], "500.00")
+        self.assertEqual(open_cn[0]["amount"], "1835.00")
+
+        cn_res = self.post(f"/api/ap/invoices/{inv_draft['id']}/credits", {
+            "posting_date": "2026-11-12", "reference": "SCN-USD-01",
+            "movement_id": returned.json()["id"], "reason": "Supplier FX credit note",
+            "amount": "500.00", "exchange_rate": "3.70000000",
+        }, self.poster, HTTP_IDEMPOTENCY_KEY="usd-cn-post")
+        self.assertEqual(cn_res.status_code, 201, cn_res.content)
+        self.assertEqual(cn_res.json()["currency"], "USD")
+        self.assertEqual(cn_res.json()["transaction_total"], "500.00")
+        self.assertEqual(cn_res.json()["total"], "1850.00")
+
+        accounts = {row["code"]: Decimal(row["closing"]) for row in self.client.get(
+            "/api/accounting/reports/trial?start=2026-11-01&end=2026-11-12").json()["items"]}
+        self.assertEqual(accounts["AP-CONTROL"], Decimal("-1835.00"))
+        self.assertEqual(accounts["FX-REALIZED"], Decimal("15.00"))
+        self.assertEqual(sum(accounts.values()), Decimal("0.00"))

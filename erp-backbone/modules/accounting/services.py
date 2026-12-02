@@ -75,6 +75,24 @@ def convert_to_base(transaction_amount, rate, places=2):
     return (Decimal(transaction_amount) * Decimal(rate)).quantize(quantum, rounding=ROUND_HALF_UP)
 
 
+def compute_realized_fx_on_settlement(
+    *,
+    original_rate: Decimal,
+    settlement_rate: Decimal,
+    foreign_amount: Decimal,
+    is_asset: bool,
+) -> Decimal:
+    """
+    Compute signed base-currency realized FX gain/loss for ledger posting:
+    - Positive (+) = Realized FX Loss (debit expense account FX-REALIZED)
+    - Negative (-) = Realized FX Gain (credit expense account FX-REALIZED)
+    """
+    orig_base = convert_to_base(foreign_amount, original_rate)
+    sett_base = convert_to_base(foreign_amount, settlement_rate)
+    delta = sett_base - orig_base
+    return -delta if is_asset else delta
+
+
 def write_lines(entry, values):
     normalized = []
     for item in values:
