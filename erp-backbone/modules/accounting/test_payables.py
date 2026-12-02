@@ -301,8 +301,9 @@ class PayablesTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(sum(accounts.values()), Decimal("0.00"))
 
     def test_supplier_credit_note_realized_fx(self):
-        from purchasing.models import Requisition
+        from purchasing.models import Requisition, Supplier
         self.activate()
+        sup = Supplier.objects.filter(active=True).first() or Supplier.objects.create(code="SUP-PREP", name="Prepay Supplier", active=True)
         self.post("/api/accounting/currencies", {"code": "USD", "name": "US Dollar", "symbol": "$", "decimal_places": 2})
         self.post("/api/accounting/exchange-rates", {"from_currency": "USD", "to_currency": "AED", "rate": "3.67000000", "effective_date": "2026-11-01", "rate_type": "spot"})
 
@@ -358,4 +359,73 @@ class PayablesTests(PurchaseOrderFixture, TransactionTestCase):
             "/api/accounting/reports/trial?start=2026-11-01&end=2026-11-12").json()["items"]}
         self.assertEqual(accounts["AP-CONTROL"], Decimal("-1835.00"))
         self.assertEqual(accounts["FX-REALIZED"], Decimal("15.00"))
+        self.assertEqual(sum(accounts.values()), Decimal("0.00"))
+
+
+    def test_supplier_prepayment_ias21_non_monetary_netting(self):
+        from purchasing.models import Requisition
+        self.activate()
+        sup_res = self.post("/api/suppliers", {
+            "name": "Prepay Supplier", "code": "SUP-PREP", "legal_name": "Prepay Supplier LLC",
+            "currency_default": "USD", "tax_id": "TEST-999", "active": True,
+        })
+        self.assertEqual(sup_res.status_code, 201, sup_res.content)
+        sup_pk = sup_res.json()["id"]
+        self.post("/api/accounting/currencies", {"code": "USD", "name": "US Dollar", "symbol": "$", "decimal_places": 2})
+        self.post("/api/accounting/exchange-rates", {"from_currency": "USD", "to_currency": "AED", "rate": "3.70000000", "effective_date": "2026-11-01", "rate_type": "spot"})
+
+        # 1. Create PO, GRN & supplier invoice for 1,000 USD @ 3.70 = 3,700.00 AED
+        req = Requisition.objects.create(
+            number="PR-USD-PREP", site=self.east, currency="USD", total=Decimal("1000.00"), status="approved",
+            lines=[{"line_id": 1, "description": "Transmitter", "quantity": "10", "unit_price": "100.00"}],
+        )
+        po_draft = self.convert(source=req, key="conv-usd-prep", supplier=sup_pk).json()
+        po_usd = self.post(f"/api/purchase-orders/{po_draft['id']}/issue", {"revision": po_draft["revision"]}).json()
+
+        # 2. Pay supplier advance of 600 USD @ historical rate 3.65 = 2,190.00 AED
+        prep_res = self.post("/api/ap/prepayments", {
+            "site_id": self.east.pk,
+            "supplier_id": sup_pk,
+            "posting_date": "2026-11-02",
+            "reference": "ADV-USD-001",
+            "currency": "USD",
+            "exchange_rate": "3.65000000",
+            "amount": "600.00",
+            "reason": "60% advance payment",
+        }, HTTP_IDEMPOTENCY_KEY="ap-prep-1")
+        self.assertEqual(prep_res.status_code, 201, prep_res.content)
+        prep = prep_res.json()
+        self.assertEqual(prep["amount"], "2190.00")
+
+        rec = self.post("/api/inventory/receipts", {
+            "order_id": po_usd["id"], "warehouse_id": self.warehouse.pk,
+            "lines": [{"order_line_id": 1, "quantity": "10", "item_id": self.item.pk, "unit_id": self.unit.pk, "location_id": self.location.pk}],
+        }, HTTP_IDEMPOTENCY_KEY="usd-prep-grn-create").json()
+        with patch("inventory.stock.business_date", return_value=date(2026, 11, 5)):
+            conf = self.post(f"/api/inventory/receipts/{rec['id']}/confirm", {"revision": rec["revision"]}, HTTP_IDEMPOTENCY_KEY="usd-prep-grn")
+        move_id = conf.json()["lines"][0]["movement_id"]
+
+        inv_draft = self.post("/api/ap/invoices", {
+            "order_id": po_usd["id"], "supplier_number": "USD-INV-PREP",
+            "invoice_date": "2026-11-05", "due_date": "2026-12-15", "declared_total": "1000.00",
+            "lines": [{"movement_id": move_id, "quantity": "10", "unit_price": "100.00"}],
+        }, HTTP_IDEMPOTENCY_KEY="usd-prep-inv").json()
+        self.post(f"/api/ap/invoices/{inv_draft['id']}/post", {
+            "revision": inv_draft["revision"], "posting_date": "2026-11-05",
+        }, self.poster, HTTP_IDEMPOTENCY_KEY="usd-prep-inv-post")
+
+        # 3. Apply 600 USD prepayment against supplier invoice -> IAS 21.16: settled at 3.65, ZERO FX-REALIZED
+        app_res = self.post(f"/api/ap/prepayments/{prep['id']}/apply", {
+            "posting_date": "2026-11-06",
+            "allocations": [{"invoice_id": inv_draft["id"], "amount": "600.00"}],
+        }, HTTP_IDEMPOTENCY_KEY="ap-prep-apply-1")
+        self.assertEqual(app_res.status_code, 201, app_res.content)
+        self.assertEqual(app_res.json()["remaining_transaction_amount"], "0.00")
+
+        # Verify trial balance: AP-PREPAY = 0.00, AP-CONTROL = -1,510.00 (3,700 - 2,190), NO FX-REALIZED
+        accounts = {row["code"]: Decimal(row["closing"]) for row in self.client.get(
+            "/api/accounting/reports/trial?start=2026-11-01&end=2026-11-06").json()["items"]}
+        self.assertEqual(accounts["AP-PREPAY"], Decimal("0.00"))
+        self.assertEqual(accounts["AP-CONTROL"], Decimal("-1510.00"))
+        self.assertNotIn("FX-REALIZED", accounts)
         self.assertEqual(sum(accounts.values()), Decimal("0.00"))

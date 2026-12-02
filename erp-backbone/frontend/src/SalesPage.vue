@@ -23,7 +23,7 @@ type Catalog = {items: {id: number; code: string; name: string; base_unit_id: nu
   units: {id: number; code: string}[]; locations: {id: number; code: string; name: string; warehouse_id: number}[];
   warehouses: {id: number; site_id: number; name: string}[]}
 type Input = {item_id?: number; line_id?: number; quantity?: string; price?: string; location_id?: number; invoice_id?: number; amount?: string}
-type Form = {kind: string; date: string; expires?: string; site_id?: number; customer_id?: number; source_id?: number; currency?: string; exchange_rate?: string; lines: Input[]; reason?: string}
+type Form = {kind: string; date: string; expires?: string; site_id?: number; customer_id?: number; source_id?: number; currency?: string; exchange_rate?: string; amount?: string; lines: Input[]; reason?: string}
 
 const {workspace} = defineProps<{workspace: Workspace}>()
 const route = useRoute()
@@ -31,7 +31,7 @@ const router = useRouter()
 const id = computed(() => Number(route.params.id) || 0)
 const scope = (action: string, site?: number | null) => allows(workspace, 'sales.' + action, site)
 const names: Record<string, string> = {quote: 'Quotation', order: 'Sales order', delivery: 'Delivery', invoice: 'Sales invoice',
-  receipt: 'Customer receipt', return: 'Customer return', credit: 'Credit note'}
+  receipt: 'Customer receipt', return: 'Customer return', credit: 'Credit note', prepayment: 'Customer prepayment', prepay_apply: 'Prepayment application'}
 const label = (key: string) => t(names[key] ?? key)
 function localToday() {
   const now = new Date()
@@ -116,20 +116,21 @@ async function loadCatalog() { catalog.value = await api<Catalog>('/sales/catalo
 function start(kind: string, edit = false) {
   void run(async () => {
     const source = current.value
-    if (kind === 'quote') { await Promise.all([loadCatalog(), loadCustomers()]) }
+    if (['quote', 'prepayment'].includes(kind)) { await Promise.all([loadCatalog(), loadCustomers()]) }
     if (kind === 'delivery') await loadCatalog()
-    if (kind === 'receipt' && source) {
+    if (['receipt', 'prepay_apply'].includes(kind) && source) {
       const data = await api<{items: Doc[]}>('/sales/aging')
       invoiceChoices.value = data.items.filter(row => row.customer_id === source.customer_id
-        && row.site_id === source.site_id && Number(row.outstanding) > 0)
+        && row.site_id === source.site_id && (row.currency || 'AED') === (source.currency || 'AED') && Number(row.outstanding) > 0)
     }
     create = createRequest()
     amend.value = edit
     draft.value = {kind, date: edit ? source!.date : source?.business_date || localToday(),
       expires: edit ? source!.expires : undefined, source_id: source?.id,
-      currency: source?.currency || (kind === 'quote' ? 'AED' : undefined),
-      exchange_rate: source?.exchange_rate || (kind === 'quote' ? '1.00000000' : undefined),
-      lines: kind === 'order' ? [] : kind === 'receipt' ? [{invoice_id: source?.id, amount: ''}]
+      currency: source?.currency || (['quote', 'prepayment'].includes(kind) ? 'AED' : undefined),
+      exchange_rate: source?.exchange_rate || (['quote', 'prepayment'].includes(kind) ? '1.00000000' : undefined),
+      amount: kind === 'prepayment' ? '' : undefined,
+      lines: ['order', 'prepayment'].includes(kind) ? [] : kind === 'receipt' ? [{invoice_id: source?.id, amount: ''}] : kind === 'prepay_apply' ? [{invoice_id: undefined, amount: ''}]
         : edit ? source!.lines.map(line => ({item_id: line.item_id, quantity: line.quantity, price: line.price}))
           : [{quantity: '', price: ''}]}
   })
@@ -168,6 +169,7 @@ function actions(row: Doc) {
   if (row.kind === 'delivery') return [scope('invoice', row.site_id) ? 'invoice' : '', scope('return', row.site_id) ? 'return' : ''].filter(Boolean)
   if (row.kind === 'invoice') return [scope('collect', row.site_id) && Number(row.outstanding) > 0 ? 'receipt' : '', scope('credit', row.site_id) ? 'credit' : ''].filter(Boolean)
   if (row.kind === 'credit' && scope('return', row.site_id)) return ['return']
+  if (row.kind === 'prepayment' && scope('collect', row.site_id)) return ['prepay_apply']
   return []
 }
 import DateInput from './DateInput.vue'
@@ -183,13 +185,16 @@ import DateInput from './DateInput.vue'
     <template v-if="tab === 'Sales documents'">
       <SavedViews v-if="!id && !draft" :workspace="workspace" screen="sales-documents" :filters="{kind: filter}"
         :skip-default="Boolean(route.params.section || route.query.kind)" @apply="filter = $event.kind ?? ''; changeFilter()" />
-      <button v-if="!id && scope('quote') && !draft" class="primary" :disabled="busy" @click="start('quote')">{{ t('New quotation') }}</button>
+      <div v-if="!id && !draft" class="actions">
+        <button v-if="scope('quote')" class="primary" :disabled="busy" @click="start('quote')">{{ t('New quotation') }}</button>
+        <button v-if="scope('collect')" class="secondary" :disabled="busy" @click="start('prepayment')">{{ t('New prepayment') }}</button>
+      </div>
       <form v-validated-form v-if="draft" class="panel record-form purchase-form" @submit.prevent="save">
         <h2>{{ label(draft.kind) }}</h2>
         <DateInput data-field="date" :label="t('Date')" v-model="draft.date" type="date" required :readonly="amend || ['delivery','return'].includes(draft.kind)" />
-        <template v-if="draft.kind === 'quote' && !amend">
-          <DateInput data-field="expires" :label="t('Valid through')" v-model="draft.expires" type="date" required />
-          <div class="field-wrap"><label>{{ t('Site') }}<select data-field="site_id" v-model="draft.site_id" required><option v-for="site in workspace.sites.filter(s => s.active && scope('quote', s.id) && scope('view', s.id))" :key="site.id" :value="site.id">{{ site.name }}</option></select></label><FieldHint :label="t('Site')" required /></div>
+        <template v-if="['quote', 'prepayment'].includes(draft.kind) && !amend">
+          <DateInput v-if="draft.kind === 'quote'" data-field="expires" :label="t('Valid through')" v-model="draft.expires" type="date" required />
+          <div class="field-wrap"><label>{{ t('Site') }}<select data-field="site_id" v-model="draft.site_id" required><option v-for="site in workspace.sites.filter(s => s.active && scope(draft!.kind === 'prepayment' ? 'collect' : 'quote', s.id) && scope('view', s.id))" :key="site.id" :value="site.id">{{ site.name }}</option></select></label><FieldHint :label="t('Site')" required /></div>
           <EntityAutocomplete
             data-field="customer_id"
             :label="t('Customer')"
@@ -201,13 +206,14 @@ import DateInput from './DateInput.vue'
             v-model="draft.customer_id"
           />
         </template>
-        <template v-if="['quote','receipt'].includes(draft.kind) && !amend">
+        <template v-if="['quote','receipt','prepayment'].includes(draft.kind) && !amend">
           <div class="field-wrap"><label>{{ t('Currency') }}<input data-field="currency" v-model.trim="draft.currency" maxlength="3" pattern="[A-Za-z]{3}" placeholder="AED" required></label><FieldHint :label="t('Currency')" required /></div>
           <div class="field-wrap" v-if="draft.currency && draft.currency.toUpperCase() !== 'AED'"><label>{{ t('Exchange rate') }}<input data-field="exchange_rate" v-model.trim="draft.exchange_rate" inputmode="decimal" placeholder="1.00000000" required></label><FieldHint :label="t('Exchange rate')" required /></div>
         </template>
+        <div class="field-wrap" v-if="draft.kind === 'prepayment'"><label>{{ t('Amount') }}<input data-field="amount" :placeholder="t('e.g., 125.50')" v-model="draft.amount" inputmode="decimal" required></label><FieldHint :label="t('Amount')" required /></div>
         <fieldset v-for="(line, index) in draft.lines" :key="index" class="purchase-line">
           <legend>{{ t('Line item') }} {{ index + 1 }}</legend>
-          <template v-if="draft.kind === 'receipt'">
+          <template v-if="['receipt', 'prepay_apply'].includes(draft.kind)">
             <div class="field-wrap"><label>{{ t('Sales invoice') }}<select :data-field="'lines.' + index + '.invoice_id'" v-model="line.invoice_id" required><option v-for="row in invoiceChoices" :key="row.id" :value="row.id">{{ row.number }} · {{ row.outstanding }} {{ row.currency || 'AED' }}</option></select></label><FieldHint :label="t('Sales invoice')" required /></div>
             <div class="field-wrap"><label>{{ t('Amount') }}<input :data-field="'lines.' + index + '.amount'" :placeholder="t('e.g., 125.50')" v-model="line.amount" inputmode="decimal" required></label><FieldHint :label="t('Amount')" required /></div>
           </template>
@@ -230,9 +236,9 @@ import DateInput from './DateInput.vue'
           </template>
           <button v-if="draft.lines.length > 1" type="button" class="secondary" @click="draft.lines.splice(index, 1)">{{ t('Remove item') }}</button>
         </fieldset>
-        <div class="field-wrap" v-if="['credit','return','receipt'].includes(draft.kind)"><label>{{ t('Reason') }}<textarea data-field="reason" :placeholder="t('Explain the reason')" v-model="draft.reason" maxlength="1000" :required="draft.kind !== 'receipt'"></textarea></label><FieldHint :label="t('Reason')" :required="draft.kind !== 'receipt'" /></div>
+        <div class="field-wrap" v-if="['credit','return','receipt','prepayment','prepay_apply'].includes(draft.kind)"><label>{{ t('Reason') }}<textarea data-field="reason" :placeholder="t('Explain the reason')" v-model="draft.reason" maxlength="1000" :required="!['receipt','prepayment','prepay_apply'].includes(draft.kind)"></textarea></label><FieldHint :label="t('Reason')" :required="!['receipt','prepayment','prepay_apply'].includes(draft.kind)" /></div>
         <div class="actions">
-          <button v-if="draft.kind !== 'order'" type="button" class="secondary" :disabled="draft.lines.length >= 100" @click="draft.lines.push({quantity: '', price: '', amount: ''})">{{ t('Add item') }}</button>
+          <button v-if="!['order','prepayment'].includes(draft.kind)" type="button" class="secondary" :disabled="draft.lines.length >= 100" @click="draft.lines.push({quantity: '', price: '', amount: ''})">{{ t('Add item') }}</button>
           <button class="primary" :disabled="busy">{{ t(draft.kind === 'delivery' ? 'Confirm delivery' : draft.kind === 'invoice' ? 'Issue invoice' : draft.kind === 'return' ? 'Confirm return' : 'Save') }}</button>
           <button type="button" class="secondary" @click="draft = undefined">{{ t('Cancel') }}</button>
         </div>

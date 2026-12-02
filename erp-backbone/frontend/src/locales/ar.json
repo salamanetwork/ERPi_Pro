@@ -2033,5 +2033,17 @@
   "Realized FX gain/loss": "ربح/خسارة عملة محقق",
   "Import OFX / QFX": "استيراد OFX / QFX",
   "Smart auto-match suggestions": "اقتراحات المطابقة التلقائية الذكية",
-  "Source": "المصدر"
+  "Source": "المصدر",
+  "Customer prepayment": "دفعة مقدمة من عميل",
+  "Prepayment application": "تطبيق دفعة مقدمة",
+  "New prepayment": "دفعة مقدمة جديدة",
+  "Apply prepayment": "تطبيق الدفعة المقدمة",
+  "Supplier prepayments": "الدفعات المقدمة للموردين",
+  "Supplier prepayment": "دفعة مقدمة لمورد",
+  "Record supplier prepayment": "تسجيل دفعة مقدمة لمورد",
+  "No supplier prepayments.": "لا توجد دفعات مقدمة للموردين.",
+  "Supplier prepayment recorded.": "تم تسجيل الدفعة المقدمة للمورد.",
+  "Supplier prepayment applied.": "تم تطبيق الدفعة المقدمة للمورد.",
+  "Select supplier": "اختر المورد",
+  "e.g., ADV-001": "مثال: ADV-001"
 }

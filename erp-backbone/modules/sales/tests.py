@@ -371,3 +371,68 @@ class SalesTests(PurchaseOrderFixture, TransactionTestCase):
         r1_posting = Posting.objects.get(sale__document_id=rec1.json()["id"])
         r1_ar = next(ln for ln in r1_posting.entry.lines.select_related("account") if ln.account.code == "SALES-AR")
         self.assertEqual(ar_line.amount + r1_ar.amount + r2_ar.amount, Decimal("-3670.00"))
+
+
+    def test_customer_prepayment_ias21_non_monetary_netting(self):
+        from accounting.models import Account, Currency, ExchangeRate, Ledger, Posting
+
+        ledger = Ledger.objects.first()
+        Currency.objects.update_or_create(
+            code="USD",
+            defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True},
+        )
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=self.today, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.70000000")},
+        )
+        Account.objects.get_or_create(
+            ledger=ledger, code="FX-REALIZED",
+            defaults={"name": "Realized FX Gain/Loss", "kind": "expense", "active": True, "detail": True, "control": True},
+        )
+
+        # 1. Receive customer prepayment of 600 USD @ historical rate 3.65 = 2,190.00 AED
+        dep_res = self.make(
+            "prepayment", "cust-prepay-1", site_id=self.east.pk, customer_id=self.customer,
+            currency="USD", exchange_rate="3.65000000", amount="600.00",
+            reason="Advance deposit on order",
+        )
+        self.assertEqual(dep_res.status_code, 201, dep_res.content)
+        dep = dep_res.json()
+        dep_posting = Posting.objects.get(sale__document_id=dep["id"])
+        self.assertEqual(dep_posting.state, "posted", f"error={dep_posting.error!r}")
+        dep_lines = {ln.account.code: ln.amount for ln in dep_posting.entry.lines.select_related("account")}
+        self.assertEqual(dep_lines["1100"], Decimal("2190.00"))
+        self.assertEqual(dep_lines["SALES-PREPAY"], Decimal("-2190.00"))
+
+        # 2. Issue sales invoice for 1,000 USD @ 3.70 = 3,700.00 AED
+        quote = self.make(
+            "quote", "cust-prepay-q", site_id=self.east.pk, customer_id=self.customer,
+            currency="USD", expires=(self.today + timedelta(days=10)).isoformat(),
+            lines=[{"item_id": self.item.pk, "quantity": "10", "price": "100"}],
+        )
+        accepted = self.action(self.action(quote.json(), "send"), "accept")
+        order = self.action(self.make("order", "cust-prepay-o", source_id=accepted["id"]).json(), "confirm")
+        shipped = self.dispatch(order, "10", "cust-prepay-d").json()
+        billed = self.child("invoice", shipped, "10", "cust-prepay-i")
+
+        # 3. Apply 600 USD prepayment to invoice -> IAS 21.16: settled at historical rate 3.65, ZERO FX-REALIZED
+        apply_res = self.make(
+            "prepay_apply", "cust-prepay-apply-1", source_id=dep["id"],
+            lines=[{"invoice_id": billed["id"], "amount": "600.00"}],
+            reason="Net customer deposit against invoice",
+        )
+        self.assertEqual(apply_res.status_code, 201, apply_res.content)
+        app_posting = Posting.objects.get(sale__document_id=apply_res.json()["id"])
+        self.assertEqual(app_posting.state, "posted", f"error={app_posting.error!r}")
+        app_lines = {ln.account.code: ln.amount for ln in app_posting.entry.lines.select_related("account")}
+        self.assertEqual(app_lines["SALES-PREPAY"], Decimal("2190.00"))
+        self.assertEqual(app_lines["SALES-AR"], Decimal("-2190.00"))
+        self.assertNotIn("FX-REALIZED", app_lines)
+
+        # 4. Over-applying remaining prepayment balance is rejected
+        over_res = self.make(
+            "prepay_apply", "cust-prepay-apply-over", source_id=dep["id"],
+            lines=[{"invoice_id": billed["id"], "amount": "1.00"}],
+        )
+        self.assertEqual(over_res.status_code, 409)

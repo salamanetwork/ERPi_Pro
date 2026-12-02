@@ -22,13 +22,14 @@ type Credit = {movement_id: number; receipt: string; ready: boolean; amount: str
 type Templates = {items: Match[]; matched: boolean; total: string; issues: string[]}
 type Aging = {as_of: string; items: (Invoice & {paid: string; credited: string; tx_balance?: string; bucket: string})[]; total: string;
   buckets: Record<string, string>; currency_totals?: Record<string, string>}
-type Order = {id: number; number: string; supplier: string; site_id: number; currency?: string}
+type Order = {id: number; number: string; supplier: string; supplier_id?: number; site_id: number; currency?: string}
+type SupplierPrepayment = {id: number; number: string; supplier_id: number; supplier: string; site_id: number; reference: string; reason: string; currency: string; exchange_rate: string; transaction_amount: string; amount: string; remaining_transaction_amount: string; remaining_amount: string; posting_date: string | null; entry_id: number | null}
 
 const {workspace} = defineProps<{workspace: Workspace}>()
 const route = useRoute()
 const router = useRouter()
 const invoiceId = computed(() => Number(route.params.id) || 0)
-const section = computed(() => route.params.section === 'aging' ? 'aging' : 'invoices')
+const section = computed(() => route.params.section === 'aging' ? 'aging' : route.params.section === 'prepayments' ? 'prepayments' : 'invoices')
 const permits = (action: string, site?: number) => allows(workspace, 'ap.' + action, site)
 const orders = ref<Order[]>([])
 const rows = ref<Invoice[]>([])
@@ -48,6 +49,11 @@ const date = ref(today())
 const exchangeRate = ref('')
 const preview = ref<Templates>()
 const result = ref<Aging>()
+const prepayments = ref<SupplierPrepayment[]>([])
+const prepayForm = ref({site_id: undefined as number | undefined, supplier_id: undefined as number | undefined, posting_date: today(), reference: '', currency: 'AED', exchange_rate: '1.00000000', amount: '', reason: ''})
+const applyTarget = ref<SupplierPrepayment | null>(null)
+const applyDate = ref(today())
+const applyAllocations = ref<Record<number, string>>({})
 const asOf = ref(today())
 const agingSite = ref('')
 const agingSupplier = ref('')
@@ -205,20 +211,103 @@ const showAging = () => run(async () => {
   result.value = await api<Aging>('/ap/aging?' + new URLSearchParams({as_of: asOf.value, site: agingSite.value,
     supplier: agingSupplier.value}))
 })
+async function loadPrepayments() {
+  prepayments.value = (await api<{items: SupplierPrepayment[]}>('/ap/prepayments')).items
+}
+function createPrepayment() {
+  return run(async () => {
+    const cur = (prepayForm.value.currency || 'AED').toUpperCase()
+    await mutate('/ap/prepayments', {
+      site_id: prepayForm.value.site_id,
+      supplier_id: prepayForm.value.supplier_id,
+      posting_date: prepayForm.value.posting_date,
+      reference: prepayForm.value.reference,
+      currency: cur,
+      ...(cur !== 'AED' && prepayForm.value.exchange_rate ? {exchange_rate: prepayForm.value.exchange_rate} : {}),
+      amount: prepayForm.value.amount,
+      reason: prepayForm.value.reason,
+    })
+    prepayForm.value.reference = prepayForm.value.amount = prepayForm.value.reason = ''
+    await loadPrepayments()
+    status.value = 'Supplier prepayment recorded.'
+  })
+}
+function startApplyPrepayment(item: SupplierPrepayment) {
+  applyTarget.value = item
+  applyDate.value = today()
+  applyAllocations.value = {}
+}
+function submitApplyPrepayment() {
+  const item = applyTarget.value
+  if (!item) return
+  return run(async () => {
+    const lines = Object.entries(applyAllocations.value)
+      .filter(([, amt]) => Number(amt) > 0)
+      .map(([invId, amt]) => ({invoice_id: Number(invId), amount: amt}))
+    await mutate('/ap/prepayments/' + item.id + '/apply', {
+      posting_date: applyDate.value,
+      allocations: lines,
+    })
+    applyTarget.value = null
+    await Promise.all([loadPrepayments(), load()])
+    status.value = 'Supplier prepayment applied.'
+  })
+}
 import DateInput from './DateInput.vue'
 </script>
 
 <template>
   <RouterLink v-if="invoiceId" class="back-link" to="/payables/invoices">‹ {{ t('Supplier invoices') }}</RouterLink>
-  <h1>{{ current?.number ?? t(section === 'aging' ? 'AP aging' : 'Supplier invoices') }}</h1>
+  <h1>{{ current?.number ?? t(section === 'aging' ? 'AP aging' : section === 'prepayments' ? 'Supplier prepayments' : 'Supplier invoices') }}</h1>
   <nav v-if="!invoiceId" class="section-tabs">
     <RouterLink class="tab-link" to="/payables/invoices" :aria-current="section === 'invoices' ? 'page' : undefined">{{ t('Supplier invoices') }}</RouterLink>
+    <RouterLink class="tab-link" to="/payables/prepayments" :aria-current="section === 'prepayments' ? 'page' : undefined" @click="run(loadPrepayments)">{{ t('Supplier prepayments') }}</RouterLink>
     <RouterLink class="tab-link" to="/payables/aging" :aria-current="section === 'aging' ? 'page' : undefined">{{ t('AP aging') }}</RouterLink>
   </nav>
   <div v-if="!invoiceId" class="actions"><button v-if="section === 'invoices' && permits('create') && !createMode" class="primary" @click="start">{{ t('New supplier invoice') }}</button></div>
   <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
   <p v-if="status" class="success" role="status">{{ t(status) }}</p>
   <p v-if="loading">{{ t('Loading') }}…</p>
+  <template v-else-if="section === 'prepayments'">
+    <form v-if="permits('pay')" v-validated-form class="panel record-form" @submit.prevent="createPrepayment">
+      <h2>{{ t('Record supplier prepayment') }}</h2>
+      <div class="field-wrap"><label>{{ t('Site') }}<select data-field="site_id" v-model="prepayForm.site_id" required>
+        <option v-for="site in workspace.sites.filter(s => s.active && permits('pay', s.id))" :key="site.id" :value="site.id">{{ site.name }}</option>
+      </select></label><FieldHint :label="t('Site')" required /></div>
+      <EntityAutocomplete data-field="supplier_id" :label="t('Supplier')" lookup="suppliers" :choices="Array.from(supplierOptions).map(([key, supplier]) => ({ id: Number(key), name: String(supplier) }))" :placeholder="t('Select supplier')" :empty-value="undefined" required v-model="prepayForm.supplier_id" />
+      <DateInput data-field="posting_date" :label="t('Posting date')" v-model="prepayForm.posting_date" type="date" required />
+      <div class="field-wrap"><label>{{ t('Reference') }}<input data-field="reference" :placeholder="t('e.g., ADV-001')" v-model="prepayForm.reference" required maxlength="100"></label><FieldHint :label="t('Reference')" required /></div>
+      <div class="field-wrap"><label>{{ t('Currency') }}<input data-field="currency" v-model.trim="prepayForm.currency" maxlength="3" pattern="[A-Za-z]{3}" placeholder="AED" required></label><FieldHint :label="t('Currency')" required /></div>
+      <div v-if="prepayForm.currency && prepayForm.currency.toUpperCase() !== 'AED'" class="field-wrap"><label>{{ t('Exchange rate') }}<input data-field="exchange_rate" placeholder="3.67250000" v-model="prepayForm.exchange_rate" inputmode="decimal" required></label><FieldHint :label="t('Exchange rate')" required /></div>
+      <div class="field-wrap"><label>{{ t('Amount') }}<input data-field="amount" :placeholder="t('e.g., 125.50')" v-model="prepayForm.amount" inputmode="decimal" required></label><FieldHint :label="t('Amount')" required /></div>
+      <div class="field-wrap"><label>{{ t('Reason') }}<input data-field="reason" :placeholder="t('Explain the reason')" v-model="prepayForm.reason" maxlength="1000"></label><FieldHint :label="t('Reason')" /></div>
+      <button class="primary" :disabled="busy">{{ t('Save') }}</button>
+    </form>
+    <section class="panel table-panel">
+      <table v-if="prepayments.length">
+        <thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Reference') }}</th><th>{{ t('Supplier') }}</th><th>{{ t('Site') }}</th><th>{{ t('Currency') }}</th><th>{{ t('Exchange rate') }}</th><th>{{ t('Amount') }}</th><th>{{ t('Remaining') }}</th><th>{{ t('Base amount (AED)') }}</th><th>{{ t('Actions') }}</th></tr></thead>
+        <tbody><tr v-for="item in prepayments" :key="item.id">
+          <td>{{ item.number }}</td><td>{{ item.reference }}</td><td>{{ item.supplier }}</td><td>{{ siteName(item.site_id) }}</td>
+          <td>{{ item.currency }}</td><td>{{ item.exchange_rate }}</td><td>{{ item.transaction_amount }}</td><td>{{ item.remaining_transaction_amount }}</td><td>{{ item.remaining_amount }} AED</td>
+          <td><button v-if="permits('pay', item.site_id) && Number(item.remaining_transaction_amount) > 0" class="secondary" :disabled="busy" @click="startApplyPrepayment(item)">{{ t('Apply prepayment') }}</button></td>
+        </tr></tbody>
+      </table>
+      <p v-else class="empty muted">{{ t('No supplier prepayments.') }}</p>
+    </section>
+    <form v-if="applyTarget" v-validated-form class="panel record-form" @submit.prevent="submitApplyPrepayment">
+      <h2>{{ t('Apply prepayment') }} · {{ applyTarget.number }} ({{ applyTarget.remaining_transaction_amount }} {{ applyTarget.currency }})</h2>
+      <DateInput data-field="applyDate" :label="t('Posting date')" v-model="applyDate" type="date" required />
+      <div class="field-wrap" v-for="inv in rows.filter(r => r.status === 'posted' && r.supplier_id === applyTarget!.supplier_id && r.site_id === applyTarget!.site_id && (r.currency || 'AED') === applyTarget!.currency)" :key="inv.id">
+        <label>{{ inv.number }} · {{ inv.supplier_number }} ({{ inv.currency || 'AED' }})
+          <input :placeholder="t('e.g., 125.50')" v-model="applyAllocations[inv.id]" inputmode="decimal">
+        </label><FieldHint :label="inv.number" />
+      </div>
+      <div class="actions">
+        <button class="primary" :disabled="busy">{{ t('Post settlement') }}</button>
+        <button type="button" class="secondary" @click="applyTarget = null">{{ t('Cancel') }}</button>
+      </div>
+    </form>
+  </template>
   <template v-else-if="section === 'aging'">
     <form v-validated-form class="actions" @submit.prevent="showAging">
       <DateInput data-field="asOf" :label="t('As of date')" v-model="asOf" type="date" required />
@@ -303,7 +392,7 @@ import DateInput from './DateInput.vue'
         · <RouterLink :to="{path: '/accounting/journals', query: {entry: current.entry_id}}">JE-{{ current.entry_id }}</RouterLink></p>
       <ul><li v-for="line in current.match" :key="line.movement_id">{{ line.receipt }} · #{{ line.movement_id }}
         · {{ line.quantity }} × {{ line.unit_price }} · {{ line.amount }} AED</li></ul>
-      <ul><li v-for="row in current.settlements" :key="row.entry_id + ':' + row.return_id">{{ t(row.kind === 'payment' ? 'Payment' : 'Supplier credit note') }}
+      <ul><li v-for="row in current.settlements" :key="row.entry_id + ':' + row.return_id">{{ t(row.kind === 'payment' ? 'Payment' : row.kind === 'prepayment' ? 'Supplier prepayment' : 'Supplier credit note') }}
         · {{ row.reference }} · {{ row.date }} · {{ row.amount }} AED
         · <RouterLink :to="{path: '/accounting/journals', query: {entry: row.entry_id}}">JE-{{ row.entry_id }}</RouterLink></li></ul>
       <p v-if="current.reversal_entry_id"><RouterLink :to="{path: '/accounting/journals', query: {entry: current.reversal_entry_id}}">{{ t('Reversal journal') }}</RouterLink></p>

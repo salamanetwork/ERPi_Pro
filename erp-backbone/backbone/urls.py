@@ -220,6 +220,8 @@ urlpatterns = [
     path("api/ap/orders", ap.orders),
     path("api/ap/orders/<int:pk>/receipts", ap.receipts),
     path("api/ap/payments", ap.payments),
+    path("api/ap/prepayments", ap.prepayments),
+    path("api/ap/prepayments/<int:pk>/apply", ap.apply_prepayment),
     path("api/ap/aging", ap.aging),
     path("api/accounting/setup", finance.setup),
     path("api/accounting/accounts", finance.account),

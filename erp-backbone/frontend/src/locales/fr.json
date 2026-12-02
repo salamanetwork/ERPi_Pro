@@ -2033,5 +2033,17 @@
   "Realized FX gain/loss": "Gain/perte de change réalisé",
   "Import OFX / QFX": "Importer OFX / QFX",
   "Smart auto-match suggestions": "Suggestions de rapprochement automatique",
-  "Source": "Source"
+  "Source": "Source",
+  "Customer prepayment": "Acompte client",
+  "Prepayment application": "Imputation d'acompte",
+  "New prepayment": "Nouvel acompte",
+  "Apply prepayment": "Appliquer l'acompte",
+  "Supplier prepayments": "Acomptes fournisseurs",
+  "Supplier prepayment": "Acompte fournisseur",
+  "Record supplier prepayment": "Enregistrer un acompte fournisseur",
+  "No supplier prepayments.": "Aucun acompte fournisseur.",
+  "Supplier prepayment recorded.": "Acompte fournisseur enregistré.",
+  "Supplier prepayment applied.": "Acompte fournisseur appliqué.",
+  "Select supplier": "Sélectionner un fournisseur",
+  "e.g., ADV-001": "ex. ADV-001"
 }

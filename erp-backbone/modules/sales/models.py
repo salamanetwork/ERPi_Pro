@@ -58,7 +58,8 @@ class Document(models.Model):
     @property
     def number(self):
         prefix = {"quote": "QT", "order": "SO", "delivery": "DN", "invoice": "SI",
-                  "receipt": "SR", "return": "RT", "credit": "CN"}
+                  "receipt": "SR", "return": "RT", "credit": "CN",
+                  "prepayment": "DP", "prepay_apply": "PA"}
         return f"{prefix[self.kind]}-{self.pk:06d}"
 
 

@@ -2033,5 +2033,17 @@
   "Realized FX gain/loss": "वास्तविक विदेशी मुद्रा लाभ/हानि",
   "Import OFX / QFX": "OFX / QFX आयात करें",
   "Smart auto-match suggestions": "स्मार्ट ऑटो-मैच सुझाव",
-  "Source": "स्रोत"
+  "Source": "स्रोत",
+  "Customer prepayment": "ग्राहक अग्रिम भुगतान",
+  "Prepayment application": "अग्रिम भुगतान समायोजन",
+  "New prepayment": "नया अग्रिम भुगतान",
+  "Apply prepayment": "अग्रिम भुगतान लागू करें",
+  "Supplier prepayments": "आपूर्तिकर्ता अग्रिम भुगतान",
+  "Supplier prepayment": "आपूर्तिकर्ता अग्रिम भुगतान",
+  "Record supplier prepayment": "आपूर्तिकर्ता अग्रिम भुगतान दर्ज करें",
+  "No supplier prepayments.": "कोई आपूर्तिकर्ता अग्रिम भुगतान नहीं है।",
+  "Supplier prepayment recorded.": "आपूर्तिकर्ता अग्रिम भुगतान दर्ज किया गया।",
+  "Supplier prepayment applied.": "आपूर्तिकर्ता अग्रिम भुगतान लागू किया गया।",
+  "Select supplier": "आपूर्तिकर्ता चुनें",
+  "e.g., ADV-001": "उदा., ADV-001"
 }
