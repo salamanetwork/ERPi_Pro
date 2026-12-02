@@ -429,3 +429,33 @@ class PayablesTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(accounts["AP-CONTROL"], Decimal("-1480.00"))
         self.assertEqual(accounts["FX-REALIZED"], Decimal("-30.00"))
         self.assertEqual(sum(accounts.values()), Decimal("0.00"))
+
+    def test_audit_orphan_fx_command(self):
+        """Verify audit_orphan_fx reports CLEAN on settled books and detects orphan base residuals."""
+        from io import StringIO
+        from django.core.management import call_command, CommandError
+        from accounting.models import Account, Entry, Ledger, Line
+
+        out = StringIO()
+        call_command("audit_orphan_fx", "--json", stdout=out)
+        self.assertIn('"status": "CLEAN"', out.getvalue())
+
+        # Inject a deliberate 30.00 AED orphan (0.00 USD transaction_amount) to verify detection
+        ledger = Ledger.objects.first()
+        ar_acc, _ = Account.objects.get_or_create(
+            ledger=ledger, code="SALES-AR",
+            defaults={"name": "Accounts Receivable", "kind": "asset", "active": True, "detail": True, "control": True},
+        )
+        offset_acc, _ = Account.objects.get_or_create(
+            ledger=ledger, code="9999",
+            defaults={"name": "Suspense", "kind": "expense", "active": True, "detail": True},
+        )
+        entry = Entry.objects.create(
+            ledger=ledger, date=date(2026, 11, 6), currency="USD", exchange_rate=Decimal("3.70000000"),
+            description="Simulated orphan FX residual",
+        )
+        Line.objects.create(entry=entry, account=ar_acc, amount=Decimal("30.00"), transaction_amount=Decimal("0.00"))
+        Line.objects.create(entry=entry, account=offset_acc, amount=Decimal("-30.00"), transaction_amount=Decimal("0.00"))
+
+        with self.assertRaises(CommandError):
+            call_command("audit_orphan_fx", "--fail-on-orphan", stdout=StringIO())
