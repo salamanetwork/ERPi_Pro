@@ -4,7 +4,7 @@ from django.db import transaction
 
 from accounting.models import Posting, Reference
 from accounting.payables import ZERO, control
-from accounting.services import convert_to_base, period_for, posted_entry, rule_for
+from accounting.services import compute_realized_fx_on_settlement, convert_to_base, period_for, posted_entry, rule_for
 from backbone.http import Problem
 
 
@@ -23,7 +23,8 @@ def cost_on_source(doc):
 
 
 def sales_lines(ledger, doc):
-    rule = rule_for(ledger, "sales_" + doc.kind, doc.date)
+    rule_kind = "sales_receipt" if doc.kind in ("prepayment", "prepay_apply") else "sales_" + doc.kind
+    rule = rule_for(ledger, rule_kind, doc.date)
     tx_amount = doc.amount
     rate = doc.exchange_rate or Decimal("1")
     is_fx = doc.currency != ledger.currency
@@ -54,13 +55,73 @@ def sales_lines(ledger, doc):
             lines.append((fx_realized, -fx_diff, ZERO))
         return rule, lines
 
-    if doc.kind == "receipt":
+    if doc.kind == "prepayment":
+        prepay_acct = control(ledger, "SALES-PREPAY", "liability")
+        return rule, [
+            (rule.inventory, base_amount, tx_val),
+            (prepay_acct, -base_amount, -tx_val),
+        ]
+
+    if doc.kind == "prepay_apply":
+        # IAS 21.16: Customer prepayments are non-monetary items settled at historical prepayment rate without FX gain/loss.
+        prepay_acct = control(ledger, "SALES-PREPAY", "liability")
+        deposit = doc.source
+        dep_rate = deposit.exchange_rate or Decimal("1")
+        lines = []
+        total_applied_base = ZERO
+        total_applied_tx = ZERO
+        for line in doc.lines:
+            inv = doc.allocations[int(line["invoice_id"])]
+            alloc_tx = Decimal(line["amount"])
+            alloc_base = convert_to_base(alloc_tx, dep_rate) if is_fx else alloc_tx
+            alloc_tx_signed = -alloc_tx if is_fx else ZERO
+            lines.append((originating_rule(inv).offset, -alloc_base, alloc_tx_signed))
+            total_applied_base += alloc_base
+            total_applied_tx += alloc_tx if is_fx else ZERO
+        lines.insert(0, (prepay_acct, total_applied_base, total_applied_tx))
+        return rule, lines
+
+    if doc.kind in ("receipt", "prepay_apply"):
+        from .models import Document
+
         lines = [(rule.inventory, base_amount, tx_val)]
         total_alloc_base = ZERO
         for line in doc.lines:
             inv = doc.allocations[int(line["invoice_id"])]
+            inv_rate = inv.exchange_rate or Decimal("1")
             alloc_tx = Decimal(line["amount"])
-            alloc_base = convert_to_base(alloc_tx, inv.exchange_rate or Decimal("1")) if is_fx else alloc_tx
+            if is_fx:
+                inv_base_total = convert_to_base(inv.amount, inv_rate)
+                prior_tx = ZERO
+                prior_base = ZERO
+                for adj in Document.objects.filter(
+                    customer_id=inv.customer_id,
+                    site_id=inv.site_id,
+                    kind__in=("credit", "receipt", "prepay_apply"),
+                    postingevent__posting__state="posted",
+                ).exclude(pk=doc.pk):
+                    if adj.kind == "credit" and adj.source_id == inv.pk:
+                        prior_tx += adj.amount
+                        prior_base += convert_to_base(adj.amount, adj.exchange_rate or Decimal("1"))
+                    elif adj.kind == "receipt":
+                        for prev_line in adj.lines:
+                            if int(prev_line["invoice_id"]) == inv.pk:
+                                p_tx = Decimal(prev_line["amount"])
+                                prior_tx += p_tx
+                                prior_base += convert_to_base(p_tx, inv_rate)
+                    elif adj.kind == "prepay_apply":
+                        dep_rate = (adj.source.exchange_rate or Decimal("1")) if adj.source_id else inv_rate
+                        for prev_line in adj.lines:
+                            if int(prev_line["invoice_id"]) == inv.pk:
+                                p_tx = Decimal(prev_line["amount"])
+                                prior_tx += p_tx
+                                prior_base += convert_to_base(p_tx, dep_rate)
+                if prior_tx + alloc_tx == inv.amount:
+                    alloc_base = inv_base_total - prior_base
+                else:
+                    alloc_base = convert_to_base(alloc_tx, inv_rate)
+            else:
+                alloc_base = alloc_tx
             alloc_tx_signed = -alloc_tx if is_fx else ZERO
             lines.append((originating_rule(inv).offset, -alloc_base, alloc_tx_signed))
             total_alloc_base += alloc_base
@@ -72,10 +133,23 @@ def sales_lines(ledger, doc):
 
     if doc.kind == "credit":
         delivery = originating_rule(doc.source.source if doc.source.source_id else doc.source)
-        return rule, [
-            (delivery.revenue, base_amount, tx_val),
+        source_rate = doc.source.exchange_rate or Decimal("1")
+        base_source = convert_to_base(tx_amount, source_rate) if is_fx else tx_amount
+        lines = [
+            (delivery.revenue, base_source, tx_val),
             (original.offset, -base_amount, -tx_val),
         ]
+        if is_fx:
+            fx_amount = compute_realized_fx_on_settlement(
+                original_rate=source_rate,
+                settlement_rate=rate,
+                foreign_amount=tx_amount,
+                is_asset=True,
+            )
+            if fx_amount:
+                fx_realized = control(ledger, "FX-REALIZED", "expense")
+                lines.append((fx_realized, -fx_amount, ZERO))
+        return rule, lines
 
     shipped = doc.source.source.source if doc.source.kind == "credit" else doc.source
     original = originating_rule(shipped)
@@ -104,7 +178,7 @@ def process_sales(row, actor, override, note):
             if any(day < dep.entry.date for dep in dependencies):
                 raise Problem("finance_before_original", 409)
             period = period_for(row.ledger, day)
-            if doc.kind == "receipt":
+            if doc.kind in ("receipt", "prepay_apply"):
                 from .models import Document
 
                 invoice_ids = [int(line["invoice_id"]) for line in doc.lines]

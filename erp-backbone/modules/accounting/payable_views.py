@@ -13,8 +13,11 @@ from backbone.services.documents import archive_rows, reject_archived
 from inventory.models import Movement
 from purchasing.models import PurchaseOrder
 from purchasing.money import check_total, decimal_value
-from .models import Account, Accrual, InvoiceMatch, SettlementAllocation, SupplierInvoice, SupplierSettlement
-from .payables import ZERO, control, exposure, match_preview, parse_lines, posting_drafts, posting_period, posting_reviewers, transaction_exposure
+from .models import (
+    Account, Accrual, InvoiceMatch, SettlementAllocation, SupplierInvoice,
+    SupplierPrepayment, SupplierPrepaymentApplication, SupplierSettlement,
+)
+from .payables import prorate, ZERO, control, exposure, match_preview, parse_lines, posting_drafts, posting_period, posting_reviewers, transaction_exposure
 from .services import convert_to_base, ledger_lock, posted_entry, resolve_rate
 from .views import day_field
 
@@ -65,7 +68,12 @@ def serialize(row, detail=False):
                           "entry_id": alloc.settlement.entry_id, "amount": str(alloc.amount),
                           "date": alloc.settlement.entry.date.isoformat(), "reason": alloc.settlement.reason,
                           "return_id": alloc.return_movement_id}
-                          for alloc in row.allocations.select_related("settlement__entry").order_by("pk")])
+                          for alloc in row.allocations.select_related("settlement__entry").order_by("pk")]
+                      + [{"kind": "prepayment", "reference": app.prepayment.reference,
+                          "entry_id": app.entry_id, "amount": str(app.amount),
+                          "date": app.entry.date.isoformat(), "reason": app.prepayment.reason,
+                          "return_id": None}
+                          for app in row.prepayment_applications.select_related("prepayment", "entry").order_by("pk")])
     return result
 
 
@@ -411,10 +419,25 @@ def credits(request, pk):
     user = request.user
     row = find(user, pk)
     if request.method == "GET":
-        return {"items": [{"movement_id": move.pk, "receipt": move.receipt.number, "match_id": match.pk,
-                            "amount": part["amount"], "quantity": part["quantity"],
-                            "ready": hasattr(move, "posting") and bool(move.posting.entry_id)}
-                           for move, match, part in open_credits(row)]}
+        items = []
+        for move, match, part in open_credits(row):
+            base_amt = Decimal(part["amount"])
+            tx_amt = (
+                prorate(match.transaction_amount, Decimal(part["quantity"]), match.quantity)
+                if match.transaction_amount and match.quantity
+                else base_amt
+            )
+            items.append({
+                "movement_id": move.pk,
+                "receipt": move.receipt.number,
+                "match_id": match.pk,
+                "currency": row.currency or "AED",
+                "transaction_amount": str(tx_amt),
+                "amount": part["amount"],
+                "quantity": part["quantity"],
+                "ready": hasattr(move, "posting") and bool(move.posting.entry_id),
+            })
+        return {"items": items}
     require_ap(user, "credit", row.site_id)
     data = body(request)
     day = day_field(data, "posting_date")
@@ -424,6 +447,16 @@ def credits(request, pk):
         current = find(user, pk, lock=True)
         ledger = ledger_lock()
         period = posting_period(ledger, day)
+        inv_currency = current.currency or ledger.currency
+        is_fx = inv_currency != ledger.currency
+        if not is_fx:
+            credit_rate = Decimal("1.00000000")
+        elif data.get("exchange_rate") is not None:
+            credit_rate = decimal_value(data.get("exchange_rate"), 18, 8, "exchange_rate")
+            if credit_rate <= 0:
+                raise Problem("invalid_exchange_rate", 400)
+        else:
+            credit_rate = resolve_rate(ledger, inv_currency, day)
         allocations = []
         for move, match, part in open_credits(current):
             if move.pk != move_id:
@@ -432,15 +465,33 @@ def credits(request, pk):
                 raise Problem("ap_return_not_posted", 409)
             if day < max(current.entry.date, move.posting.entry.date):
                 raise Problem("ap_before_source", 409)
-            allocations.append({"invoice": current, "return_movement": move, "match": match,
-                                "amount": Decimal(part["amount"])})
+            base_amt = Decimal(part["amount"])
+            tx_amt = (
+                prorate(match.transaction_amount, Decimal(part["quantity"]), match.quantity)
+                if is_fx and match.transaction_amount and match.quantity
+                else base_amt
+            )
+            allocations.append({
+                "invoice": current,
+                "return_movement": move,
+                "match": match,
+                "transaction_amount": tx_amt,
+                "amount": base_amt,
+            })
         if not allocations:
             raise Problem("ap_credit_unavailable", 409)
         declared = decimal_value(data.get("amount"), 15, 2, "amount")
-        if declared != sum((item["amount"] for item in allocations), ZERO):
+        expected_declared = sum((item["transaction_amount"] if is_fx else item["amount"] for item in allocations), ZERO)
+        if declared != expected_declared:
             raise Problem("ap_total_mismatch", 409)
-        return post_settlement(user, ledger, period, day, "credit", current, data, allocations,
-                               control(ledger, "AP-CONTROL", "liability"), control(ledger, "AP-RETURNS", "asset"))
+        tx_total = sum((item["transaction_amount"] for item in allocations), ZERO)
+        ap_base_total = sum((item["amount"] for item in allocations), ZERO)
+        credit_base_total = convert_to_base(tx_total, credit_rate) if is_fx else ap_base_total
+        return post_settlement(
+            user, ledger, period, day, "credit", current, data, allocations,
+            control(ledger, "AP-CONTROL", "liability"), control(ledger, "AP-RETURNS", "asset"),
+            currency_code=inv_currency, rate=credit_rate, bank_base_total=credit_base_total,
+        )
 
     return once(request, "ap.credit", {"id": pk, **data}, commit)
 
@@ -524,3 +575,204 @@ def aging(request):
     return {"as_of": day.isoformat(), "items": items, "total": str(sum(totals.values(), ZERO)),
             "buckets": {key: str(value) for key, value in totals.items()},
             "currency_totals": {key: str(value) for key, value in currency_totals.items()}}
+
+
+def serialize_prepayment(row):
+    from django.db.models import Sum
+    applied_tx = row.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+    applied_base = row.applications.aggregate(v=Sum("amount"))["v"] or ZERO
+    return {
+        "id": row.pk,
+        "number": row.document_number,
+        "supplier_id": row.supplier_id,
+        "supplier": row.supplier.name,
+        "site_id": row.site_id,
+        "reference": row.reference,
+        "reason": row.reason,
+        "currency": row.currency,
+        "exchange_rate": str(row.exchange_rate),
+        "transaction_amount": str(row.transaction_amount),
+        "amount": str(row.amount),
+        "applied_transaction_amount": str(applied_tx),
+        "applied_amount": str(applied_base),
+        "remaining_transaction_amount": str(row.transaction_amount - applied_tx),
+        "remaining_amount": str(row.amount - applied_base),
+        "posting_date": row.entry.date.isoformat() if row.entry_id else None,
+        "entry_id": row.entry_id,
+    }
+
+
+@never_cache
+@endpoint("GET", "POST", module="supplier_invoices")
+def prepayments(request):
+    user = request.user
+    require_ap(user)
+    if request.method == "GET":
+        rows = visible(
+            SupplierPrepayment.objects.select_related("supplier", "entry").order_by("-id"),
+            user,
+            "ap.view",
+        )
+        return {"items": [serialize_prepayment(row) for row in rows]}
+    data = body(request)
+    site_id = identifier(data.get("site_id"), "site")
+    require_ap(user, "pay", site_id)
+    from purchasing.models import Supplier
+    from purchasing.orders import active_supplier
+    from .models import Currency
+    supplier_id = identifier(data.get("supplier_id"), "supplier")
+    day = day_field(data, "posting_date")
+    reference = string(data, "reference", 100)
+    reason = string(data, "reason", 1000, required=False)
+    tx_amount = decimal_value(data.get("amount"), 15, 2, "amount")
+    if tx_amount <= 0:
+        raise Problem("ap_amount_too_small", 409)
+
+    def commit():
+        from backbone.site_admin import require_active_site
+        require_active_site(site_id, lock=True)
+        supplier = Supplier.objects.filter(pk=supplier_id).first()
+        if supplier is None:
+            raise Problem("invalid_supplier")
+        active_supplier(supplier.pk)
+        ledger = ledger_lock()
+        period = posting_period(ledger, day)
+        code = (string(data, "currency", 3) if "currency" in data else (ledger.currency or "AED")).upper()
+        if code == ledger.currency:
+            rate = Decimal("1.00000000")
+            base_amount = tx_amount
+            tx_signed = ZERO
+        else:
+            if not Currency.objects.filter(code=code, active=True).exists():
+                raise Problem("currency_disabled_or_unknown", 400)
+            if data.get("exchange_rate") is not None:
+                rate = decimal_value(data.get("exchange_rate"), 18, 8, "exchange_rate")
+                if rate <= 0:
+                    raise Problem("invalid_exchange_rate", 400)
+            else:
+                rate = resolve_rate(ledger, code, day)
+            base_amount = convert_to_base(tx_amount, rate)
+            tx_signed = tx_amount
+        bank = Account.objects.filter(
+            ledger=ledger, code="1100", kind="asset", detail=True, active=True, control=False
+        ).first()
+        if bank is None:
+            raise Problem("finance_account_unavailable", 409)
+        prepay_acct = control(ledger, "AP-PREPAY", "asset")
+        try:
+            with transaction.atomic():
+                entry = posted_entry(
+                    ledger, period, day, user.get_username(),
+                    f"Supplier prepayment {reference}",
+                    "ap_prepay",
+                    [
+                        (prepay_acct, base_amount, site_id, None, tx_signed),
+                        (bank, -base_amount, site_id, None, -tx_signed),
+                    ],
+                    currency=code,
+                    exchange_rate=rate,
+                )
+                row = SupplierPrepayment.objects.create(
+                    supplier=supplier,
+                    site_id=site_id,
+                    reference=reference,
+                    reason=reason,
+                    currency=code,
+                    exchange_rate=rate,
+                    transaction_amount=tx_amount,
+                    amount=base_amount,
+                    entry=entry,
+                )
+        except IntegrityError as failure:
+            if getattr(getattr(failure.__cause__, "diag", None), "constraint_name", None) == "ap_supplier_prepayment_reference":
+                raise Problem("ap_duplicate_prepayment", 409) from None
+            raise
+        audit(user, "ap.prepayment", f"{row.document_number} / {entry.number}")
+        return serialize_prepayment(row)
+
+    return once(request, "ap.prepayment", data, commit)
+
+
+@never_cache
+@endpoint("POST", module="supplier_invoices")
+def apply_prepayment(request, pk):
+    user = request.user
+    data = body(request)
+    day = day_field(data, "posting_date")
+    lines = data.get("allocations")
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 100:
+        raise Problem("invalid_lines")
+    amounts = {}
+    for line in lines:
+        if not isinstance(line, dict):
+            raise Problem("invalid_lines")
+        key = identifier(line.get("invoice_id"), "invoice")
+        amount = decimal_value(line.get("amount"), 15, 2, "amount")
+        if key in amounts or amount <= 0:
+            raise Problem("invalid_lines")
+        amounts[key] = amount
+
+    prepay = visible(SupplierPrepayment.objects.all(), user, "ap.view").filter(pk=pk).first()
+    if prepay is None:
+        raise Problem("not_found", 404)
+    require_ap(user, "pay", prepay.site_id)
+
+    def commit():
+        from django.db.models import Sum
+        deposit = SupplierPrepayment.objects.select_for_update().filter(pk=pk).first()
+        invoices = [find(user, inv_pk, lock=True) for inv_pk in sorted(amounts)]
+        ledger = ledger_lock()
+        period = posting_period(ledger, day)
+        if day < deposit.entry.date:
+            raise Problem("ap_before_source", 409)
+        is_fx = deposit.currency != ledger.currency
+        applied_tx_so_far = deposit.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+        rem_tx_deposit = deposit.transaction_amount - applied_tx_so_far
+        allocations = []
+        total_tx = ZERO
+        total_base = ZERO
+        for row in invoices:
+            require_ap(user, "pay", row.site_id)
+            if row.supplier_id != deposit.supplier_id or row.site_id != deposit.site_id:
+                raise Problem("ap_payment_scope", 409)
+            if (row.currency or ledger.currency) != deposit.currency:
+                raise Problem("ap_payment_currency_mismatch", 409)
+            if row.status != "posted" or not row.entry_id or day < row.entry.date:
+                raise Problem("ap_before_invoice", 409)
+            tx_rem = transaction_exposure(row)[2]
+            tx_alloc = amounts[row.pk]
+            if tx_alloc > tx_rem:
+                raise Problem("ap_balance_conflict", 409)
+            # IAS 21.16: Non-monetary supplier prepayment settled at historical prepayment rate without FX gain/loss.
+            base_alloc = convert_to_base(tx_alloc, deposit.exchange_rate) if is_fx else tx_alloc
+            allocations.append((row, tx_alloc, base_alloc))
+            total_tx += tx_alloc
+            total_base += base_alloc
+        if total_tx <= 0 or total_tx > rem_tx_deposit:
+            raise Problem("ap_prepayment_insufficient", 409)
+        ap_acct = control(ledger, "AP-CONTROL", "liability")
+        prepay_acct = control(ledger, "AP-PREPAY", "asset")
+        tx_signed = total_tx if is_fx else ZERO
+        entry = posted_entry(
+            ledger, period, day, user.get_username(),
+            f"Apply supplier prepayment {deposit.document_number}",
+            "ap_prepay_apply",
+            [
+                (ap_acct, total_base, deposit.site_id, None, tx_signed),
+                (prepay_acct, -total_base, deposit.site_id, None, -tx_signed),
+            ],
+            currency=deposit.currency,
+            exchange_rate=deposit.exchange_rate,
+        )
+        for row, tx_alloc, base_alloc in allocations:
+            SupplierPrepaymentApplication.objects.create(
+                prepayment=deposit,
+                invoice=row,
+                transaction_amount=tx_alloc,
+                amount=base_alloc,
+                entry=entry,
+            )
+        audit(user, "ap.prepayment.apply", f"{deposit.document_number} / {entry.number}")
+        return serialize_prepayment(deposit)
+
+    return once(request, "ap.prepayment.apply", {"id": pk, **data}, commit)

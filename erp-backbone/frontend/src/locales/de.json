@@ -2033,5 +2033,17 @@
   "Realized FX gain/loss": "Realisierter Währungsgewinn/-verlust",
   "Import OFX / QFX": "OFX / QFX importieren",
   "Smart auto-match suggestions": "Intelligente Abgleichvorschläge",
-  "Source": "Quelle"
+  "Source": "Quelle",
+  "Customer prepayment": "Kundenanzahlung",
+  "Prepayment application": "Anzahlungsverrechnung",
+  "New prepayment": "Neue Anzahlung",
+  "Apply prepayment": "Anzahlung verrechnen",
+  "Supplier prepayments": "Lieferantenanzahlungen",
+  "Supplier prepayment": "Lieferantenanzahlung",
+  "Record supplier prepayment": "Lieferantenanzahlung erfassen",
+  "No supplier prepayments.": "Keine Lieferantenanzahlungen.",
+  "Supplier prepayment recorded.": "Lieferantenanzahlung erfasst.",
+  "Supplier prepayment applied.": "Lieferantenanzahlung verrechnet.",
+  "Select supplier": "Lieferant auswählen",
+  "e.g., ADV-001": "z. B. ADV-001"
 }

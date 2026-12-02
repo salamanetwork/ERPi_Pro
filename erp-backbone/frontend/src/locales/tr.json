@@ -2033,5 +2033,17 @@
   "Realized FX gain/loss": "Gerçekleşen kur farkı kârı/zararı",
   "Import OFX / QFX": "OFX / QFX içe aktar",
   "Smart auto-match suggestions": "Akıllı otomatik eşleştirme önerileri",
-  "Source": "Kaynak"
+  "Source": "Kaynak",
+  "Customer prepayment": "Müşteri avansı",
+  "Prepayment application": "Avans mahsubu",
+  "New prepayment": "Yeni avans",
+  "Apply prepayment": "Avansı mahsup et",
+  "Supplier prepayments": "Tedarikçi avansları",
+  "Supplier prepayment": "Tedarikçi avansı",
+  "Record supplier prepayment": "Tedarikçi avansı kaydet",
+  "No supplier prepayments.": "Tedarikçi avansı yok.",
+  "Supplier prepayment recorded.": "Tedarikçi avansı kaydedildi.",
+  "Supplier prepayment applied.": "Tedarikçi avansı mahsup edildi.",
+  "Select supplier": "Tedarikçi seçin",
+  "e.g., ADV-001": "örn. ADV-001"
 }

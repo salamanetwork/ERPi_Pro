@@ -333,6 +333,50 @@ def ensure_ledger_fx_accounts(sender, instance, created, **kwargs):
             "active": True,
         },
     )
+    Account.objects.get_or_create(
+        ledger=instance,
+        code="SALES-PREPAY",
+        defaults={
+            "name": "Customer Prepayments",
+            "kind": "liability",
+            "detail": True,
+            "active": True,
+            "control": True,
+        },
+    )
+    Account.objects.get_or_create(
+        ledger=instance,
+        code="AP-PREPAY",
+        defaults={
+            "name": "Supplier Prepayments",
+            "kind": "asset",
+            "detail": True,
+            "active": True,
+            "control": True,
+        },
+    )
+    Account.objects.get_or_create(
+        ledger=instance,
+        code="SALES-PREPAY",
+        defaults={
+            "name": "Customer Prepayments",
+            "kind": "liability",
+            "detail": True,
+            "active": True,
+            "control": True,
+        },
+    )
+    Account.objects.get_or_create(
+        ledger=instance,
+        code="AP-PREPAY",
+        defaults={
+            "name": "Supplier Prepayments",
+            "kind": "asset",
+            "detail": True,
+            "active": True,
+            "control": True,
+        },
+    )
 
 
 class FxRevaluationRun(models.Model):
@@ -396,3 +440,31 @@ class FxRevaluationLine(models.Model):
         indexes = [
             models.Index(fields=["run", "source_kind"], name="rpt_fxrl_run_kind"),
         ]
+
+
+class SupplierPrepayment(models.Model):
+    supplier = models.ForeignKey("purchasing.Supplier", on_delete=models.PROTECT)
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT)
+    reference = models.CharField(max_length=100)
+    reason = models.CharField(max_length=1000, blank=True)
+    currency = models.CharField(max_length=3, default="AED")
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
+    transaction_amount = models.DecimalField(max_digits=26, decimal_places=2, default=0)
+    amount = models.DecimalField(max_digits=26, decimal_places=2)
+    entry = models.OneToOneField(Entry, on_delete=models.PROTECT, related_name="supplier_prepayment")
+
+    @property
+    def document_number(self):
+        return f"VP-{self.pk:06d}"
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["supplier", "reference"],
+                                                name="ap_supplier_prepayment_reference")]
+
+
+class SupplierPrepaymentApplication(models.Model):
+    prepayment = models.ForeignKey(SupplierPrepayment, on_delete=models.PROTECT, related_name="applications")
+    invoice = models.ForeignKey(SupplierInvoice, on_delete=models.PROTECT, related_name="prepayment_applications")
+    transaction_amount = models.DecimalField(max_digits=26, decimal_places=2, default=0)
+    amount = models.DecimalField(max_digits=26, decimal_places=2)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, related_name="supplier_prepayment_applications")

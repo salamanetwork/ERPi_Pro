@@ -22,7 +22,8 @@ from .models import Customer, Document, PostingEvent
 
 MODULE = "sales"
 KIND_PERMISSION = {"quote": "quote", "order": "order", "delivery": "deliver", "invoice": "invoice",
-                   "receipt": "collect", "return": "return", "credit": "credit"}
+                   "receipt": "collect", "return": "return", "credit": "credit",
+                   "prepayment": "collect", "prepay_apply": "collect"}
 
 
 def customer_data(row):
@@ -165,12 +166,20 @@ def quote_lines(data):
 def invoice_balance(invoice):
     remaining = invoice.amount
     for row in Document.objects.filter(customer_id=invoice.customer_id, site_id=invoice.site_id,
-                                       kind__in=("credit", "receipt")):
+                                       kind__in=("credit", "receipt", "prepay_apply")):
         if row.kind == "credit" and row.source_id == invoice.pk:
             remaining -= row.amount
-        elif row.kind == "receipt":
+        elif row.kind in ("receipt", "prepay_apply"):
             remaining -= sum((Decimal(line["amount"]) for line in row.lines if line["invoice_id"] == invoice.pk), Decimal(0))
     return remaining
+
+
+def prepayment_balance(deposit):
+    applied = sum(
+        (child.amount for child in deposit.children.filter(kind="prepay_apply")),
+        Decimal("0"),
+    )
+    return deposit.amount - applied
 
 
 def order_progress(order):
@@ -376,6 +385,90 @@ def receipt(user, first, data):
     return row
 
 
+def prepayment(user, data):
+    site_id = identifier(data.get("site_id"), "site")
+    require(user, "sales.view", site_id)
+    require(user, "sales.collect", site_id)
+    from backbone.site_admin import require_active_site
+    require_active_site(site_id, lock=True)
+    customer = Customer.objects.filter(
+        pk=identifier(data.get("customer_id"), "customer"),
+        active=True,
+        is_deleted=False,
+    ).first()
+    if not customer:
+        raise Problem("invalid_customer")
+    day = dated(data)
+    ledger = active_ledger(day)
+    amount = decimal_value(data.get("amount"), 15, 2, "amount")
+    if amount <= 0:
+        raise Problem("sales_amount_too_small", 409)
+    currency, rate = resolve_sales_fx(data, day, ledger=ledger)
+    lines = [{"id": 1, "description": "Customer prepayment", "amount": str(amount)}]
+    row = create(
+        user, "prepayment", site_id, customer, day, lines,
+        status="recorded", currency=currency, exchange_rate=rate,
+        reason=string(data, "reason", 1000, required=False),
+    )
+    post_document(row, ledger)
+    return row
+
+
+def prepay_apply(user, deposit, data):
+    if deposit.kind != "prepayment":
+        raise Problem("invalid_source")
+    day = dated(data, deposit)
+    ledger = active_ledger(day)
+    raw_lines = entries(data)
+    requested_ids = []
+    for index, line in enumerate(raw_lines):
+        with field_path(f"lines.{index}"):
+            inv_id = identifier(line.get("invoice_id"), "invoice")
+            if inv_id in requested_ids:
+                raise Problem("sales_invalid_allocation", 409)
+            requested_ids.append(inv_id)
+    locked_invoices = {
+        inv.pk: inv
+        for inv in visible(
+            Document.objects.filter(kind="invoice", pk__in=requested_ids).order_by("pk").select_for_update(),
+            user,
+            "sales.view",
+        )
+    }
+    lines, sources = [], []
+    total_apply = Decimal("0")
+    for index, line in enumerate(raw_lines):
+        with field_path(f"lines.{index}"):
+            inv_id = requested_ids[index]
+            inv = locked_invoices.get(inv_id)
+            if inv is None:
+                raise Problem("not_found", 404)
+            value = decimal_value(line.get("amount"), 15, 2, "amount")
+            if (
+                inv.customer_id != deposit.customer_id
+                or inv.site_id != deposit.site_id
+                or inv.currency != deposit.currency
+                or inv.date > day
+                or value <= 0
+                or value > invoice_balance(inv)
+            ):
+                raise Problem("sales_invalid_allocation", 409)
+            total_apply += value
+            sources.append(inv)
+            lines.append({"invoice_id": inv.pk, "amount": str(value)})
+    if total_apply <= 0 or total_apply > prepayment_balance(deposit):
+        raise Problem("sales_prepayment_insufficient", 409)
+    # IAS 21.16: Settle at the historical prepayment exchange rate without FX gain/loss.
+    row = create(
+        user, "prepay_apply", deposit.site_id, deposit.customer, day, lines,
+        source=deposit, status="recorded",
+        currency=deposit.currency, exchange_rate=deposit.exchange_rate,
+        reason=string(data, "reason", 1000, required=False),
+    )
+    post_document(row, ledger, [deposit, *sources])
+    return row
+
+
 def credit(user, bill, data):
     day = dated(data, bill)
     ledger = active_ledger(day)
@@ -390,8 +483,9 @@ def credit(user, bill, data):
         if amount <= 0:
             raise Problem("sales_amount_too_small", 409)
         lines.append({**source, "invoice_line_id": source["id"], "quantity": str(qty), "amount": str(amount)})
+    currency, rate = resolve_sales_fx(data, day, currency=bill.currency, ledger=ledger)
     row = create(user, "credit", bill.site_id, bill.customer, day, lines, source=bill, order=bill.order,
-                 currency=bill.currency, exchange_rate=bill.exchange_rate,
+                 currency=currency, exchange_rate=rate,
                  snapshot=bill.snapshot, status="issued", reason=string(data, "reason", 1000))
     post_document(row, ledger, [bill])
     return row
@@ -470,23 +564,27 @@ def documents(request):
     kind = data.get("kind")
     if not isinstance(kind, str) or kind not in KIND_PERMISSION:
         raise Problem("invalid_kind")
-    if kind != "quote":
+    if kind not in ("quote", "prepayment"):
         source = scoped(user, data.get("source_id"))
         require(user, "sales." + KIND_PERMISSION[kind], source.site_id)
     else:
         site_id = identifier(data.get("site_id"), "site")
         require(user, "sales.view", site_id)
-        require(user, "sales.quote", site_id)
+        require(user, "sales." + KIND_PERMISSION[kind], site_id)
 
     def commit():
         if kind == "quote":
             row = quote(user, data)
             return summary(row, True)
+        if kind == "prepayment":
+            row = prepayment(user, data)
+            return summary(row, True)
         # All financial and stock actions for an order take its row lock first.
         anchor = scoped(user, source.order_id or source.pk, lock=True)
         current = anchor if source.pk == anchor.pk else scoped(user, source.pk, lock=True)
         allowed = {"order": ("quote",), "delivery": ("order",), "invoice": ("delivery",),
-                   "receipt": ("invoice",), "credit": ("invoice",), "return": ("delivery", "credit")}
+                   "receipt": ("invoice",), "credit": ("invoice",), "return": ("delivery", "credit"),
+                   "prepay_apply": ("prepayment",)}
         if current.kind not in allowed[kind]:
             raise Problem("invalid_source")
         if kind == "order":
@@ -500,7 +598,8 @@ def documents(request):
                          currency=current.currency, exchange_rate=current.exchange_rate,
                          source=current, status="draft", snapshot={"customer": customer_data(current.customer)})
         else:
-            actions = {"delivery": delivery, "invoice": invoice, "receipt": receipt, "credit": credit, "return": returned}
+            actions = {"delivery": delivery, "invoice": invoice, "receipt": receipt, "credit": credit,
+                       "return": returned, "prepay_apply": prepay_apply}
             row = actions[kind](user, current, data)
         return summary(row, True)
 

@@ -147,19 +147,25 @@ def parse_lines(data):
 
 def exposure(invoice, day=None):
     rows = invoice.allocations.all()
+    prep_rows = invoice.prepayment_applications.all()
     if day:
         rows = rows.filter(settlement__entry__date__lte=day)
+        prep_rows = prep_rows.filter(entry__date__lte=day)
     totals = dict(rows.values("settlement__kind").annotate(value=Sum("amount")).values_list("settlement__kind", "value"))
-    paid, credited = totals.get("payment", ZERO), totals.get("credit", ZERO)
+    prepaid = prep_rows.aggregate(value=Sum("amount"))["value"] or ZERO
+    paid, credited = totals.get("payment", ZERO) + prepaid, totals.get("credit", ZERO)
     return paid, credited, invoice.total - paid - credited
 
 
 def transaction_exposure(invoice, day=None):
     rows = invoice.allocations.all()
+    prep_rows = invoice.prepayment_applications.all()
     if day:
         rows = rows.filter(settlement__entry__date__lte=day)
+        prep_rows = prep_rows.filter(entry__date__lte=day)
     totals = dict(rows.values("settlement__kind").annotate(value=Sum("transaction_amount")).values_list("settlement__kind", "value"))
-    paid, credited = totals.get("payment", ZERO), totals.get("credit", ZERO)
+    prepaid = prep_rows.aggregate(value=Sum("transaction_amount"))["value"] or ZERO
+    paid, credited = totals.get("payment", ZERO) + prepaid, totals.get("credit", ZERO)
     inv_tx = invoice.transaction_total if invoice.transaction_total or invoice.total == ZERO else invoice.total
     return paid, credited, inv_tx - paid - credited
 

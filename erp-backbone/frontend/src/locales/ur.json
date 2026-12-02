@@ -2033,5 +2033,17 @@
   "Realized FX gain/loss": "حاصل شدہ زرمبادلہ نفع/نقصان",
   "Import OFX / QFX": "OFX / QFX درآمد کریں",
   "Smart auto-match suggestions": "خودکار مطابقت کی تجاویز",
-  "Source": "ماخذ"
+  "Source": "ماخذ",
+  "Customer prepayment": "کسٹمر پیشگی ادائیگی",
+  "Prepayment application": "پیشگی ادائیگی کا اطلاق",
+  "New prepayment": "نئی پیشگی ادائیگی",
+  "Apply prepayment": "پیشگی ادائیگی لاگو کریں",
+  "Supplier prepayments": "سپلائر پیشگی ادائیگیاں",
+  "Supplier prepayment": "سپلائر پیشگی ادائیگی",
+  "Record supplier prepayment": "سپلائر پیشگی ادائیگی ریکارڈ کریں",
+  "No supplier prepayments.": "کوئی سپلائر پیشگی ادائیگی نہیں ہے۔",
+  "Supplier prepayment recorded.": "سپلائر پیشگی ادائیگی ریکارڈ ہو گئی۔",
+  "Supplier prepayment applied.": "سپلائر پیشگی ادائیگی لاگو کر دی گئی۔",
+  "Select supplier": "سپلائر منتخب کریں",
+  "e.g., ADV-001": "مثلاً ADV-001"
 }

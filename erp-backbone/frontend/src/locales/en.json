@@ -2033,5 +2033,17 @@
   "Realized FX gain/loss": "Realized FX gain/loss",
   "Import OFX / QFX": "Import OFX / QFX",
   "Smart auto-match suggestions": "Smart auto-match suggestions",
-  "Source": "Source"
+  "Source": "Source",
+  "Customer prepayment": "Customer prepayment",
+  "Prepayment application": "Prepayment application",
+  "New prepayment": "New prepayment",
+  "Apply prepayment": "Apply prepayment",
+  "Supplier prepayments": "Supplier prepayments",
+  "Supplier prepayment": "Supplier prepayment",
+  "Record supplier prepayment": "Record supplier prepayment",
+  "No supplier prepayments.": "No supplier prepayments.",
+  "Supplier prepayment recorded.": "Supplier prepayment recorded.",
+  "Supplier prepayment applied.": "Supplier prepayment applied.",
+  "Select supplier": "Select supplier",
+  "e.g., ADV-001": "e.g., ADV-001"
 }

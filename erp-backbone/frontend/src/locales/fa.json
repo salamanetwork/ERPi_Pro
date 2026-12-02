@@ -2033,5 +2033,17 @@
   "Realized FX gain/loss": "سود/زیان تسعیر تحقق‌یافته",
   "Import OFX / QFX": "درون‌ریزی OFX / QFX",
   "Smart auto-match suggestions": "پیشنهادهای تطبیق خودکار هوشمند",
-  "Source": "منبع"
+  "Source": "منبع",
+  "Customer prepayment": "پیش‌پرداخت مشتری",
+  "Prepayment application": "اعمال پیش‌پرداخت",
+  "New prepayment": "پیش‌پرداخت جدید",
+  "Apply prepayment": "اعمال پیش‌پرداخت",
+  "Supplier prepayments": "پیش‌پرداخت‌های تأمین‌کنندگان",
+  "Supplier prepayment": "پیش‌پرداخت تأمین‌کننده",
+  "Record supplier prepayment": "ثبت پیش‌پرداخت تأمین‌کننده",
+  "No supplier prepayments.": "هیچ پیش‌پرداخت تأمین‌کننده‌ای وجود ندارد.",
+  "Supplier prepayment recorded.": "پیش‌پرداخت تأمین‌کننده ثبت شد.",
+  "Supplier prepayment applied.": "پیش‌پرداخت تأمین‌کننده اعمال شد.",
+  "Select supplier": "تأمین‌کننده را انتخاب کنید",
+  "e.g., ADV-001": "مثلاً ADV-001"
 }

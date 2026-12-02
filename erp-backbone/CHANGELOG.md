@@ -2,6 +2,17 @@
 
 All notable changes to **ERPi Pro (`erp-backbone`)** are documented in this file.
 
+## [2.19.0] - 2026-12-02
+
+### Added
+- **IAS 21.16 Non-Monetary Prepayments & Netting (`sales`, `accounting`):** Added full lifecycle support for customer prepayments (`prepayment` / `prepay_apply` via `/api/sales/documents`) and supplier prepayments (`SupplierPrepayment` / `SupplierPrepaymentApplication` via `GET/POST /api/ap/prepayments` and `POST /api/ap/prepayments/<id>/apply`). Prepayments are recorded at historical transaction exchange rates, excluded from period-end unrealized FX revaluation, and applied to open invoices at the original prepayment exchange rate without generating realized FX gains or losses.
+- **Credit Note Realized FX Settlement (`sales`, `accounting`):** Standardized realized FX gain/loss accounting when netting foreign-currency credit notes against open invoices across differing exchange rates.
+- **Payables & Sales Prepayment UI (`SalesPage.vue`, `PayablesPage.vue`):** Added customer prepayment creation/application workflows in `SalesPage.vue`, a dedicated **Supplier prepayments** tab in `PayablesPage.vue`, and unified prepayment settlement display on supplier invoice detail views.
+- **9-Locale Internationalization (`i18n`):** Added synchronized translations across all 9 supported locales (`en`, `ar`, `ur`, `fa`, `fr`, `es`, `de`, `tr`, `hi`), bringing total paired keys to 2,047.
+
+### Database & Migrations
+- Added `accounting` migration `0019_prepayments_ias21` introducing `SupplierPrepayment` and `SupplierPrepaymentApplication` models and `AP-PREPAY` / `AR-PREPAY` control accounts.
+
 ## [2.18.0] - 2026-12-02
 
 ### Added
