@@ -301,5 +301,5 @@ class SalesTests(PurchaseOrderFixture, TransactionTestCase):
 
         # Re-running at the same rate produces zero delta (idempotent)
         again = self.post("/api/accounting/revalue-fx", {"as_of_date": self.date, "dry_run": False})
-        self.assertEqual(again.status_code, 200, again.content)
-        self.assertEqual(Decimal(again.json()["total_unrealized_fx_diff"]), Decimal("10.00"))
+        self.assertEqual(again.status_code, 409, again.content)
+        self.assertEqual(again.json().get("error"), "finance_fx_revaluation_already_posted")
