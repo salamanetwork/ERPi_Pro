@@ -55,6 +55,36 @@
       "name": "हिन्दी",
       "dir": "ltr",
       "numberLocale": "hi-IN"
+    },
+    {
+      "code": "ja",
+      "name": "日本語",
+      "dir": "ltr",
+      "numberLocale": "ja-JP"
+    },
+    {
+      "code": "zh-Hans",
+      "name": "简体中文",
+      "dir": "ltr",
+      "numberLocale": "zh-CN"
+    },
+    {
+      "code": "zh-Hant",
+      "name": "繁體中文",
+      "dir": "ltr",
+      "numberLocale": "zh-TW"
+    },
+    {
+      "code": "pl",
+      "name": "Polski",
+      "dir": "ltr",
+      "numberLocale": "pl-PL"
+    },
+    {
+      "code": "ru",
+      "name": "Русский",
+      "dir": "ltr",
+      "numberLocale": "ru-RU"
     }
   ]
 }
