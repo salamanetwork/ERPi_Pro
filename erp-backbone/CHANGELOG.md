@@ -2,6 +2,18 @@
 
 All notable changes to **ERPi Pro (`erp-backbone`)** are documented in this file.
 
+## [2.18.0] - 2026-12-02
+
+### Added
+- **Multi-Currency Bank Reconciliation (`bank_reconciliation`):** Support for foreign-currency bank statements with per-line exchange rates (`exchange_rate`), base-currency amount conversion (`base_amount`), and realized FX gain/loss settlement adjustments (`realized_fx`) routed through the standard realized FX account (`_fx_realized_account`).
+- **Zero-Dependency OFX / QFX Parser (`ofx_parser.py`):** Native parser supporting both OFX 1.x (SGML) and OFX 2.x (XML) statement files with automatic character encoding detection (`UTF-8`, `CP1256`, `ISO-8859-1`), currency extraction, and statement ledger balance verification via `POST /api/bank_reconciliation/statements/<id>/preview_ofx` and `import_ofx`.
+- **Smart Auto-Match Suggestions (`auto_suggest`):** Automated `1:1` and `1:N` reconciliation candidate matching (`GET /api/bank_reconciliation/statements/<id>/auto_suggest`) with one-click selection and confirmation in `ModulePage.vue`.
+- **FX Revaluation Run History (`accounting`):** Historical audit tab in `AccountingPage.vue` powered by `GET /api/accounting/fx-revaluation-runs`, displaying `FxRevaluationRun` summaries, linked journal entries, and expandable `FxRevaluationLine` breakdowns with automatic refresh upon posting.
+- **9-Locale Internationalization (`i18n`):** Complete UI translations across all 9 supported locales (`en`, `ar`, `ur`, `fa`, `fr`, `es`, `de`, `tr`, `hi`) covering 2,035 synchronized keys.
+
+### Database & Migrations
+- Added `bank_reconciliation` migration `0003_bank_fx_reconciliation` for multi-currency statement tracking and realized FX reconciliation support.
+
 ## [2.17.1] - 2026-12-01
 
 ### Added
