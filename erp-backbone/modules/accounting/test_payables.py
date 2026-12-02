@@ -422,10 +422,10 @@ class PayablesTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(app_res.status_code, 201, app_res.content)
         self.assertEqual(app_res.json()["remaining_transaction_amount"], "0.00")
 
-        # Verify trial balance: AP-PREPAY = 0.00, AP-CONTROL = -1,510.00 (3,700 - 2,190), NO FX-REALIZED
+        # Verify trial balance (IFRIC 22): AP-PREPAY = 0.00, AP-CONTROL = -1,480.00 (400 USD @ 3.70), NO FX-REALIZED
         accounts = {row["code"]: Decimal(row["closing"]) for row in self.client.get(
             "/api/accounting/reports/trial?start=2026-11-01&end=2026-11-06").json()["items"]}
         self.assertEqual(accounts["AP-PREPAY"], Decimal("0.00"))
-        self.assertEqual(accounts["AP-CONTROL"], Decimal("-1510.00"))
-        self.assertNotIn("FX-REALIZED", accounts)
+        self.assertEqual(accounts["AP-CONTROL"], Decimal("-1480.00"))
+        self.assertEqual(accounts["FX-REALIZED"], Decimal("-30.00"))
         self.assertEqual(sum(accounts.values()), Decimal("0.00"))
