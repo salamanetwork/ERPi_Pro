@@ -1,10 +1,16 @@
-SUPPORTED_PRINT_LANGUAGES = ("en", "ar", "ur", "fa", "fr", "es", "de", "tr", "hi")
+SUPPORTED_PRINT_LANGUAGES = ("en", "ar", "ur", "fa", "fr", "es", "de", "tr", "hi", "ja", "zh-Hans", "zh-Hant", "pl", "ru")
 RTL_LANGUAGES = frozenset({"ar", "ur", "fa"})
 
 
 def normalize_print_language(value, default="en"):
-    code = (value or "").strip().lower()[:2]
-    return code if code in SUPPORTED_PRINT_LANGUAGES else default
+    raw = (value or "").strip()
+    for cand in SUPPORTED_PRINT_LANGUAGES:
+        if cand.lower() == raw.lower():
+            return cand
+    short = raw.lower()[:2]
+    if short == "zh":
+        return "zh-Hans"
+    return short if short in SUPPORTED_PRINT_LANGUAGES else default
 
 
 def is_rtl_language(language):
