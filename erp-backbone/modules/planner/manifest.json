@@ -66,5 +66,41 @@
       "required_permission": "planner.view"
     }
   ],
-  "sop_guides": []
+  "sop_guides": [
+    {
+      "id": "workflow",
+      "title_en": "Manage a planner board and cards",
+      "title_ar": "إدارة لوحة المخطط والبطاقات",
+      "keywords_en": [
+        "planner",
+        "board",
+        "card",
+        "task",
+        "kanban"
+      ],
+      "keywords_ar": [
+        "مخطط",
+        "المهام",
+        "لوحة",
+        "بطاقة",
+        "كانبان"
+      ],
+      "required_permission": "planner.view",
+      "route": "/planner",
+      "prerequisites_en": "An active account with planner.view in the intended scope.",
+      "prerequisites_ar": "حساب نشط لديه صلاحية planner.view في النطاق المطلوب.",
+      "steps": [
+        {
+          "id": "step-1",
+          "text_en": "Open Task Planner and select or create a board in the target scope.",
+          "text_ar": "افتح مخطط المهام واختر لوحة أو أنشئ لوحة جديدة في النطاق المطلوب."
+        },
+        {
+          "id": "step-2",
+          "text_en": "Create or move task cards across workflow stages and update assignees.",
+          "text_ar": "أنشئ بطاقات المهام أو انقلها بين مراحل العمل وحدّث المكلفين بها."
+        }
+      ]
+    }
+  ]
 }

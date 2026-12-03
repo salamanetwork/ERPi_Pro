@@ -14,6 +14,8 @@ class Command(BaseCommand):
             'media_service':'modules/public_identity/tests.py',
             'billing_core':'modules/parties/tests.py',
             'scheduling':'modules/parties/tests.py',
+            'internal_messaging':'modules/planner/tests.py',
+            'work_groups':'modules/planner/tests.py',
         }
         metadata={}
         for key,m in MANIFESTS.items():

@@ -65,5 +65,40 @@
       "description_ar": "إنشاء المجموعات وتعيين أدوار المدير والمراقب والعضو",
       "action_type": "admin"
     }
-  }
+  },
+  "sop_guides": [
+    {
+      "id": "workflow",
+      "title_en": "Manage work groups and members",
+      "title_ar": "إدارة مجموعات العمل والأعضاء",
+      "keywords_en": [
+        "work",
+        "groups",
+        "members",
+        "team"
+      ],
+      "keywords_ar": [
+        "مجموعات",
+        "العمل",
+        "الأعضاء",
+        "فريق"
+      ],
+      "required_permission": "work_groups.view",
+      "route": "/work-groups",
+      "prerequisites_en": "An active account with work_groups.view in the intended scope.",
+      "prerequisites_ar": "حساب نشط لديه صلاحية work_groups.view في النطاق المطلوب.",
+      "steps": [
+        {
+          "id": "step-1",
+          "text_en": "Open Work Groups and review active team groups in the target scope.",
+          "text_ar": "افتح مجموعات العمل واستعرض فرق العمل النشطة في النطاق المطلوب."
+        },
+        {
+          "id": "step-2",
+          "text_en": "Add or update group members and save changes.",
+          "text_ar": "أضف أعضاء المجموعة أو حدّثهم واحفظ التعديلات."
+        }
+      ]
+    }
+  ]
 }

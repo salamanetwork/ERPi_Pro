@@ -66,5 +66,42 @@
       "description_ar": "إدارة قنوات المراسلة الداخلية",
       "action_type": "admin"
     }
-  }
+  },
+  "sop_guides": [
+    {
+      "id": "workflow",
+      "title_en": "Send an internal message",
+      "title_ar": "إرسال رسالة داخلية",
+      "keywords_en": [
+        "internal",
+        "messaging",
+        "send",
+        "message",
+        "mention"
+      ],
+      "keywords_ar": [
+        "المراسلات",
+        "الداخلية",
+        "إرسال",
+        "رسالة",
+        "إشارة"
+      ],
+      "required_permission": "internal_messaging.send",
+      "route": "/internal-messaging",
+      "prerequisites_en": "An active account with internal_messaging.send in the intended scope.",
+      "prerequisites_ar": "حساب نشط لديه صلاحية internal_messaging.send في النطاق المطلوب.",
+      "steps": [
+        {
+          "id": "step-1",
+          "text_en": "Open Internal Messaging and select recipients (@user or @group) and priority.",
+          "text_ar": "افتح المراسلات الداخلية وحدد المستلمين (@مستخدم أو @مجموعة) ومستوى الأولوية."
+        },
+        {
+          "id": "step-2",
+          "text_en": "Write the message body, attach optional files, and confirm sending.",
+          "text_ar": "اكتب نص الرسالة وأرفق الملفات الاختيارية ثم أكّد الإرسال."
+        }
+      ]
+    }
+  ]
 }
