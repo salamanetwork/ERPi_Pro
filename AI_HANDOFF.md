@@ -3,7 +3,9 @@
 - **Last Updated:** 2026-12-03
 - **Repository:** `https://github.com/salamanetwork/ERPi_Pro.git`
 - **Active Branch:** `master` (synced with `origin/master`)
+- **Latest Release Checkpoint:** `v2.20.0` (see `CHECKPOINT_V2_20_0.md`)
 - **Latest Code Commits:**
+  - `16ab3cd` — `feat(accounting,sales): v2.20.0 IFRIC 22 prepayment allocations & FX audit hardening`
   - `f69fbbd` — `feat(internal-messaging): fix caret emoji insertion, full-width compose with confirmation, and 14-language i18n`
   - `fa9a7f2` — `chore: ignore backup files and user-uploaded media directories`
 
@@ -46,9 +48,18 @@
 - Removed previously tracked `.bak` and runtime media files from Git index (`git rm --cached`) while preserving local working files.
 - Pushed clean commits to `origin/master`.
 
+### E. Accounting & Sales `v2.20.0` — IFRIC 22 Prepayment Allocations & FX Audit Hardening (`16ab3cd`)
+- **Persistent Prepayment Allocations (`accounting`, `sales`):**
+  - Added `SupplierPrepaymentAllocation` (`accounting/migrations/0022_supplierprepaymentallocation.py`) and `CustomerPrepaymentAllocation` (`sales/migrations/0007_customerprepaymentallocation.py`) with `select_for_update()` locking and **FIFO** tranche consumption in `payable_views.py` and `sales/ledger.py` to prevent double consumption across multiple invoices.
+- **FX Orphan Audit Hardening (`audit_orphan_fx.py`):**
+  - Updated `FxRevaluationLine` lookups to use `source_kind` and `source_id`, added `--as-of` cutoff support, severity-split reporting for offsetting closed-document orphans, and 3-decimal precision (`KWD`).
+- **Automated Verification:**
+  - All 42 `accounting` + `sales` tests and all 94 full-suite tests pass (`CHECKPOINT_V2_20_0.md`).
+
 ---
 
 ## 3. Active Modules & Workspace Status
+- `erp-backbone/modules/accounting/` & `erp-backbone/modules/sales/` — `v2.20.0` IFRIC 22 prepayment allocations, `audit_orphan_fx` hardening, and multi-period FX lifecycle tests committed (`16ab3cd`).
 - `erp-backbone/modules/internal_messaging/` — Complete, 14-language i18n verified, pushed.
 - `erp-backbone/modules/planner/` — Backend models/migrations/sync/tests & Vue UI (`PlannerPage.vue` / `ui/ModulePage.vue`) committed.
 - `erp-backbone/modules/work_groups/` — Backend & Vue UI (`ui/ModulePage.vue`) committed.
