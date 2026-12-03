@@ -3,8 +3,10 @@
 - **Last Updated:** 2026-12-03
 - **Repository:** `https://github.com/salamanetwork/ERPi_Pro.git`
 - **Active Branch:** `master` (synced with `origin/master`)
-- **Latest Release Checkpoint:** `v2.20.0` (see `CHECKPOINT_V2_20_0.md`)
+- **Latest Release Checkpoint:** `v2.20.0` (`509413c`, see `CHECKPOINT_V2_20_0.md`)
 - **Latest Code Commits:**
+  - `509413c` — `chore(modules,frontend): pass all 32 module SOP contracts and rebuild 14-locale dist`
+  - `5ba2e03` — `docs: add ACCEPTANCE_V2_20_0_AR.md Arabic QA & accounting acceptance guide`
   - `16ab3cd` — `feat(accounting,sales): v2.20.0 IFRIC 22 prepayment allocations & FX audit hardening`
   - `f69fbbd` — `feat(internal-messaging): fix caret emoji insertion, full-width compose with confirmation, and 14-language i18n`
   - `fa9a7f2` — `chore: ignore backup files and user-uploaded media directories`
@@ -53,8 +55,8 @@
   - Added `SupplierPrepaymentAllocation` (`accounting/migrations/0022_supplierprepaymentallocation.py`) and `CustomerPrepaymentAllocation` (`sales/migrations/0007_customerprepaymentallocation.py`) with `select_for_update()` locking and **FIFO** tranche consumption in `payable_views.py` and `sales/ledger.py` to prevent double consumption across multiple invoices.
 - **FX Orphan Audit Hardening (`audit_orphan_fx.py`):**
   - Updated `FxRevaluationLine` lookups to use `source_kind` and `source_id`, added `--as-of` cutoff support, severity-split reporting for offsetting closed-document orphans, and 3-decimal precision (`KWD`).
-- **Automated Verification:**
-  - All 42 `accounting` + `sales` tests and all 94 full-suite tests pass (`CHECKPOINT_V2_20_0.md`).
+- **Automated Verification (`509413c`):**
+  - **32 / 32** module contracts passed (`audit_modules`), **94 / 94** backend tests passing (**42 / 42** in `accounting` + `sales`), and **2,143** paired translations verified across **14** locales (`npm run build` clean).
 
 ---
 

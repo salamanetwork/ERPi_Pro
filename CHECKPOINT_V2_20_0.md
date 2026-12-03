@@ -1,12 +1,15 @@
 # Checkpoint — `v2.20.0` (IFRIC 22 Permanent Prepayment Allocations & Orphan FX Audit Hardening)
 
 - **Release Tag:** `v2.20.0`
-- **Commit:** `16ab3cd` (`feat(accounting,sales): v2.20.0 IFRIC 22 prepayment allocations & FX audit hardening`)
+- **Release Head Commit:** `509413c` (Feature Commit: `16ab3cd`)
 - **Date:** 2026-12-03
 - **Quality Gates:**
   - `python manage.py makemigrations --check --dry-run`: **No changes detected**
+  - `python manage.py audit_modules`: **32 / 32 module contracts passed**
   - `python manage.py test accounting sales`: **42 / 42 tests passing**
   - `python manage.py test`: **94 / 94 discovered tests passing**
+  - `npm run check:i18n`: **2,143 paired translations across 14 locales (`en`, `ar`, `ur`, `fa`, `fr`, `es`, `de`, `tr`, `hi`, `ja`, `zh-Hans`, `zh-Hant`, `pl`, `ru`), 77 help topics & 259 field explanations**
+  - `npm run build` (`vue-tsc --noEmit && vite build`): **OK (896 modules transformed)**
 
 ## Delivered Scope (`v2.20.0`)
 
