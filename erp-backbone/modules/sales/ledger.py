@@ -42,52 +42,82 @@ def _invoice_ar_base_total(inv, ledger_currency):
     return convert_to_base(inv.amount, inv.exchange_rate or Decimal("1"))
 
 
-def _available_customer_prepayment_tranches(ledger, doc):
-    """IFRIC 22 para 8-9: Return FIFO (remaining_fc, historical_rate) tranches for prior open customer prepayments."""
-    from .models import Document
+def _consume_customer_prepayment_tranches(ledger, doc, requested_fc):
+    """IFRIC 22 para 8-9: Lock eligible customer prepayments, compute available FX tranches via CustomerPrepaymentAllocation,
+    and persist permanent RESERVED allocation rows so no subsequent invoice can ever reuse consumed tranches."""
+    from django.db.models import Q, Sum
+    from .models import CustomerPrepaymentAllocation, Document
 
-    if doc.currency == ledger.currency:
+    if doc.currency == ledger.currency or requested_fc <= ZERO:
         return []
+
+    order_id = doc.order_id
+    if not order_id and doc.source_id:
+        src = Document.objects.filter(pk=doc.source_id).values("kind", "pk", "order_id").first()
+        if src:
+            order_id = src["pk"] if src["kind"] == "order" else src["order_id"]
+
+    from django.db.models import Case, IntegerField, Value, When
+
+    order_filter = (Q(order_id=order_id) | Q(order_id__isnull=True)) if order_id else Q(order_id__isnull=True)
     deposits = list(
-        Document.objects.filter(
-            customer_id=doc.customer_id,
-            site_id=doc.site_id,
-            currency=doc.currency,
+        Document.objects.select_for_update()
+        .filter(
+            order_filter,
             kind="prepayment",
-            date__lte=doc.date,
+            site_id=doc.site_id,
+            customer_id=doc.customer_id,
+            currency=doc.currency,
             postingevent__posting__state="posted",
-        ).order_by("date", "pk")
+            date__lte=doc.date,
+        )
+        .annotate(
+            order_priority=Case(
+                When(order_id=order_id, then=Value(0)) if order_id else When(pk__isnull=True, then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            )
+        )
+        .order_by("order_priority", "date", "pk")
     )
     if not deposits:
         return []
-    prior_invoices = list(
-        Document.objects.filter(
-            customer_id=doc.customer_id,
-            site_id=doc.site_id,
-            currency=doc.currency,
-            kind="invoice",
-            postingevent__posting__state="posted",
-        )
-        .exclude(pk=doc.pk)
-        .order_by("date", "pk")
-    )
-    already_reserved_fc = sum(
-        (
-            Decimal(str((inv.snapshot or {}).get("ifric22_covered_fc", "0")))
-            for inv in prior_invoices
-        ),
-        ZERO,
-    )
+
     tranches = []
+    remaining_needed = requested_fc
     for dep in deposits:
-        dep_fc = dep.amount
-        if already_reserved_fc >= dep_fc:
-            already_reserved_fc -= dep_fc
+        if remaining_needed <= ZERO:
+            break
+        reserved_fc = (
+            CustomerPrepaymentAllocation.objects.filter(
+                prepayment=dep,
+                status__in=(
+                    CustomerPrepaymentAllocation.Status.RESERVED,
+                    CustomerPrepaymentAllocation.Status.APPLIED,
+                ),
+            )
+            .exclude(invoice=doc)
+            .aggregate(v=Sum("transaction_amount"))["v"]
+            or ZERO
+        )
+        usable_fc = dep.amount - reserved_fc
+        if usable_fc <= ZERO:
             continue
-        usable_fc = dep_fc - already_reserved_fc
-        already_reserved_fc = ZERO
+        take_fc = min(remaining_needed, usable_fc)
         dep_rate = dep.exchange_rate or Decimal("1")
-        tranches.append((usable_fc, dep_rate))
+        take_base = convert_to_base(take_fc, dep_rate)
+        CustomerPrepaymentAllocation.objects.update_or_create(
+            prepayment=dep,
+            invoice=doc,
+            defaults={
+                "exchange_rate": dep_rate,
+                "transaction_amount": take_fc,
+                "base_amount": take_base,
+                "status": CustomerPrepaymentAllocation.Status.RESERVED,
+            },
+        )
+        tranches.append((take_fc, dep_rate))
+        remaining_needed -= take_fc
     return tranches
 
 
@@ -148,14 +178,9 @@ def sales_lines(ledger, doc):
         covered_fc = ZERO
         covered_base = ZERO
         if is_fx:
-            remaining_to_cover = tx_amount
-            for tranche_fc, tranche_rate in _available_customer_prepayment_tranches(ledger, doc):
-                if remaining_to_cover <= ZERO:
-                    break
-                take_fc = min(remaining_to_cover, tranche_fc)
-                covered_fc += take_fc
-                covered_base += convert_to_base(take_fc, tranche_rate)
-                remaining_to_cover -= take_fc
+            tranches = _consume_customer_prepayment_tranches(ledger, doc, tx_amount)
+            covered_fc = sum((t_fc for t_fc, _ in tranches), ZERO)
+            covered_base = sum((convert_to_base(t_fc, t_rate) for t_fc, t_rate in tranches), ZERO)
             uncovered_fc = tx_amount - covered_fc
             invoice_ar_base = covered_base + (convert_to_base(uncovered_fc, rate) if uncovered_fc else ZERO)
             snap = dict(doc.snapshot or {})
@@ -185,8 +210,31 @@ def sales_lines(ledger, doc):
 
     if doc.kind == "prepay_apply":
         # IAS 21.16 & IFRIC 22: Settle non-monetary prepayment at historical rate and clear AR carrying base cleanly.
+        from django.db.models import Sum
+        from .models import CustomerPrepaymentAllocation, Document
+
         prepay_acct = control(ledger, "SALES-PREPAY", "liability")
-        deposit = doc.source
+        deposit = Document.objects.select_for_update().get(pk=doc.source_id)
+        target_inv_ids = [int(ln["invoice_id"]) for ln in doc.lines]
+        reserved_for_others = (
+            CustomerPrepaymentAllocation.objects.filter(
+                prepayment=deposit,
+                status=CustomerPrepaymentAllocation.Status.RESERVED,
+            )
+            .exclude(invoice_id__in=target_inv_ids)
+            .aggregate(v=Sum("transaction_amount"))["v"]
+            or ZERO
+        )
+        prior_applied = ZERO
+        for prev_app in Document.objects.filter(
+            source=deposit,
+            kind="prepay_apply",
+            postingevent__posting__state="posted",
+        ).exclude(pk=doc.pk):
+            prior_applied += sum((Decimal(str(ln["amount"])) for ln in prev_app.lines), ZERO)
+        requested_apply = sum((Decimal(str(ln["amount"])) for ln in doc.lines), ZERO)
+        if requested_apply > (deposit.amount - prior_applied - reserved_for_others):
+            raise Problem("sales_prepayment_insufficient", 409)
         dep_rate = deposit.exchange_rate or Decimal("1")
         lines = []
         total_dep_base = ZERO
@@ -222,6 +270,13 @@ def sales_lines(ledger, doc):
         if updated_lines != doc.lines:
             doc.lines = updated_lines
             doc.save(update_fields=["lines"])
+        CustomerPrepaymentAllocation.objects.filter(
+            prepayment=deposit,
+            invoice_id__in=target_inv_ids,
+        ).update(
+            status=CustomerPrepaymentAllocation.Status.APPLIED,
+            apply_document=doc,
+        )
         lines.insert(0, (prepay_acct, total_dep_base, total_applied_tx))
         if total_fx_diff:
             fx_realized = control(ledger, "FX-REALIZED", "expense")

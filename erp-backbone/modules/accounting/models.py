@@ -489,3 +489,33 @@ class SupplierPrepaymentApplication(models.Model):
     transaction_amount = models.DecimalField(max_digits=26, decimal_places=2, default=0)
     amount = models.DecimalField(max_digits=26, decimal_places=2)
     entry = models.ForeignKey(Entry, on_delete=models.PROTECT, related_name="supplier_prepayment_applications")
+
+
+class SupplierPrepaymentAllocation(models.Model):
+    class Status(models.TextChoices):
+        RESERVED = "reserved", "Reserved"
+        APPLIED = "applied", "Applied"
+
+    prepayment = models.ForeignKey(SupplierPrepayment, on_delete=models.PROTECT, related_name="rate_allocations")
+    invoice = models.ForeignKey(SupplierInvoice, on_delete=models.PROTECT, related_name="prepayment_rate_allocations")
+    purchase_order = models.ForeignKey(
+        "purchasing.PurchaseOrder", null=True, blank=True, on_delete=models.PROTECT, related_name="prepayment_rate_allocations"
+    )
+    transaction_amount = models.DecimalField(max_digits=26, decimal_places=2)
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
+    base_amount = models.DecimalField(max_digits=26, decimal_places=2)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.RESERVED)
+    application = models.ForeignKey(
+        SupplierPrepaymentApplication, null=True, blank=True, on_delete=models.SET_NULL, related_name="rate_allocations"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["prepayment", "status"], name="ap_prepay_alloc_status_idx"),
+            models.Index(fields=["invoice", "status"], name="ap_inv_prepay_alloc_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["prepayment", "invoice"], name="ap_prepayment_invoice_rate_alloc_uniq"),
+            models.CheckConstraint(condition=models.Q(transaction_amount__gt=0), name="ap_prepay_alloc_tx_positive"),
+        ]

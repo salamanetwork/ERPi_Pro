@@ -1,8 +1,20 @@
+from datetime import date
 from decimal import Decimal
 import json
+
+from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Sum
-from accounting.models import Entry, Line
+
+from accounting.models import (
+    Currency,
+    Entry,
+    FxRevaluationLine,
+    Line,
+    SupplierInvoice,
+    SupplierPrepayment,
+)
+from accounting.services import convert_to_base
 
 ZERO = Decimal("0.00")
 FX_ADJUSTMENT_CODES = {
@@ -12,10 +24,25 @@ FX_ADJUSTMENT_CODES = {
 }
 
 
+def _quantum_for(currency_code: str, cache: dict) -> Decimal:
+    code = (currency_code or "AED").upper()
+    if code not in cache:
+        places = (
+            Currency.objects.filter(code=code)
+            .values_list("decimal_places", flat=True)
+            .first()
+        )
+        if places is None:
+            places = 2
+        cache[code] = Decimal("10") ** (-int(places))
+    return cache[code]
+
+
+
 class Command(BaseCommand):
     help = (
-        "Audit historical journal lines for Orphan FX Balances "
-        "(FC == 0.00 with non-zero base currency, or unbalanced entries)."
+        "Audit historical journal lines and closed FX documents for Orphan FX Balances "
+        "(FC == 0 with non-zero base currency, offsetting document variances, or unbalanced entries)."
     )
 
     def add_arguments(self, parser):
@@ -26,6 +53,12 @@ class Command(BaseCommand):
             help="Filter audit to a specific ledger ID.",
         )
         parser.add_argument(
+            "--as-of",
+            type=str,
+            default=None,
+            help="Cutoff posting date (YYYY-MM-DD) for period-close auditing.",
+        )
+        parser.add_argument(
             "--json",
             action="store_true",
             help="Output structured JSON report.",
@@ -33,22 +66,244 @@ class Command(BaseCommand):
         parser.add_argument(
             "--fail-on-orphan",
             action="store_true",
-            help="Exit with non-zero status code if any orphan FX balance is detected.",
+            help="Exit with non-zero status code if critical FX errors (or review warnings with --strict) are detected.",
         )
+        parser.add_argument(
+            "--strict",
+            action="store_true",
+            help="Treat review warnings (base-only adjustments) as blocking errors when used with --fail-on-orphan.",
+        )
+
+    def _audit_ap_documents(self, as_of: date | None, q_cache: dict) -> list[dict]:
+        orphans = []
+        inv_qs = SupplierInvoice.objects.select_related("supplier", "site", "entry").filter(
+            status="posted",
+            entry__isnull=False,
+        )
+        if as_of is not None:
+            inv_qs = inv_qs.filter(entry__date__lte=as_of)
+
+        for inv in inv_qs:
+            ledger_curr = inv.entry.ledger.currency
+            if not inv.currency or inv.currency == ledger_curr:
+                continue
+            tx_q = _quantum_for(inv.currency, q_cache)
+            base_q = _quantum_for(ledger_curr, q_cache)
+
+            settle_qs = inv.allocations.filter(settlement__entry__isnull=False)
+            prepay_qs = inv.prepayment_applications.filter(entry__isnull=False)
+            if as_of is not None:
+                settle_qs = settle_qs.filter(settlement__entry__date__lte=as_of)
+                prepay_qs = prepay_qs.filter(entry__date__lte=as_of)
+
+            settled_tx = settle_qs.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+            settled_base = settle_qs.aggregate(v=Sum("amount"))["v"] or ZERO
+            prepay_tx = prepay_qs.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+            prepay_base = prepay_qs.aggregate(v=Sum("amount"))["v"] or ZERO
+
+            # Include active (non-reversed) unrealized revaluation deltas up to as_of
+            reval_delta = ZERO
+            reval_qs = FxRevaluationLine.objects.filter(source_kind="ap_invoice", source_id=inv.pk, run__entry__isnull=False)
+            if as_of is not None:
+                reval_qs = reval_qs.filter(run__as_of_date__lte=as_of)
+            for rline in reval_qs.select_related("run", "run__reversal_entry"):
+                rev = rline.run.reversal_entry
+                if rev is None or (as_of is not None and rev.date > as_of):
+                    reval_delta += rline.unrealized_fx_diff
+
+            open_tx = (inv.transaction_total - settled_tx - prepay_tx).quantize(tx_q)
+            open_base = (inv.total + reval_delta - settled_base - prepay_base).quantize(base_q)
+
+            if (open_tx == ZERO and open_base != ZERO) or (open_tx != ZERO and open_base == ZERO):
+                orphans.append(
+                    {
+                        "module": "AP",
+                        "document_type": "supplier_invoice",
+                        "document_id": inv.pk,
+                        "document_number": inv.document_number,
+                        "site_id": inv.site_id,
+                        "party_type": "supplier",
+                        "party_id": inv.supplier_id,
+                        "party_name": inv.supplier.name,
+                        "currency": inv.currency,
+                        "base_currency": ledger_curr,
+                        "open_transaction_amount": str(open_tx),
+                        "open_base_amount": str(open_base),
+                    }
+                )
+
+
+        # Also check closed/fully consumed supplier prepayments
+        prep_qs = SupplierPrepayment.objects.select_related("supplier", "site", "entry").filter(
+            entry__isnull=False,
+            reversed_entry__isnull=True,
+        )
+        if as_of is not None:
+            prep_qs = prep_qs.filter(entry__date__lte=as_of)
+
+        for dep in prep_qs:
+            ledger_curr = dep.entry.ledger.currency
+            if not dep.currency or dep.currency == ledger_curr:
+                continue
+            tx_q = _quantum_for(dep.currency, q_cache)
+            base_q = _quantum_for(ledger_curr, q_cache)
+
+            app_qs = dep.applications.filter(entry__isnull=False)
+            ref_qs = dep.refunds.filter(entry__isnull=False)
+            if as_of is not None:
+                app_qs = app_qs.filter(entry__date__lte=as_of)
+                ref_qs = ref_qs.filter(entry__date__lte=as_of)
+
+            app_tx = app_qs.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+            app_base = sum((convert_to_base(a.transaction_amount, dep.exchange_rate) for a in app_qs), ZERO)
+            ref_tx = ref_qs.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+            ref_base = sum((convert_to_base(r.transaction_amount, dep.exchange_rate) for r in ref_qs), ZERO)
+
+            open_tx = (dep.transaction_amount - app_tx - ref_tx).quantize(tx_q)
+            open_base = (dep.amount - app_base - ref_base).quantize(base_q)
+
+            if (open_tx == ZERO and open_base != ZERO) or (open_tx != ZERO and open_base == ZERO):
+                orphans.append(
+                    {
+                        "module": "AP",
+                        "document_type": "supplier_prepayment",
+                        "document_id": dep.pk,
+                        "document_number": dep.document_number,
+                        "site_id": dep.site_id,
+                        "party_type": "supplier",
+                        "party_id": dep.supplier_id,
+                        "party_name": dep.supplier.name,
+                        "currency": dep.currency,
+                        "base_currency": ledger_curr,
+                        "open_transaction_amount": str(open_tx),
+                        "open_base_amount": str(open_base),
+                    }
+                )
+        return orphans
+
+    def _audit_ar_documents(self, as_of: date | None, q_cache: dict) -> list[dict]:
+        if not apps.is_installed("sales"):
+            return []
+        Document = apps.get_model("sales", "Document")
+        FxRevaluationLine = apps.get_model("accounting", "FxRevaluationLine")
+
+        orphans = []
+        inv_qs = Document.objects.select_related("customer", "site", "postingevent__posting__entry").filter(
+            kind="invoice",
+            postingevent__posting__state="posted",
+            postingevent__posting__entry__isnull=False,
+        )
+        if as_of is not None:
+            inv_qs = inv_qs.filter(postingevent__posting__entry__date__lte=as_of)
+
+
+        for inv in inv_qs:
+            entry = inv.postingevent.posting.entry
+            ledger_curr = entry.ledger.currency
+            if not inv.currency or inv.currency == ledger_curr:
+                continue
+            tx_q = _quantum_for(inv.currency, q_cache)
+            base_q = _quantum_for(ledger_curr, q_cache)
+
+            ar_line = (
+                entry.lines.filter(account__code="SALES-AR")
+                .aggregate(base_v=Sum("amount"), tx_v=Sum("transaction_amount"))
+            )
+            inv_base_total = ar_line["base_v"] or ZERO
+            inv_tx_total = ar_line["tx_v"] or inv.amount
+
+            settled_tx = ZERO
+            settled_base = ZERO
+            adj_qs = Document.objects.select_related("postingevent__posting__entry").filter(
+                customer_id=inv.customer_id,
+                site_id=inv.site_id,
+                kind__in=("credit", "receipt", "prepay_apply"),
+                postingevent__posting__state="posted",
+                postingevent__posting__entry__isnull=False,
+            )
+            if as_of is not None:
+                adj_qs = adj_qs.filter(postingevent__posting__entry__date__lte=as_of)
+
+            for adj in adj_qs:
+                if adj.kind == "credit" and adj.source_id == inv.pk:
+                    settled_tx += adj.amount
+                    snap = adj.snapshot or {}
+                    if "ar_credit_base" in snap:
+                        settled_base += Decimal(str(snap["ar_credit_base"]))
+                    else:
+                        settled_base += convert_to_base(adj.amount, inv.exchange_rate or Decimal("1"))
+                elif adj.kind in ("receipt", "prepay_apply"):
+                    for ln in adj.lines:
+                        if int(ln["invoice_id"]) == inv.pk:
+                            p_tx = Decimal(str(ln["amount"]))
+                            settled_tx += p_tx
+                            if "ar_base_amount" in ln:
+                                settled_base += Decimal(str(ln["ar_base_amount"]))
+                            else:
+                                settled_base += convert_to_base(p_tx, inv.exchange_rate or Decimal("1"))
+
+            reval_delta = ZERO
+            reval_qs = FxRevaluationLine.objects.filter(
+                source_kind="ar_invoice",
+                source_id=inv.pk,
+                run__entry__isnull=False,
+            )
+            if as_of is not None:
+                reval_qs = reval_qs.filter(run__as_of_date__lte=as_of)
+            for rline in reval_qs.select_related("run", "run__reversal_entry"):
+                rev = rline.run.reversal_entry
+                if rev is None or (as_of is not None and rev.date > as_of):
+                    reval_delta += rline.unrealized_fx_diff
+
+            open_tx = (inv_tx_total - settled_tx).quantize(tx_q)
+            open_base = (inv_base_total + reval_delta - settled_base).quantize(base_q)
+
+            if (open_tx == ZERO and open_base != ZERO) or (open_tx != ZERO and open_base == ZERO):
+                orphans.append(
+                    {
+                        "module": "AR",
+                        "document_type": "sales_invoice",
+                        "document_id": inv.pk,
+                        "document_number": inv.number,
+                        "site_id": inv.site_id,
+                        "party_type": "customer",
+                        "party_id": inv.customer_id,
+                        "party_name": inv.customer.name,
+                        "currency": inv.currency,
+                        "base_currency": ledger_curr,
+                        "open_transaction_amount": str(open_tx),
+                        "open_base_amount": str(open_base),
+                    }
+                )
+        return orphans
+
 
     def handle(self, *args, **options):
         ledger_id = options["ledger"]
+        as_of_raw = options["as_of"]
         as_json = options["json"]
         fail_on_orphan = options["fail_on_orphan"]
+        strict = options["strict"]
 
+        as_of = None
+        if as_of_raw:
+            try:
+                as_of = date.fromisoformat(as_of_raw)
+            except ValueError as exc:
+                raise CommandError(f"Invalid --as-of date '{as_of_raw}'. Expected YYYY-MM-DD.") from exc
+
+        q_cache: dict[str, Decimal] = {}
         line_qs = Line.objects.select_related("account", "account__ledger", "entry")
         entry_qs = Entry.objects.select_related("ledger")
 
         if ledger_id is not None:
             line_qs = line_qs.filter(account__ledger_id=ledger_id)
             entry_qs = entry_qs.filter(ledger_id=ledger_id)
+        if as_of is not None:
+            line_qs = line_qs.filter(entry__date__lte=as_of)
+            entry_qs = entry_qs.filter(date__lte=as_of)
 
-        # 1. Account-level Zero-Orphan Invariant (grouped by Ledger, Account, Entry Currency)
+        # 1. CRITICAL: Account-level Zero-Orphan Invariant (grouped by Ledger, Account, Entry Currency)
         account_rows = (
             line_qs.exclude(account__code__in=FX_ADJUSTMENT_CODES)
             .values(
@@ -72,10 +327,11 @@ class Command(BaseCommand):
             if tx_curr == base_curr:
                 continue
 
-            net_base = (row["net_base"] or ZERO).quantize(Decimal("0.01"))
-            net_tx = (row["net_tx"] or ZERO).quantize(Decimal("0.01"))
+            base_q = _quantum_for(base_curr, q_cache)
+            tx_q = _quantum_for(tx_curr, q_cache)
+            net_base = (row["net_base"] or ZERO).quantize(base_q)
+            net_tx = (row["net_tx"] or ZERO).quantize(tx_q)
 
-            # Invariant: net_tx == 0.00 <=> net_base == 0.00
             if (net_tx == ZERO and net_base != ZERO) or (net_tx != ZERO and net_base == ZERO):
                 account_orphans.append(
                     {
@@ -89,94 +345,150 @@ class Command(BaseCommand):
                     }
                 )
 
-        # 2. Entry-level base balance check (every entry must sum to 0.00 in base currency)
+        # 2. CRITICAL: Entry-level base balance check (every entry must sum to 0 in base currency)
         unbalanced_entries = []
         entry_totals = (
             entry_qs.annotate(base_sum=Sum("lines__amount"))
             .exclude(base_sum=ZERO)
-            .values("id", "ledger_id", "posted_at", "description", "base_sum")
+            .values("id", "ledger_id", "ledger__currency", "date", "posted_at", "description", "base_sum")
         )
         for ent in entry_totals:
-            base_sum = (ent["base_sum"] or ZERO).quantize(Decimal("0.01"))
+            base_q = _quantum_for(ent["ledger__currency"], q_cache)
+            base_sum = (ent["base_sum"] or ZERO).quantize(base_q)
             if base_sum != ZERO:
                 unbalanced_entries.append(
                     {
                         "entry_id": ent["id"],
                         "ledger_id": ent["ledger_id"],
+
+                        "date": str(ent["date"]),
                         "posted_at": str(ent["posted_at"]),
                         "description": ent["description"],
                         "base_imbalance": str(base_sum),
                     }
                 )
 
-        # 3. Suspicious single FX lines (FC == 0 with base != 0 on non-FX-adjustment accounts)
-        suspicious_lines = []
-        bad_lines = (
+        # 3. CRITICAL: Document-level reconciliation (detects offsetting +30 / -30 closed document orphans)
+        document_orphans = self._audit_ap_documents(as_of, q_cache) + self._audit_ar_documents(as_of, q_cache)
+        if ledger_id is not None:
+            # Filter document orphans by ledger if requested
+            ledger_entry_ids = set(entry_qs.values_list("id", flat=True))
+            filtered_docs = []
+            for item in document_orphans:
+                if item["document_type"] == "supplier_invoice":
+                    eid = SupplierInvoice.objects.filter(pk=item["document_id"]).values_list("entry_id", flat=True).first()
+                elif item["document_type"] == "supplier_prepayment":
+                    eid = SupplierPrepayment.objects.filter(pk=item["document_id"]).values_list("entry_id", flat=True).first()
+                else:
+                    Document = apps.get_model("sales", "Document")
+                    eid = Document.objects.filter(pk=item["document_id"]).values_list("postingevent__posting__entry_id", flat=True).first()
+                if eid in ledger_entry_ids:
+                    filtered_docs.append(item)
+            document_orphans = filtered_docs
+
+        # 4. REVIEW WARNINGS: Base-only adjustments on non-FX-adjustment accounts (e.g., revaluation lines)
+        review_warnings = []
+        base_only_lines = (
             line_qs.exclude(account__code__in=FX_ADJUSTMENT_CODES)
             .filter(transaction_amount=ZERO)
             .exclude(amount=ZERO)
             .exclude(entry__currency__isnull=True)
             .exclude(entry__currency="")
         )
-        for ln in bad_lines:
-            if ln.entry.currency != ln.account.ledger.currency:
-                suspicious_lines.append(
+        for ln in base_only_lines:
+            base_curr = ln.account.ledger.currency
+            if ln.entry.currency != base_curr:
+                base_q = _quantum_for(base_curr, q_cache)
+                q_amt = ln.amount.quantize(base_q)
+                if q_amt == ZERO:
+                    continue
+                review_warnings.append(
                     {
                         "line_id": ln.id,
                         "entry_id": ln.entry_id,
+                        "entry_date": str(ln.entry.date),
+                        "source_type": ln.entry.kind,
                         "ledger_id": ln.account.ledger_id,
                         "account_code": ln.account.code,
                         "currency": ln.entry.currency,
                         "transaction_amount": str(ln.transaction_amount),
-                        "base_amount": str(ln.amount),
+                        "base_amount": str(q_amt),
+                        "classification": "base_only_adjustment",
                     }
                 )
 
+        has_critical = bool(account_orphans or unbalanced_entries or document_orphans)
+        has_warnings = bool(review_warnings)
+        if has_critical:
+            status = "CRITICAL_ERRORS"
+        elif has_warnings:
+            status = "REVIEW_REQUIRED"
+        else:
+            status = "CLEAN"
+
+
         report = {
-            "status": "CLEAN"
-            if not (account_orphans or unbalanced_entries or suspicious_lines)
-            else "ORPHANS_DETECTED",
+            "status": status,
+            "as_of": as_of.isoformat() if as_of else None,
+            "critical_errors_count": len(account_orphans) + len(unbalanced_entries) + len(document_orphans),
+            "review_warnings_count": len(review_warnings),
             "account_orphans_count": len(account_orphans),
+            "document_orphans_count": len(document_orphans),
             "unbalanced_entries_count": len(unbalanced_entries),
-            "suspicious_fx_lines_count": len(suspicious_lines),
+            "suspicious_fx_lines_count": len(review_warnings),
             "account_orphans": account_orphans,
+            "document_orphans": document_orphans,
             "unbalanced_entries": unbalanced_entries,
-            "suspicious_fx_lines": suspicious_lines,
+            "review_warnings": review_warnings,
+            "suspicious_fx_lines": review_warnings,
         }
 
         if as_json:
             self.stdout.write(json.dumps(report, indent=2))
         else:
-            self.stdout.write(
-                f"=== ERPi Pro Orphan FX Audit ({report['status']}) ==="
-            )
-            self.stdout.write(
-                f"Account FX Orphans   : {report['account_orphans_count']}"
-            )
-            self.stdout.write(
-                f"Unbalanced Entries   : {report['unbalanced_entries_count']}"
-            )
-            self.stdout.write(
-                f"Suspicious FX Lines  : {report['suspicious_fx_lines_count']}"
-            )
+            as_of_label = f" as of {report['as_of']}" if report["as_of"] else ""
+            self.stdout.write(f"=== ERPi Pro Orphan FX Audit ({report['status']}{as_of_label}) ===")
+            self.stdout.write(f"Critical Errors      : {report['critical_errors_count']}")
+            self.stdout.write(f"  - Account Orphans  : {report['account_orphans_count']}")
+            self.stdout.write(f"  - Document Orphans : {report['document_orphans_count']}")
+            self.stdout.write(f"  - Unbalanced Entry : {report['unbalanced_entries_count']}")
+            self.stdout.write(f"Review Warnings      : {report['review_warnings_count']}")
             for item in account_orphans:
                 self.stdout.write(
-                    self.style.WARNING(
-                        f"  [ORPHAN] Ledger #{item['ledger_id']} | {item['account_code']} ({item['account_name']}): "
+                    self.style.ERROR(
+                        f"  [CRITICAL:ACCOUNT] Ledger #{item['ledger_id']} | {item['account_code']} ({item['account_name']}): "
                         f"{item['net_transaction_amount']} {item['currency']} vs "
                         f"{item['net_base_amount']} {item['base_currency']}"
+                    )
+                )
+            for doc_item in document_orphans:
+                self.stdout.write(
+                    self.style.ERROR(
+                        f"  [CRITICAL:DOCUMENT] {doc_item['module']} {doc_item['document_number']} ({doc_item['party_name']}): "
+                        f"open_tx={doc_item['open_transaction_amount']} {doc_item['currency']}, "
+                        f"open_base={doc_item['open_base_amount']} {doc_item['base_currency']}"
                     )
                 )
             for ent in unbalanced_entries:
                 self.stdout.write(
                     self.style.ERROR(
-                        f"  [UNBALANCED] Entry #{ent['entry_id']} (Ledger #{ent['ledger_id']}, {ent['posted_at']}): "
+                        f"  [CRITICAL:UNBALANCED] Entry #{ent['entry_id']} (Ledger #{ent['ledger_id']}, {ent['date']}): "
                         f"imbalance = {ent['base_imbalance']}"
                     )
                 )
+            for warn in review_warnings:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"  [REVIEW:BASE_ONLY] Entry #{warn['entry_id']} ({warn['source_type']}, {warn['entry_date']}) | "
+                        f"{warn['account_code']}: 0.00 {warn['currency']} vs {warn['base_amount']}"
+                    )
+                )
 
-        if fail_on_orphan and report["status"] != "CLEAN":
+        if fail_on_orphan and (has_critical or (strict and has_warnings)):
             raise CommandError(
-                f"Orphan FX audit failed: {len(account_orphans)} account orphans, "
-                f"{len(unbalanced_entries)} unbalanced entries."
+                f"Orphan FX audit failed ({status}): "
+                f"{len(account_orphans)} account orphans, "
+                f"{len(document_orphans)} document orphans, "
+                f"{len(unbalanced_entries)} unbalanced entries, "
+                f"{len(review_warnings)} review warnings."
             )

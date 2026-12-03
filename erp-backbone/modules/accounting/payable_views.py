@@ -16,7 +16,7 @@ from purchasing.models import PurchaseOrder
 from purchasing.money import check_total, decimal_value
 from .models import (
     Account, Accrual, InvoiceMatch, SettlementAllocation, SupplierInvoice,
-    SupplierPrepayment, SupplierPrepaymentApplication,
+    SupplierPrepayment, SupplierPrepaymentAllocation, SupplierPrepaymentApplication,
     SupplierPrepaymentRefund, SupplierSettlement,
 )
 from .payables import prorate, ZERO, control, exposure, match_preview, parse_lines, posting_drafts, posting_period, posting_reviewers, transaction_exposure
@@ -261,7 +261,8 @@ def post_invoice(request, pk):
                     raise Problem("invalid_exchange_rate", 400)
             else:
                 inv_rate = resolve_rate(ledger, inv_currency, day)
-            # IFRIC 22 para 8-9: Measure covered portion at historical supplier prepayment exchange rate.
+            # IFRIC 22 para 8-9: Measure covered portion at historical supplier prepayment exchange rate
+            # and persist permanent rate-allocation reservations inside the posting transaction.
             from django.db.models import Sum
             open_prepayments = list(
                 SupplierPrepayment.objects.select_for_update()
@@ -270,21 +271,35 @@ def post_invoice(request, pk):
                     site_id=current.site_id,
                     currency=inv_currency,
                     entry__date__lte=day,
+                    reversed_entry__isnull=True,
                 )
+                .filter(Q(purchase_order_id=current.order_id) | Q(purchase_order_id__isnull=True))
                 .order_by("entry__date", "pk")
             )
+
+            # Prioritize prepayments dedicated to this PO before general supplier prepayments
+            open_prepayments.sort(key=lambda d: (0 if d.purchase_order_id == current.order_id else 1, d.entry.date, d.pk))
             remaining_to_cover = tx_total
             covered_base = ZERO
+            reserved_tranches = []
             for dep in open_prepayments:
                 if remaining_to_cover <= ZERO:
                     break
                 applied_tx = dep.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-                avail_tx = dep.transaction_amount - applied_tx
+                reserved_tx = (
+                    dep.rate_allocations.exclude(invoice_id=current.pk).aggregate(v=Sum("transaction_amount"))["v"]
+                    or ZERO
+                )
+                refunded_tx = dep.refunds.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+                consumed_tx = max(applied_tx, reserved_tx) + refunded_tx
+                avail_tx = dep.transaction_amount - consumed_tx
                 if avail_tx <= ZERO:
                     continue
                 take_tx = min(remaining_to_cover, avail_tx)
-                covered_base += convert_to_base(take_tx, dep.exchange_rate)
+                tranche_base = convert_to_base(take_tx, dep.exchange_rate)
+                covered_base += tranche_base
                 remaining_to_cover -= take_tx
+                reserved_tranches.append((dep, take_tx, dep.exchange_rate, tranche_base))
             ap_base_total = covered_base + (convert_to_base(remaining_to_cover, inv_rate) if remaining_to_cover else ZERO)
         ap = control(ledger, "AP-CONTROL", "liability")
         values = [
@@ -305,11 +320,33 @@ def post_invoice(request, pk):
                                         transaction_amount=tx_amt, amount=base_amt)
             accrual.remaining -= base_amt
             accrual.save(update_fields=["remaining"])
+        alloc_records = []
+        if inv_currency != ledger.currency:
+            for dep, take_tx, dep_rate, tranche_base in reserved_tranches:
+                SupplierPrepaymentAllocation.objects.update_or_create(
+                    prepayment=dep,
+                    invoice=current,
+                    defaults={
+                        "purchase_order": current.order,
+                        "transaction_amount": take_tx,
+                        "exchange_rate": dep_rate,
+                        "base_amount": tranche_base,
+                        "status": SupplierPrepaymentAllocation.Status.RESERVED,
+                    },
+                )
+                alloc_records.append({
+                    "prepayment_id": dep.pk,
+                    "prepayment_number": dep.document_number,
+                    "transaction_amount": str(take_tx),
+                    "exchange_rate": str(dep_rate),
+                    "base_amount": str(tranche_base),
+                })
         current.status, current.currency, current.exchange_rate = "posted", inv_currency, inv_rate
         current.transaction_total, current.total, current.entry = tx_total, ap_base_total, entry
         current.revision += 1
         current.snapshot = {"supplier": current.order.snapshot["supplier"]["name"], "currency": inv_currency,
-                            "exchange_rate": str(inv_rate), "match": [output for output, _ in checked]}
+                            "exchange_rate": str(inv_rate), "match": [output for output, _ in checked],
+                            "ifric22_allocations": alloc_records}
         current.save(update_fields=["status", "currency", "exchange_rate", "transaction_total", "total", "entry", "revision", "snapshot"])
         audit(user, "ap.invoice.post", f"{current.document_number} / {current.order.number} / {entry.number}")
         return serialize(current, True)
@@ -551,8 +588,9 @@ def reverse_invoice(request, pk):
         period = posting_period(ledger, day)
         if day < row.entry.date:
             raise Problem("ap_before_invoice", 409)
-        if row.allocations.exists():
+        if row.allocations.exists() or row.prepayment_applications.exists():
             raise Problem("ap_reverse_settled", 409)
+        row.prepayment_rate_allocations.filter(status=SupplierPrepaymentAllocation.Status.RESERVED).delete()
         matches = list(row.matches.select_related("accrual").order_by("accrual_id"))
         ids = [match.pk for match in matches]
         source_ids = [match.accrual.receipt_movement_id for match in matches]
@@ -844,7 +882,7 @@ def reverse_prepayment(request, pk):
         deposit = SupplierPrepayment.objects.select_for_update().filter(pk=pk).first()
         if deposit.reversed_entry_id:
             raise Problem("ap_prepayment_already_reversed", 409)
-        if deposit.applications.exists() or deposit.refunds.exists():
+        if deposit.applications.exists() or deposit.refunds.exists() or deposit.rate_allocations.exists():
             raise Problem("ap_prepayment_locked", 409)
         ledger = ledger_lock()
         period = posting_period(ledger, day)
@@ -1025,7 +1063,13 @@ def apply_prepayment(request, pk):
         is_fx = deposit.currency != ledger.currency
         applied_tx_so_far = deposit.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
         refunded_tx_so_far = deposit.refunds.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-        rem_tx_deposit = deposit.transaction_amount - applied_tx_so_far - refunded_tx_so_far
+        reserved_for_others_tx = (
+            deposit.rate_allocations.filter(status=SupplierPrepaymentAllocation.Status.RESERVED)
+            .exclude(invoice_id__in=list(amounts.keys()))
+            .aggregate(v=Sum("transaction_amount"))["v"]
+            or ZERO
+        )
+        rem_tx_deposit = deposit.transaction_amount - applied_tx_so_far - refunded_tx_so_far - reserved_for_others_tx
         allocations = []
         total_tx = ZERO
         total_inv_base = ZERO
@@ -1079,12 +1123,19 @@ def apply_prepayment(request, pk):
             exchange_rate=deposit.exchange_rate,
         )
         for row, tx_alloc, base_alloc in allocations:
-            SupplierPrepaymentApplication.objects.create(
+            app_obj = SupplierPrepaymentApplication.objects.create(
                 prepayment=deposit,
                 invoice=row,
                 transaction_amount=tx_alloc,
                 amount=base_alloc,
                 entry=entry,
+            )
+            SupplierPrepaymentAllocation.objects.filter(
+                prepayment=deposit,
+                invoice=row,
+            ).update(
+                status=SupplierPrepaymentAllocation.Status.APPLIED,
+                application=app_obj,
             )
         audit(user, "ap.prepayment.apply", f"{deposit.document_number} / {entry.number}")
         return serialize_prepayment(deposit)

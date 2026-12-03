@@ -1,3 +1,4 @@
+from uuid import uuid4
 from datetime import date, timedelta
 from importlib import import_module
 from django.apps import apps
@@ -9,7 +10,8 @@ from django.db import connections, transaction
 from django.test import Client, TransactionTestCase
 from django.utils import timezone
 
-from backbone.models import AuditEvent, ModuleState
+from django.contrib.auth import get_user_model
+from backbone.models import Assignment, AuditEvent, ModuleState, Role
 from inventory.models import Item, Location, Unit, Warehouse, Movement
 from purchasing.test_orders import PurchaseOrderFixture
 from .models import Account, Accrual, Entry, Posting
@@ -19,12 +21,14 @@ from .services import ledger_lock, observe
 class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
     def setUp(self):
         super().setUp()
-        for module in ("inventory", "accounting"):
-            ModuleState.objects.create(module_id=module, enabled=True)
+        for module in ("inventory", "accounting", "supplier_invoices"):
+            ModuleState.objects.update_or_create(module_id=module, defaults={"enabled": True})
         with connections["default"].schema_editor() as editor:
             import_module("accounting.migrations.0002_default_ledger").seed(apps, editor)
+            import_module("accounting.migrations.0006_payable_accounts").seed(apps, editor)
             import_module("accounting.migrations.0014_multi_currency_core").backfill_multi_currency(apps, editor)
             import_module("accounting.migrations.0015_multi_currency_ap").seed_ap_fx(apps, editor)
+            import_module("accounting.migrations.0016_seed_fx_accounts").seed_fx_accounts(apps, editor)
         self.unit, _ = Unit.objects.get_or_create(code="PC", defaults={"name": "Piece"})
         self.item = Item.objects.create(code="SEAL", name="Seal", base_unit=self.unit)
         self.location = Location.objects.create(code="A1", name="Shelf", warehouse=Warehouse.objects.create(
@@ -33,6 +37,17 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
         self.period = self.post("/api/accounting/periods", {"start": self.cut.isoformat()}).json()["id"]
         self.next_period = self.post("/api/accounting/periods", {"start": "2026-12-01"}).json()["id"]
         self.accounts = dict(Account.objects.values_list("code", "id"))
+        self.ap_actor = get_user_model().objects.create_user(username="ap_poster")
+        ap_role = Role.objects.create(name="AP poster", permissions=["ap.view", "ap.post", "ap.pay", "ap.credit"])
+        Assignment.objects.create(user=self.ap_actor, role=ap_role, site=self.east)
+        self.poster = Client()
+        self.poster.force_login(self.ap_actor)
+
+    def post(self, url, payload=None, client=None, **headers):
+        headers.setdefault("HTTP_IDEMPOTENCY_KEY", uuid4().hex)
+        if client is None and url.startswith("/api/ap/invoices/") and url.endswith("/post"):
+            client = getattr(self, "poster", None)
+        return super().post(url, payload or {}, client=client, **headers)
 
     def movement(self, kind, value, day=None, original=None, historical=None):
         with transaction.atomic():
@@ -744,3 +759,422 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertGreaterEqual(len(body["runs"]), 1)
         self.assertEqual(body["runs"][0]["id"], run.pk)
         self.assertEqual(len(body["runs"][0]["lines"]), 1)
+
+    def test_v220_ap_two_invoices_one_prepayment_before_apply_both_orders(self):
+        """IFRIC 22 v2.20: Dedicated prepayment is never double-consumed across two invoices posted before apply."""
+        self.approve()
+        from accounting.models import (
+            Account, Accrual, Currency, ExchangeRate, Ledger, Period,
+            SupplierInvoice, SupplierPrepayment, SupplierPrepaymentAllocation,
+        )
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Requisition, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        site = self.east
+        user = self.admin
+        Currency.objects.update_or_create(
+            code="USD",
+            defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True},
+        )
+        day = date(2026, 12, 10)
+        p_dec = Period.objects.get(pk=self.next_period)
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=day, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.70000000")},
+        )
+        supplier = Supplier.objects.create(code="SUP-IF22", name="IFRIC22 AP Vendor")
+        grni_acct = Account.objects.filter(ledger=ledger, code="AP-GRNI").first() or Account.objects.filter(ledger=ledger, control=True).first()
+
+
+        def _make_po_and_draft_invoice(po_num, inv_num):
+            pr = Requisition.objects.create(
+                title=po_num, site=site, currency="USD",
+                lines=[], total=Decimal("1000.00"), status="approved",
+            )
+            po = PurchaseOrder.objects.create(
+                source_pr=pr, title=po_num, supplier=supplier, site=site, number=po_num, currency="USD",
+                status="issued",
+                lines=[], total=Decimal("1000.00"), snapshot={"supplier": {"name": supplier.name}},
+            )
+            from inventory.models import Receipt
+            rec = Receipt.objects.create(
+                number=f"REC-{po_num}", site=site, order=po, warehouse=self.location.warehouse,
+                lines=[], status="confirmed", confirmed_at=timezone.now(), confirmed_by=user.username,
+            )
+            mov = Movement.objects.create(
+                site=site, item=self.item, location=self.location, receipt=rec,
+                actor=user.username, actor_id=user.pk, occurred_at=timezone.now(),
+                business_date=day, quantity=1, value=Decimal("3700.00"), kind="receipt",
+                facts={
+                    "po_line_id": 1,
+                    "purchase_unit_id": self.unit.pk,
+                    "purchase_quantity": "1",
+                    "issued_unit_price": "1000.00",
+                    "transaction_amount": "1000.00",
+                },
+            )
+            inv_acct = Account.objects.filter(ledger=ledger, kind="asset", detail=True, active=True).first()
+            acc = Accrual.objects.create(
+                ledger=ledger, receipt_movement=mov, account=grni_acct,
+                inventory_account=inv_acct, remaining=Decimal("3700.00"),
+            )
+            inv = SupplierInvoice.objects.create(
+                order=po, supplier=supplier, site=site,
+                supplier_number=inv_num, supplier_number_key=inv_num.lower(),
+                invoice_date=day, due_date=day, currency="USD", exchange_rate=Decimal("3.70000000"),
+                draft_lines=[{"movement_id": mov.pk, "quantity": "1", "unit_price": "1000.00"}],
+                declared_total=Decimal("1000.00"),
+                transaction_total=Decimal("1000.00"), total=Decimal("3700.00"),
+                status="draft", created_by=user,
+            )
+            return po, inv, acc
+
+        po_a, inv_a, acc_a = _make_po_and_draft_invoice("PO-IF22-A", "SINV-IF22-A")
+        po_b, inv_b, acc_b = _make_po_and_draft_invoice("PO-IF22-B", "SINV-IF22-B")
+
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username,
+            "Advance for PO-A", "ap_prepay",
+            [(prepay_acct, Decimal("3670.00"), site.pk, None, Decimal("1000.00")),
+             (bank_acct, Decimal("-3670.00"), site.pk, None, Decimal("-1000.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po_a,
+            reference="ADV-PO-A", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("1000.00"), amount=Decimal("3670.00"), entry=prep_entry,
+        )
+
+        # Case 1: Post A then B before apply -> A = 3,670.00 AED, B = 3,700.00 AED
+        r_a = self.post(
+            f"/api/ap/invoices/{inv_a.pk}/post",
+            {"revision": inv_a.revision, "posting_date": day.isoformat(), "exchange_rate": "3.70000000",
+             "lines": [{"accrual_id": acc_a.pk, "quantity": "1", "transaction_amount": "1000.00", "base_amount": "3700.00"}]},
+        )
+        self.assertIn(r_a.status_code, (200, 201), r_a.content)
+        inv_a.refresh_from_db()
+        self.assertEqual(inv_a.total, Decimal("3670.00"))
+        self.assertEqual(SupplierPrepaymentAllocation.objects.filter(prepayment=dep, invoice=inv_a).count(), 1)
+
+        r_b = self.post(
+            f"/api/ap/invoices/{inv_b.pk}/post",
+            {"revision": inv_b.revision, "posting_date": day.isoformat(), "exchange_rate": "3.70000000",
+             "lines": [{"accrual_id": acc_b.pk, "quantity": "1", "transaction_amount": "1000.00", "base_amount": "3700.00"}]},
+        )
+
+        self.assertIn(r_b.status_code, (200, 201), r_b.content)
+        inv_b.refresh_from_db()
+        self.assertEqual(inv_b.total, Decimal("3700.00"))
+        self.assertEqual(SupplierPrepaymentAllocation.objects.filter(prepayment=dep, invoice=inv_b).count(), 0)
+
+        # Case 2 (Reverse order): Reverse A & B, post B FIRST then A -> B = 3,700.00, A = 3,670.00
+        r_rev_b = self.post(
+            f"/api/ap/invoices/{inv_b.pk}/reverse",
+            {"revision": inv_b.revision, "posting_date": day.isoformat(), "reason": "Reorder test B"},
+            self.poster,
+        )
+        self.assertIn(r_rev_b.status_code, (200, 201), r_rev_b.content)
+        r_rev_a = self.post(
+            f"/api/ap/invoices/{inv_a.pk}/reverse",
+            {"revision": inv_a.revision, "posting_date": day.isoformat(), "reason": "Reorder test A"},
+            self.poster,
+        )
+        self.assertIn(r_rev_a.status_code, (200, 201), r_rev_a.content)
+        _, inv_a2, acc_a2 = _make_po_and_draft_invoice("PO-IF22-A2", "SINV-IF22-A2")
+        _, inv_b2, acc_b2 = _make_po_and_draft_invoice("PO-IF22-B2", "SINV-IF22-B2")
+        dep.purchase_order = inv_a2.order
+        dep.save(update_fields=["purchase_order"])
+
+        r_b2 = self.post(
+            f"/api/ap/invoices/{inv_b2.pk}/post",
+            {"revision": inv_b2.revision, "posting_date": day.isoformat(), "exchange_rate": "3.70000000",
+             "lines": [{"accrual_id": acc_b2.pk, "quantity": "1", "transaction_amount": "1000.00", "base_amount": "3700.00"}]},
+        )
+        self.assertIn(r_b2.status_code, (200, 201), r_b2.content)
+        inv_b2.refresh_from_db()
+        self.assertEqual(inv_b2.total, Decimal("3700.00"))
+
+        r_a2 = self.post(
+            f"/api/ap/invoices/{inv_a2.pk}/post",
+            {"revision": inv_a2.revision, "posting_date": day.isoformat(), "exchange_rate": "3.70000000",
+             "lines": [{"accrual_id": acc_a2.pk, "quantity": "1", "transaction_amount": "1000.00", "base_amount": "3700.00"}]},
+        )
+        self.assertIn(r_a2.status_code, (200, 201), r_a2.content)
+        inv_a2.refresh_from_db()
+        self.assertEqual(inv_a2.total, Decimal("3670.00"))
+
+
+    def test_v220_audit_orphan_fx_offsetting_documents_and_severity_split(self):
+        """audit_orphan_fx detects +30/-30 closed document orphans even when account net is 0.00, supports --as-of and KWD 3dp."""
+        from io import StringIO
+        import json
+        from django.core.management import call_command, CommandError
+        from accounting.models import (
+            Account, Currency, Ledger, Period, SettlementAllocation,
+            SupplierInvoice, SupplierSettlement,
+        )
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Requisition, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        site = self.east
+        user = self.admin
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        Currency.objects.update_or_create(
+            code="KWD", defaults={"name": "Kuwaiti Dinar", "symbol": "KD", "decimal_places": 3, "active": True}
+        )
+        p_dec = Period.objects.get(pk=self.next_period)
+        supplier = Supplier.objects.create(code="SUP-OFF30", name="Offset Audit Supplier")
+        ap_acct = Account.objects.filter(ledger=ledger, code="AP-CONTROL").first()
+        exp_acct, _ = Account.objects.get_or_create(ledger=ledger, code="5100", defaults={"name": "Expense", "kind": "expense", "detail": True, "active": True})
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+
+        def _create_closed_orphan(num, day, inv_base, set_base):
+            pr = Requisition.objects.create(
+                title=f"PO-{num}", site=site, currency="USD",
+                lines=[], total=Decimal("1000.00"), status="approved",
+            )
+            po = PurchaseOrder.objects.create(
+                source_pr=pr, title=f"PO-{num}", supplier=supplier, site=site, number=f"PO-{num}", currency="USD",
+                status="issued",
+                lines=[], total=Decimal("1000.00"), snapshot={"supplier": {"name": supplier.name}},
+            )
+            e_inv = posted_entry(
+                ledger, p_dec, day, user.username, f"Inv {num}", "ap_invoice",
+                [(exp_acct, inv_base, site.pk, None, Decimal("1000.00")),
+                 (ap_acct, -inv_base, site.pk, None, Decimal("-1000.00"))],
+                currency="USD", exchange_rate=Decimal("3.70000000"),
+            )
+            inv = SupplierInvoice.objects.create(
+                order=po, supplier=supplier, site=site,
+                supplier_number=num, supplier_number_key=num.lower(),
+                invoice_date=day, due_date=day, currency="USD", exchange_rate=Decimal("3.70000000"),
+                draft_lines=[], declared_total=Decimal("1000.00"),
+                transaction_total=Decimal("1000.00"), total=inv_base,
+                status="posted", entry=e_inv, created_by=user,
+            )
+            e_set = posted_entry(
+                ledger, p_dec, day, user.username, f"Pay {num}", "ap_pay",
+                [(ap_acct, set_base, site.pk, None, Decimal("1000.00")),
+                 (bank_acct, -set_base, site.pk, None, Decimal("-1000.00"))],
+                currency="USD", exchange_rate=Decimal("3.67000000"),
+            )
+            st = SupplierSettlement.objects.create(
+                supplier=supplier, site=site, kind="payment", reference=f"PAY-{num}",
+                currency="USD", exchange_rate=Decimal("3.67000000"),
+                transaction_total=Decimal("1000.00"), total=set_base, entry=e_set,
+            )
+            SettlementAllocation.objects.create(
+                settlement=st, invoice=inv, transaction_amount=Decimal("1000.00"), amount=set_base,
+            )
+            return inv
+
+        inv1 = _create_closed_orphan("SINV-OFF-1", date(2026, 12, 10), Decimal("3700.00"), Decimal("3670.00"))
+        inv2 = _create_closed_orphan("SINV-OFF-2", date(2026, 12, 20), Decimal("3670.00"), Decimal("3700.00"))
+
+
+        out = StringIO()
+        call_command("audit_orphan_fx", "--ledger", str(ledger.pk), "--as-of", "2026-12-31", "--json", stdout=out)
+        rep = json.loads(out.getvalue())
+        self.assertEqual(rep["status"], "CRITICAL_ERRORS")
+        self.assertEqual(rep["account_orphans_count"], 0)
+        self.assertEqual(rep["document_orphans_count"], 2)
+        doc_map = {d["document_number"]: d["open_base_amount"] for d in rep["document_orphans"]}
+        self.assertEqual(doc_map[inv1.document_number], "30.00")
+        self.assertEqual(doc_map[inv2.document_number], "-30.00")
+
+        out_mid = StringIO()
+        call_command("audit_orphan_fx", "--ledger", str(ledger.pk), "--as-of", "2026-12-15", "--json", stdout=out_mid)
+        rep_mid = json.loads(out_mid.getvalue())
+        self.assertEqual(rep_mid["document_orphans_count"], 1)
+        self.assertIn(inv1.document_number, [d["document_number"] for d in rep_mid["document_orphans"]])
+
+        with self.assertRaises(CommandError):
+            call_command("audit_orphan_fx", "--ledger", str(ledger.pk), "--fail-on-orphan", stdout=StringIO())
+
+    def test_v220_multi_period_revaluation_and_credit_note_with_reversal(self):
+        """Multi-period FX lifecycle with next-period auto-reversal."""
+        self._run_multi_period_revaluation_and_credit_note(auto_reverse=True, mode_idx=1)
+
+    def test_v220_multi_period_revaluation_and_credit_note_without_reversal(self):
+        """Multi-period FX lifecycle without next-period auto-reversal."""
+        self._run_multi_period_revaluation_and_credit_note(auto_reverse=False, mode_idx=2)
+
+    def _run_multi_period_revaluation_and_credit_note(self, *, auto_reverse, mode_idx):
+        self.approve()
+        from accounting.models import (
+            Account, Accrual, Currency, ExchangeRate, Ledger, Line, Period,
+            SupplierInvoice, SupplierPrepayment,
+        )
+        from accounting.revaluation import execute_period_fx_revaluation
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Requisition, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        site = self.east
+        user = self.admin
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        p_nov = Period.objects.get(pk=self.period)
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=date(2026, 11, 30), rate_type=ExchangeRate.RateType.CLOSING,
+            defaults={"rate": Decimal("3.75000000")},
+        )
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=date(2026, 11, 30), rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.75000000")},
+        )
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=date(2026, 12, 15), rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.72000000")},
+        )
+
+
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+        grni_acct = Account.objects.filter(ledger=ledger, code="AP-GRNI").first() or Account.objects.filter(ledger=ledger, control=True).first()
+        supplier = Supplier.objects.create(code=f"SUP-MP-{mode_idx}", name=f"MultiPeriod Vendor {mode_idx}")
+        pr = Requisition.objects.create(
+            title=f"PO-MP-{mode_idx}", site=site, currency="USD",
+            lines=[], total=Decimal("1000.00"), status="approved",
+        )
+        po = PurchaseOrder.objects.create(
+            source_pr=pr, title=f"PO-MP-{mode_idx}", supplier=supplier, site=site, number=f"PO-MP-{mode_idx}", currency="USD",
+            status="issued",
+            lines=[], total=Decimal("1000.00"), snapshot={"supplier": {"name": supplier.name}},
+        )
+        d_prep = date(2026, 11, 5)
+        e_prep = posted_entry(
+            ledger, p_nov, d_prep, user.username, f"MP Prep {mode_idx}", "ap_prepay",
+            [(prepay_acct, Decimal("1460.00"), site.pk, None, Decimal("400.00")),
+             (bank_acct, Decimal("-1460.00"), site.pk, None, Decimal("-400.00"))],
+            currency="USD", exchange_rate=Decimal("3.65000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po, reference=f"MP-ADV-{mode_idx}",
+            currency="USD", exchange_rate=Decimal("3.65000000"),
+            transaction_amount=Decimal("400.00"), amount=Decimal("1460.00"), entry=e_prep,
+        )
+
+        from inventory.models import Receipt
+        d_inv = date(2026, 11, 10)
+        rec = Receipt.objects.create(
+            number=f"REC-MP-{mode_idx}", site=site, order=po, warehouse=self.location.warehouse,
+            lines=[], status="confirmed", confirmed_at=timezone.now(), confirmed_by=user.username,
+        )
+        mov = Movement.objects.create(
+            site=site, item=self.item, location=self.location, receipt=rec,
+            actor=user.username, actor_id=user.pk, occurred_at=timezone.now(),
+            business_date=d_inv, quantity=1, value=Decimal("3700.00"), kind="receipt",
+            facts={
+                "po_line_id": 1,
+                "purchase_unit_id": self.unit.pk,
+                "purchase_quantity": "1",
+                "issued_unit_price": "1000.00",
+                "transaction_amount": "1000.00",
+            },
+        )
+        inv_acct = Account.objects.filter(ledger=ledger, kind="asset", detail=True, active=True).first()
+        acc = Accrual.objects.create(
+            ledger=ledger, receipt_movement=mov, account=grni_acct,
+            inventory_account=inv_acct, remaining=Decimal("3700.00"),
+        )
+        inv = SupplierInvoice.objects.create(
+            order=po, supplier=supplier, site=site,
+            supplier_number=f"SINV-MP-{mode_idx}", supplier_number_key=(f"SINV-MP-{mode_idx}").lower(),
+            invoice_date=d_inv, due_date=d_inv, currency="USD", exchange_rate=Decimal("3.70000000"),
+            draft_lines=[{"movement_id": mov.pk, "quantity": "1", "unit_price": "1000.00"}],
+            declared_total=Decimal("1000.00"),
+            transaction_total=Decimal("1000.00"), total=Decimal("3700.00"),
+            status="draft", created_by=user,
+        )
+        r_post = self.post(
+            f"/api/ap/invoices/{inv.pk}/post",
+            {"revision": inv.revision, "posting_date": d_inv.isoformat(), "exchange_rate": "3.70000000",
+             "lines": [{"accrual_id": acc.pk, "quantity": "1", "transaction_amount": "1000.00", "base_amount": "3700.00"}]},
+        )
+        self.assertIn(r_post.status_code, (200, 201), r_post.content)
+        inv.refresh_from_db()
+        self.assertEqual(inv.total, Decimal("3680.00"))
+
+        r_app = self.post(
+            f"/api/ap/prepayments/{dep.pk}/apply",
+            {"posting_date": d_inv.isoformat(), "allocations": [{"invoice_id": inv.pk, "amount": "400.00"}]},
+        )
+        self.assertIn(r_app.status_code, (200, 201), r_app.content)
+
+        from django.db import transaction
+        with transaction.atomic():
+            reval_res = execute_period_fx_revaluation(
+                ledger=ledger,
+                period=p_nov,
+                as_of_date=date(2026, 11, 30),
+                actor=user,
+                dry_run=False,
+                auto_reverse_next_period=auto_reverse,
+            )
+
+        from accounting.models import FxRevaluationLine
+        inv_lines = list(FxRevaluationLine.objects.filter(run_id=reval_res["run_id"], source_kind="ap_invoice", source_id=inv.pk))
+        self.assertEqual(len(inv_lines), 1)
+        self.assertEqual(inv_lines[0].revalued_base_amount - inv_lines[0].carrying_base_amount, Decimal("30.00"))
+
+        from accounting.models import Posting
+        d_dec = date(2026, 12, 15)
+        inv_match = inv.matches.select_related("accrual__receipt_movement").first()
+        ret_mov = Movement.objects.create(
+            site=site, item=self.item, location=self.location, receipt=rec,
+            original=inv_match.accrual.receipt_movement,
+            actor=user.username, actor_id=user.pk, occurred_at=timezone.now(),
+            business_date=d_dec, quantity=Decimal("0.1"), value=Decimal("370.00"), kind="return",
+            facts={
+                "po_line_id": 1,
+                "purchase_unit_id": self.unit.pk,
+                "purchase_quantity": "0.1",
+                "issued_unit_price": "1000.00",
+                "transaction_amount": "100.00",
+                "ap_return_parts": [
+                    {"match_id": inv_match.pk, "amount": "370.00", "quantity": "0.1"}
+                ],
+            },
+        )
+        ret_entry = posted_entry(
+            ledger, Period.objects.get(ledger=ledger, start__lte=d_dec, end__gte=d_dec), d_dec, user.username, f"Return MP {mode_idx}", "ap_return",
+            [(grni_acct, Decimal("370.00"), site.pk, None, Decimal("100.00")),
+             (inv_acct, Decimal("-370.00"), site.pk, None, Decimal("-100.00"))],
+            currency="USD", exchange_rate=Decimal("3.70000000"),
+        )
+        Posting.objects.create(movement=ret_mov, ledger=ledger, entry=ret_entry, state="posted")
+        r_cred = self.post(
+            f"/api/ap/invoices/{inv.pk}/credits",
+            {"posting_date": d_dec.isoformat(), "reference": f"CR-MP-{mode_idx}",
+             "movement_id": ret_mov.pk, "exchange_rate": "3.72000000", "amount": "100.00",
+             "reason": "Partial credit"},
+            self.poster,
+        )
+        self.assertIn(r_cred.status_code, (200, 201), r_cred.content)
+
+        r_pay = self.post(
+            "/api/ap/payments",
+            {"supplier_id": supplier.pk, "site_id": site.pk, "posting_date": d_dec.isoformat(),
+             "reference": f"PAY-MP-{mode_idx}", "currency": "USD", "exchange_rate": "3.72000000",
+             "bank_account_id": bank_acct.pk, "allocations": [{"invoice_id": inv.pk, "amount": "500.00"}]},
+            self.poster,
+        )
+        self.assertIn(r_pay.status_code, (200, 201), r_pay.content)
+
+        app_entry = SupplierPrepayment.objects.get(pk=dep.pk).applications.first().entry
+        prep_net_base = sum((ln.amount for ln in Line.objects.filter(entry__in=[e_prep, app_entry], account=prepay_acct)), Decimal("0.00"))
+        prep_net_tx = sum((ln.transaction_amount for ln in Line.objects.filter(entry__in=[e_prep, app_entry], account=prepay_acct)), Decimal("0.00"))
+        self.assertEqual(prep_net_base, Decimal("0.00"))
+        self.assertEqual(prep_net_tx, Decimal("0.00"))

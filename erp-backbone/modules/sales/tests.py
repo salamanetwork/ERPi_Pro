@@ -489,3 +489,90 @@ class SalesTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(ar_net, Decimal("0.00"))
         self.assertEqual(ar_tx_net, Decimal("0.00"))
         self.assertEqual(prep_net, Decimal("0.00"))
+
+    def test_v220_ar_two_invoices_one_prepayment_before_apply_both_orders(self):
+        """IFRIC 22 v2.20 AR: Order-dedicated customer prepayment is never double-consumed across two invoices posted before apply."""
+        from accounting.models import Account, Currency, ExchangeRate, Ledger, Posting
+        from sales.models import CustomerPrepaymentAllocation, Document
+
+        Currency.objects.update_or_create(code="USD", defaults={"name": "US Dollar", "active": True})
+        ledger = Ledger.objects.first()
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=self.today, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.70000000")},
+        )
+        Account.objects.get_or_create(
+            ledger=ledger, code="FX-REALIZED",
+            defaults={"name": "Realized FX Gain/Loss", "kind": "expense", "active": True, "detail": True, "control": True},
+        )
+
+        def _make_order_to_delivery(tag):
+            q = self.make(
+                "quote", f"ar-v220-q-{tag}", site_id=self.east.pk, customer_id=self.customer,
+                currency="USD", expires=(self.today + timedelta(days=10)).isoformat(),
+                lines=[{"item_id": self.item.pk, "quantity": "2", "price": "500"}],
+            )
+            self.assertEqual(q.status_code, 201, q.content)
+            acc = self.action(self.action(q.json(), "send"), "accept")
+            ord_doc = self.action(self.make("order", f"ar-v220-o-{tag}", source_id=acc["id"]).json(), "confirm")
+            deliv_res = self.dispatch(ord_doc, "2", f"ar-v220-d-{tag}")
+            self.assertEqual(deliv_res.status_code, 201, deliv_res.content)
+            return ord_doc, deliv_res.json()
+
+        ord_a, deliv_a = _make_order_to_delivery("a")
+        ord_b, deliv_b = _make_order_to_delivery("b")
+
+        dep_res = self.make(
+            "prepayment", "ar-v220-dep-a", site_id=self.east.pk, customer_id=self.customer,
+            currency="USD", exchange_rate="3.67000000", amount="1000.00",
+            reason="Order A advance deposit",
+        )
+        self.assertEqual(dep_res.status_code, 201, dep_res.content)
+        dep_a_id = dep_res.json()["id"]
+        Document.objects.filter(pk=dep_a_id).update(order_id=ord_a["id"])
+
+        # Post Invoice A then Invoice B before prepay_apply -> A = 3,670.00 AED, B = 3,700.00 AED
+        inv_a = self.child("invoice", deliv_a, "2", "ar-v220-inv-a")
+        inv_b = self.child("invoice", deliv_b, "2", "ar-v220-inv-b")
+
+        ar_a = next(
+            ln.amount for ln in Posting.objects.get(sale__document_id=inv_a["id"]).entry.lines.select_related("account")
+            if ln.account.code == "SALES-AR"
+        )
+        ar_b = next(
+            ln.amount for ln in Posting.objects.get(sale__document_id=inv_b["id"]).entry.lines.select_related("account")
+            if ln.account.code == "SALES-AR"
+        )
+        self.assertEqual(ar_a, Decimal("3670.00"))
+        self.assertEqual(ar_b, Decimal("3700.00"))
+        self.assertEqual(CustomerPrepaymentAllocation.objects.filter(prepayment_id=dep_a_id, invoice_id=inv_a["id"]).count(), 1)
+        self.assertEqual(CustomerPrepaymentAllocation.objects.filter(prepayment_id=dep_a_id, invoice_id=inv_b["id"]).count(), 0)
+
+        # Reverse sequence: Order C & Order D where D is invoiced FIRST, then C -> D = 3,700.00, C = 3,670.00
+        ord_c, deliv_c = _make_order_to_delivery("c")
+        ord_d, deliv_d = _make_order_to_delivery("d")
+        dep_c_res = self.make(
+            "prepayment", "ar-v220-dep-c", site_id=self.east.pk, customer_id=self.customer,
+            currency="USD", exchange_rate="3.67000000", amount="1000.00",
+            reason="Order C advance deposit",
+        )
+        self.assertEqual(dep_c_res.status_code, 201, dep_c_res.content)
+        dep_c_id = dep_c_res.json()["id"]
+        Document.objects.filter(pk=dep_c_id).update(order_id=ord_c["id"])
+
+        inv_d = self.child("invoice", deliv_d, "2", "ar-v220-inv-d")
+        inv_c = self.child("invoice", deliv_c, "2", "ar-v220-inv-c")
+
+        ar_d = next(
+            ln.amount for ln in Posting.objects.get(sale__document_id=inv_d["id"]).entry.lines.select_related("account")
+            if ln.account.code == "SALES-AR"
+        )
+        ar_c = next(
+            ln.amount for ln in Posting.objects.get(sale__document_id=inv_c["id"]).entry.lines.select_related("account")
+            if ln.account.code == "SALES-AR"
+        )
+        self.assertEqual(ar_d, Decimal("3700.00"))
+        self.assertEqual(ar_c, Decimal("3670.00"))
+        self.assertEqual(CustomerPrepaymentAllocation.objects.filter(prepayment_id=dep_c_id, invoice_id=inv_c["id"]).count(), 1)
+        self.assertEqual(CustomerPrepaymentAllocation.objects.filter(prepayment_id=dep_c_id, invoice_id=inv_d["id"]).count(), 0)

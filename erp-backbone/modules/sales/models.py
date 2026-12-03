@@ -67,3 +67,33 @@ class PostingEvent(models.Model):
     document = models.OneToOneField(Document, on_delete=models.PROTECT)
     prerequisites = models.ManyToManyField("self", symmetrical=False, blank=True)
     # Immutable economic amounts are stored on the document and its lines.
+
+
+class CustomerPrepaymentAllocation(models.Model):
+    class Status(models.TextChoices):
+        RESERVED = "reserved", "Reserved"
+        APPLIED = "applied", "Applied"
+
+    prepayment = models.ForeignKey(Document, on_delete=models.PROTECT, related_name="customer_rate_allocations")
+    invoice = models.ForeignKey(Document, on_delete=models.PROTECT, related_name="invoice_rate_allocations")
+    order = models.ForeignKey(
+        Document, null=True, blank=True, on_delete=models.PROTECT, related_name="order_rate_allocations"
+    )
+    transaction_amount = models.DecimalField(max_digits=26, decimal_places=2)
+    exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
+    base_amount = models.DecimalField(max_digits=26, decimal_places=2)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.RESERVED)
+    apply_document = models.ForeignKey(
+        Document, null=True, blank=True, on_delete=models.SET_NULL, related_name="applied_rate_allocations"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["prepayment", "status"], name="ar_prepay_alloc_status_idx"),
+            models.Index(fields=["invoice", "status"], name="ar_inv_prepay_alloc_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["prepayment", "invoice"], name="ar_prepayment_invoice_rate_alloc_uniq"),
+            models.CheckConstraint(condition=models.Q(transaction_amount__gt=0), name="ar_prepay_alloc_tx_positive"),
+        ]
