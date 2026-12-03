@@ -1,0 +1,1170 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { api, type Workspace } from './api'
+
+const props = defineProps<{ workspace: Workspace }>()
+const boards = ref<any[]>([])
+const sections = ref<any[]>([])
+const boardId = ref<number | null>(null)
+const board = ref<any>(null)
+const viewMode = ref<'board' | 'list' | 'timeline'>('board')
+const scopeFilter = ref<'all' | 'personal' | 'shared'>('all')
+const search = ref('')
+const loading = ref(false)
+const err = ref('')
+
+// Forms & Modals
+const showNewBoard = ref(false)
+const newBoard = ref({ title: '', visibility: 'personal', background: '#2563eb' })
+const newBucketName = ref('')
+const quickCard = ref<Record<number, string>>({})
+const activeCard = ref<any>(null)
+const newCheckItem = ref('')
+const newComment = ref('')
+
+// Bucket Edit Modal / Inline Edit
+const editingBucket = ref<any>(null)
+
+// Selection & Visibility (Hide / Show)
+const selectedCardIds = ref<number[]>([])
+const hiddenCardIds = ref<number[]>([])
+const hiddenBucketIds = ref<number[]>([])
+const showHiddenPanel = ref(false)
+
+// Drag & Drop State
+const dragCardId = ref<number | null>(null)
+const dragOverCardId = ref<number | null>(null)
+const dragOverBucketId = ref<number | null>(null)
+const dragBucketId = ref<number | null>(null)
+const dragOverBucketColId = ref<number | null>(null)
+
+const tick = ref(0)
+let timerHandle: any = null
+
+const isAr = computed(() => props.workspace?.language === 'ar')
+// Unified consistent SVG icon catalog for cards
+const CARD_ICONS: Record<string, { labelAr: string; labelEn: string; path: string }> = {
+  task: {
+    labelAr: 'مهمة',
+    labelEn: 'Task',
+    path: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
+  },
+  bug: {
+    labelAr: 'مشكلة / صيانة',
+    labelEn: 'Issue / Fix',
+    path: 'M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z',
+  },
+  feature: {
+    labelAr: 'تطوير / ميزة',
+    labelEn: 'Feature',
+    path: 'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z',
+  },
+  doc: {
+    labelAr: 'توثيق / مراجعة',
+    labelEn: 'Review / Doc',
+    path: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8',
+  },
+  bolt: {
+    labelAr: 'عاجل / تنفيذ',
+    labelEn: 'Action',
+    path: 'M13 2L3 14h9l-1 8 10-12h-9l1-8z',
+  },
+}
+
+const isDark = computed(() => {
+  const th = props.workspace?.theme
+  if (th === 'dark') return true
+  if (th === 'light') return false
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-theme') || document.body.getAttribute('data-theme')
+    if (attr === 'dark' || document.documentElement.classList.contains('dark')) return true
+    if (attr === 'light') return false
+  }
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+})
+
+const visibleBoards = computed(() =>
+  boards.value.filter(b => scopeFilter.value === 'all' || b.visibility === scopeFilter.value)
+)
+
+function extractCards(bk: any): any[] {
+  if (Array.isArray(bk.cards)) return bk.cards
+  if (Array.isArray(bk.items)) return bk.items
+  if (Array.isArray(bk.tasks)) return bk.tasks
+  if (Array.isArray(board.value?.cards)) {
+    return board.value.cards.filter((c: any) => c.bucket_id === bk.id)
+  }
+  return []
+}
+
+const sortedBuckets = computed(() => {
+  if (!board.value?.buckets) return []
+  return [...board.value.buckets].sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
+})
+
+const visibleBuckets = computed(() =>
+  sortedBuckets.value.filter((bk: any) => !hiddenBucketIds.value.includes(bk.id))
+)
+
+const filteredBuckets = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  return visibleBuckets.value.map((bk: any) => {
+    const rawCards = extractCards(bk)
+    const cards = rawCards
+      .filter((c: any) => !hiddenCardIds.value.includes(c.id))
+      .filter((c: any) => !q || (c.title || '').toLowerCase().includes(q) || (c.description || '').toLowerCase().includes(q))
+      .sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
+    return { ...bk, cards }
+  })
+})
+
+const allCards = computed(() =>
+  filteredBuckets.value.flatMap((bk: any) =>
+    bk.cards.map((c: any) => ({ ...c, bucket_name: bk.title }))
+  )
+)
+function getCardIconKey(c: any): string {
+  const icon = c?.custom_values?.icon
+  if (icon && CARD_ICONS[icon]) return icon
+  if (c?.priority === 'urgent') return 'bug'
+  if (c?.priority === 'important') return 'bolt'
+  return 'task'
+}
+
+function formatProgress(prog: any): string {
+  if (prog === 'completed') return isAr.value ? 'مكتمل' : 'Completed'
+  if (prog === 'in_progress') return isAr.value ? 'قيد التنفيذ' : 'In Progress'
+  if (prog === 'not_started' || !prog) return isAr.value ? 'لم يبدأ' : 'Not Started'
+  return String(prog)
+}
+
+function toggleSelectCard(cardId: number) {
+  const idx = selectedCardIds.value.indexOf(cardId)
+  if (idx >= 0) selectedCardIds.value.splice(idx, 1)
+  else selectedCardIds.value.push(cardId)
+}
+
+function clearSelection() {
+  selectedCardIds.value = []
+}
+
+function hideCard(cardId: number) {
+  if (!hiddenCardIds.value.includes(cardId)) hiddenCardIds.value.push(cardId)
+  selectedCardIds.value = selectedCardIds.value.filter(id => id !== cardId)
+}
+
+function hideSelectedCards() {
+  for (const id of selectedCardIds.value) {
+    if (!hiddenCardIds.value.includes(id)) hiddenCardIds.value.push(id)
+  }
+  clearSelection()
+}
+async function bulkMoveSelected(targetBucketId: number) {
+  if (!board.value || !selectedCardIds.value.length) return
+  const ids = [...selectedCardIds.value]
+  clearSelection()
+  await Promise.all(ids.map(id => api(`/planner/cards/${id}`, 'PATCH', { bucket_id: targetBucketId })))
+  await loadBoard(board.value.id)
+}
+
+async function bulkDeleteSelected() {
+  if (!board.value || !selectedCardIds.value.length) return
+  if (!confirm(isAr.value ? `حذف ${selectedCardIds.value.length} بطاقة محددة؟` : `Delete ${selectedCardIds.value.length} selected cards?`)) return
+  const ids = [...selectedCardIds.value]
+  clearSelection()
+  await Promise.all(ids.map(id => api(`/planner/cards/${id}`, 'DELETE')))
+  await loadBoard(board.value.id)
+}
+
+function hideBucket(bucketId: number) {
+  if (!hiddenBucketIds.value.includes(bucketId)) hiddenBucketIds.value.push(bucketId)
+}
+
+function restoreAllHidden() {
+  hiddenCardIds.value = []
+  hiddenBucketIds.value = []
+  showHiddenPanel.value = false
+}
+
+async function loadBootstrap() {
+  loading.value = true
+  err.value = ''
+  try {
+    const res: any = await api('/planner/bootstrap')
+    boards.value = res.boards || []
+    sections.value = res.sections || []
+    if (!boardId.value && boards.value.length) {
+      boardId.value = boards.value[0].id
+    }
+    if (boardId.value) await loadBoard(boardId.value)
+  } catch (e: any) {
+    err.value = e?.detail || e?.message || 'Error'
+  } finally {
+    loading.value = false
+  }
+}
+async function loadBoard(id: number) {
+  boardId.value = id
+  const res: any = await api(`/planner/boards/${id}`)
+  board.value = res
+  if (activeCard.value) {
+    const found = (res.buckets || []).flatMap((b: any) => extractCards(b)).find((c: any) => c.id === activeCard.value.id)
+    if (found) activeCard.value = await api(`/planner/cards/${found.id}`)
+  }
+}
+
+async function createBoard() {
+  if (!newBoard.value.title.trim()) return
+  const created: any = await api('/planner/boards', 'POST', newBoard.value)
+  newBoard.value = { title: '', visibility: 'personal', background: '#2563eb' }
+  showNewBoard.value = false
+  await loadBootstrap()
+  if (created?.id) await loadBoard(created.id)
+}
+
+async function addBucket() {
+  if (!board.value || !newBucketName.value.trim()) return
+  await api(`/planner/boards/${board.value.id}/buckets`, 'POST', { title: newBucketName.value.trim() })
+  newBucketName.value = ''
+  await loadBoard(board.value.id)
+}
+
+function openEditBucket(bk: any) {
+  editingBucket.value = {
+    id: bk.id,
+    title: bk.title,
+    color: bk.color || '#3b82f6',
+    wip_limit: bk.wip_limit || 0,
+  }
+}
+
+async function saveBucketEdit() {
+  if (!editingBucket.value || !board.value) return
+  await api(`/planner/buckets/${editingBucket.value.id}`, 'PATCH', {
+    title: editingBucket.value.title.trim() || 'Bucket',
+    color: editingBucket.value.color,
+    wip_limit: Number(editingBucket.value.wip_limit) || 0,
+  })
+  editingBucket.value = null
+  await loadBoard(board.value.id)
+}
+async function deleteBucket(bk: any) {
+  if (!board.value) return
+  if (sortedBuckets.value.length <= 1) {
+    err.value = isAr.value ? 'لا يمكن حذف آخر عمود في اللوحة' : 'Cannot delete the last bucket'
+    return
+  }
+  if (!confirm(isAr.value ? `حذف العمود "${bk.title}" ونقل بطاقاته لأول عمود؟` : `Delete bucket "${bk.title}" and move its cards to the first bucket?`)) return
+  await api(`/planner/buckets/${bk.id}`, 'DELETE')
+  await loadBoard(board.value.id)
+}
+
+async function moveBucket(bucketId: number, direction: -1 | 1) {
+  if (!board.value) return
+  const list = [...sortedBuckets.value]
+  const idx = list.findIndex((b: any) => b.id === bucketId)
+  const targetIdx = idx + direction
+  if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return
+
+  const [moved] = list.splice(idx, 1)
+  list.splice(targetIdx, 0, moved)
+  list.forEach((b: any, i: number) => { b.position = i })
+  board.value.buckets = list
+
+  await Promise.all(
+    list.map((b: any, i: number) => api(`/planner/buckets/${b.id}`, 'PATCH', { position: i }))
+  )
+  await loadBoard(board.value.id)
+}
+
+async function reorderBucketsByDrop(sourceId: number, targetId: number) {
+  if (!board.value || sourceId === targetId) return
+  const list = [...sortedBuckets.value]
+  const fromIdx = list.findIndex((b: any) => b.id === sourceId)
+  const toIdx = list.findIndex((b: any) => b.id === targetId)
+  if (fromIdx < 0 || toIdx < 0) return
+
+  const [moved] = list.splice(fromIdx, 1)
+  list.splice(toIdx, 0, moved)
+  list.forEach((b: any, i: number) => { b.position = i })
+  board.value.buckets = list
+
+  await Promise.all(
+    list.map((b: any, i: number) => api(`/planner/buckets/${b.id}`, 'PATCH', { position: i }))
+  )
+  await loadBoard(board.value.id)
+}
+
+async function addCard(bucketId: number) {
+  const title = (quickCard.value[bucketId] || '').trim()
+  if (!board.value || !title) return
+  quickCard.value[bucketId] = ''
+  await api(`/planner/boards/${board.value.id}/cards`, 'POST', { bucket_id: bucketId, title })
+  await loadBoard(board.value.id)
+}
+
+async function openCard(c: any) {
+  const data: any = await api(`/planner/cards/${c.id}`)
+  if (!data.custom_values || typeof data.custom_values !== 'object') data.custom_values = {}
+  if (!data.custom_values.icon) data.custom_values.icon = getCardIconKey(data)
+  activeCard.value = data
+}
+async function saveCard() {
+  if (!activeCard.value) return
+  await api(`/planner/cards/${activeCard.value.id}`, 'PATCH', {
+    title: activeCard.value.title,
+    description: activeCard.value.description,
+    priority: activeCard.value.priority,
+    progress: activeCard.value.progress,
+    due_date: activeCard.value.due_date || null,
+    bucket_id: activeCard.value.bucket_id,
+    cover_color: activeCard.value.cover_color || '',
+    custom_values: activeCard.value.custom_values || {},
+  })
+  activeCard.value = null
+  await loadBoard(board.value.id)
+}
+
+async function deleteCard(id: number) {
+  if (!confirm(isAr.value ? 'هل تريد حذف هذه البطاقة؟' : 'Delete this card?')) return
+  await api(`/planner/cards/${id}`, 'DELETE')
+  if (activeCard.value?.id === id) activeCard.value = null
+  selectedCardIds.value = selectedCardIds.value.filter(x => x !== id)
+  await loadBoard(board.value.id)
+}
+
+// Move card UP or DOWN inside the same bucket
+async function moveCardOrder(bucketId: number, cardId: number, direction: -1 | 1) {
+  if (!board.value) return
+  const bk = filteredBuckets.value.find((b: any) => b.id === bucketId)
+  if (!bk) return
+  const cardsList = [...bk.cards]
+  const idx = cardsList.findIndex((c: any) => c.id === cardId)
+  const targetIdx = idx + direction
+  if (idx < 0 || targetIdx < 0 || targetIdx >= cardsList.length) return
+
+  const [moved] = cardsList.splice(idx, 1)
+  cardsList.splice(targetIdx, 0, moved)
+
+  await Promise.all(
+    cardsList.map((c: any, i: number) => api(`/planner/cards/${c.id}`, 'PATCH', { position: i }))
+  )
+  await loadBoard(board.value.id)
+}
+// Persist card drop onto a bucket or onto another card
+async function moveCardToBucketAndPosition(cardId: number, targetBucketId: number, targetCardId: number | null = null) {
+  if (!board.value) return
+  const targetBucket = filteredBuckets.value.find((b: any) => b.id === targetBucketId)
+  if (!targetBucket) return
+
+  // Build ordered list of cards in target bucket
+  let targetCards = targetBucket.cards.filter((c: any) => c.id !== cardId)
+  const draggedObj =
+    filteredBuckets.value.flatMap((b: any) => b.cards).find((c: any) => c.id === cardId) || { id: cardId }
+
+  if (targetCardId !== null) {
+    const insertIdx = targetCards.findIndex((c: any) => c.id === targetCardId)
+    if (insertIdx >= 0) targetCards.splice(insertIdx, 0, draggedObj)
+    else targetCards.push(draggedObj)
+  } else {
+    targetCards.push(draggedObj)
+  }
+
+  // Update bucket_id and positions via PATCH /planner/cards/:id
+  await Promise.all(
+    targetCards.map((c: any, idx: number) =>
+      api(`/planner/cards/${c.id}`, 'PATCH', {
+        bucket_id: targetBucketId,
+        position: idx,
+      })
+    )
+  )
+  await loadBoard(board.value.id)
+}
+
+// Unified Drag & Drop handlers
+function onCardDragStart(e: DragEvent, cardId: number) {
+  e.stopPropagation()
+  dragBucketId.value = null
+  dragCardId.value = cardId
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', `card:${cardId}`)
+  }
+}
+function onCardDragOver(e: DragEvent, targetCardId: number, bucketId: number) {
+  if (dragCardId.value === null) return
+  e.preventDefault()
+  e.stopPropagation()
+  dragOverBucketId.value = bucketId
+  if (dragCardId.value !== targetCardId) {
+    dragOverCardId.value = targetCardId
+  }
+}
+
+async function onCardDrop(e: DragEvent, targetCardId: number, targetBucketId: number) {
+  if (dragCardId.value === null) return
+  e.preventDefault()
+  e.stopPropagation()
+  const cId = dragCardId.value
+  onDragEnd()
+  if (cId !== targetCardId) {
+    await moveCardToBucketAndPosition(cId, targetBucketId, targetCardId)
+  }
+}
+
+function onBucketDragStart(e: DragEvent, bucketId: number) {
+  if (dragCardId.value !== null) return
+  dragBucketId.value = bucketId
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', `bucket:${bucketId}`)
+  }
+}
+
+function onBucketDragOver(e: DragEvent, bucketId: number) {
+  e.preventDefault()
+  if (dragCardId.value !== null) {
+    dragOverBucketId.value = bucketId
+  } else if (dragBucketId.value !== null && dragBucketId.value !== bucketId) {
+    dragOverBucketColId.value = bucketId
+  }
+}
+async function onBucketDrop(e: DragEvent, targetBucketId: number) {
+  e.preventDefault()
+  const cId = dragCardId.value
+  const bId = dragBucketId.value
+  onDragEnd()
+
+  if (cId !== null && board.value) {
+    await moveCardToBucketAndPosition(cId, targetBucketId, null)
+  } else if (bId !== null && bId !== targetBucketId) {
+    await reorderBucketsByDrop(bId, targetBucketId)
+  }
+}
+
+function onDragEnd() {
+  dragCardId.value = null
+  dragOverCardId.value = null
+  dragBucketId.value = null
+  dragOverBucketId.value = null
+  dragOverBucketColId.value = null
+}
+
+async function cardOp(id: number, op: string, body: any = {}) {
+  await api(`/planner/cards/${id}/${op}`, 'POST', body)
+  await loadBoard(board.value.id)
+}
+
+async function addChecklist() {
+  if (!activeCard.value || !newCheckItem.value.trim()) return
+  await cardOp(activeCard.value.id, 'checklist', { action: 'add', title: newCheckItem.value.trim() })
+  newCheckItem.value = ''
+}
+
+async function toggleChecklist(item: any) {
+  await cardOp(activeCard.value.id, 'checklist', { action: 'toggle', id: item.id })
+}
+async function addComment() {
+  if (!activeCard.value || !newComment.value.trim()) return
+  await cardOp(activeCard.value.id, 'comment', { body: newComment.value.trim() })
+  newComment.value = ''
+}
+
+async function exportJson() {
+  if (!board.value) return
+  const data = await api(`/planner/boards/${board.value.id}/export?format=json`)
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `${board.value.title || 'planner'}.json`
+  a.click()
+}
+
+const importInput = ref<HTMLInputElement | null>(null)
+function triggerImportJson() { importInput.value?.click() }
+
+async function importJsonFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    err.value = ''
+    const text = await file.text()
+    const payload = JSON.parse(text)
+    const created: any = await api('/planner/import', 'POST', payload)
+    await loadBootstrap()
+    if (created?.id) await loadBoard(created.id)
+  } catch (ex: any) {
+    err.value = ex?.message || (isAr.value ? 'فشل استيراد ملف JSON' : 'Failed to import JSON file')
+  } finally {
+    input.value = ''
+  }
+}
+function fmtSeconds(sec: number) {
+  const s = Math.max(0, Math.floor(sec))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const r = s % 60
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+}
+
+onMounted(() => {
+  loadBootstrap()
+  timerHandle = setInterval(() => { tick.value++ }, 1000)
+})
+onUnmounted(() => { if (timerHandle) clearInterval(timerHandle) })
+watch(() => props.workspace?.sites, () => loadBootstrap())
+</script>
+<template>
+  <div :class="['planner-wrap', isDark ? 'theme-dark' : 'theme-light']" :dir="isAr ? 'rtl' : 'ltr'">
+    <!-- TOP BAR -->
+    <div class="planner-bar">
+      <div class="planner-tabs">
+        <button :class="['pill', scopeFilter === 'all' && 'active']" @click="scopeFilter = 'all'">{{ isAr ? 'الكل' : 'All' }}</button>
+        <button :class="['pill', scopeFilter === 'personal' && 'active']" @click="scopeFilter = 'personal'">{{ isAr ? 'شخصي' : 'Personal' }}</button>
+        <button :class="['pill', scopeFilter === 'shared' && 'active']" @click="scopeFilter = 'shared'">{{ isAr ? 'مشترك' : 'Shared' }}</button>
+        <select v-model="boardId" class="board-select" @change="boardId && loadBoard(boardId)">
+          <option v-for="b in visibleBoards" :key="b.id" :value="b.id">{{ b.title }}</option>
+        </select>
+        <button class="btn primary" @click="showNewBoard = !showNewBoard">+ {{ isAr ? 'لوحة' : 'Board' }}</button>
+      </div>
+      <div class="planner-actions">
+        <input v-model="search" class="search-inp" :placeholder="isAr ? 'بحث في البطاقات...' : 'Search cards...'" />
+        <button :class="['pill', viewMode === 'board' && 'active']" @click="viewMode = 'board'">{{ isAr ? 'كانبان' : 'Board' }}</button>
+        <button :class="['pill', viewMode === 'list' && 'active']" @click="viewMode = 'list'">{{ isAr ? 'قائمة' : 'List' }}</button>
+        <button :class="['pill', viewMode === 'timeline' && 'active']" @click="viewMode = 'timeline'">{{ isAr ? 'جدول زمني' : 'Timeline' }}</button>
+        <button
+          v-if="hiddenCardIds.length || hiddenBucketIds.length"
+          class="btn warn-outline"
+          @click="showHiddenPanel = !showHiddenPanel"
+        >
+          {{ isAr ? `المخفي (${hiddenBucketIds.length + hiddenCardIds.length})` : `Hidden (${hiddenBucketIds.length + hiddenCardIds.length})` }}
+        </button>
+        <button v-if="board" class="btn" @click="exportJson">{{ isAr ? 'تصدير JSON' : 'Export JSON' }}</button>
+        <button class="btn" @click="triggerImportJson">{{ isAr ? 'استيراد JSON' : 'Import JSON' }}</button>
+        <input ref="importInput" type="file" accept=".json,application/json" style="display:none" @change="importJsonFile" />
+      </div>
+    </div>
+<!-- HIDDEN ITEMS BAR -->
+    <div v-if="showHiddenPanel && (hiddenCardIds.length || hiddenBucketIds.length)" class="bulk-bar">
+      <span>
+        {{ isAr
+          ? `يوجد ${hiddenBucketIds.length} عمود مخفي و ${hiddenCardIds.length} بطاقة مخفية`
+          : `${hiddenBucketIds.length} hidden bucket(s) and ${hiddenCardIds.length} hidden card(s)` }}
+      </span>
+      <button class="btn primary" @click="restoreAllHidden">{{ isAr ? 'إظهار الكل' : 'Show All Hidden' }}</button>
+    </div>
+
+    <!-- BULK SELECTION ACTION BAR -->
+    <div v-if="selectedCardIds.length" class="bulk-bar">
+      <strong>{{ isAr ? `تم تحديد ${selectedCardIds.length} بطاقة` : `${selectedCardIds.length} selected` }}</strong>
+      <div class="bulk-actions">
+        <select @change="($event.target as HTMLSelectElement).value && bulkMoveSelected(Number(($event.target as HTMLSelectElement).value))">
+          <option value="">{{ isAr ? 'نقل المحدد إلى...' : 'Move selected to...' }}</option>
+          <option v-for="bk in sortedBuckets" :key="bk.id" :value="bk.id">{{ bk.title }}</option>
+        </select>
+        <button class="btn" @click="hideSelectedCards">{{ isAr ? 'إخفاء المحدد' : 'Hide Selected' }}</button>
+        <button class="btn danger" @click="bulkDeleteSelected">{{ isAr ? 'حذف المحدد' : 'Delete Selected' }}</button>
+        <button class="btn" @click="clearSelection">{{ isAr ? 'إلغاء التحديد' : 'Clear' }}</button>
+      </div>
+    </div>
+
+    <!-- NEW BOARD FORM -->
+    <div v-if="showNewBoard" class="new-board-box">
+      <input v-model="newBoard.title" class="board-title-inp" :placeholder="isAr ? 'اسم اللوحة' : 'Board name'" @keyup.enter="createBoard" />
+      <select v-model="newBoard.visibility">
+        <option value="personal">{{ isAr ? 'شخصية' : 'Personal' }}</option>
+        <option value="shared">{{ isAr ? 'مشتركة' : 'Shared' }}</option>
+      </select>
+      <label class="color-pick" :title="isAr ? 'لون اللوحة' : 'Board Color'">
+        <input v-model="newBoard.background" type="color" />
+      </label>
+      <button class="btn primary" @click="createBoard">{{ isAr ? 'إنشاء' : 'Create' }}</button>
+      <button class="btn" @click="showNewBoard = false">{{ isAr ? 'إلغاء' : 'Cancel' }}</button>
+    </div>
+
+    <div v-if="err" class="err-banner">{{ err }}</div>
+    <div v-else-if="loading" class="muted-msg">{{ isAr ? 'جاري التحميل...' : 'Loading...' }}</div>
+
+    <!-- KANBAN BOARD VIEW -->
+    <div v-else-if="board && viewMode === 'board'" class="kanban-grid">
+      <div
+        v-for="(bk, idx) in filteredBuckets"
+        :key="bk.id"
+        :class="[
+          'bucket-col',
+          dragOverBucketId === bk.id && 'drop-card-target',
+          dragOverBucketColId === bk.id && 'drop-col-target',
+          dragBucketId === bk.id && 'dragging-col'
+        ]"
+        :style="bk.color ? { borderTop: `3px solid ${bk.color}` } : {}"
+        draggable="true"
+        @dragstart="onBucketDragStart($event, bk.id)"
+        @dragover="onBucketDragOver($event, bk.id)"
+        @drop="onBucketDrop($event, bk.id)"
+        @dragend="onDragEnd"
+      >
+<!-- BUCKET HEADER + ACTIONS -->
+        <div class="bucket-head">
+          <div class="bucket-title-group">
+            <span class="drag-grip" :title="isAr ? 'اسحب لتحريك العمود' : 'Drag column'">⋮⋮</span>
+            <strong class="bucket-title" :title="bk.title">{{ bk.title }}</strong>
+            <span class="badge">{{ bk.cards.length }}</span>
+          </div>
+          <div class="bucket-nav">
+            <button
+              type="button"
+              class="icon-btn"
+              :disabled="idx === 0"
+              :title="isAr ? 'تحريك لليمين' : 'Move Left'"
+              @click.stop="moveBucket(bk.id, -1)"
+            >{{ isAr ? '▶' : '◀' }}</button>
+            <button
+              type="button"
+              class="icon-btn"
+              :disabled="idx === filteredBuckets.length - 1"
+              :title="isAr ? 'تحريك لليسار' : 'Move Right'"
+              @click.stop="moveBucket(bk.id, 1)"
+            >{{ isAr ? '◀' : '▶' }}</button>
+            <button
+              type="button"
+              class="icon-btn"
+              :title="isAr ? 'تحرير العمود' : 'Edit Bucket'"
+              @click.stop="openEditBucket(bk)"
+            >✎</button>
+            <button
+              type="button"
+              class="icon-btn"
+              :title="isAr ? 'إخفاء العمود' : 'Hide Bucket'"
+              @click.stop="hideBucket(bk.id)"
+            >👁</button>
+            <button
+              type="button"
+              class="icon-btn danger-ico"
+              :title="isAr ? 'حذف العمود' : 'Delete Bucket'"
+              @click.stop="deleteBucket(bk)"
+            >🗑</button>
+          </div>
+        </div>
+
+        <!-- CARDS STACK -->
+        <div class="card-stack">
+          <div
+            v-for="(c, cIdx) in bk.cards"
+            :key="c.id"
+            :class="[
+              'task-card',
+              dragCardId === c.id && 'dragging-card',
+              dragOverCardId === c.id && 'drop-card-line',
+              selectedCardIds.includes(c.id) && 'selected-card'
+            ]"
+            :style="c.cover_color ? { borderInlineStart: `4px solid ${c.cover_color}` } : {}"
+            draggable="true"
+            @dragstart="onCardDragStart($event, c.id)"
+            @dragover="onCardDragOver($event, c.id, bk.id)"
+            @drop="onCardDrop($event, c.id, bk.id)"
+            @dragend="onDragEnd"
+            @click="openCard(c)"
+          >
+            <!-- CARD TOP: SELECT CHECKBOX + CONSISTENT ICON + PRIORITY + CARD TOOLBAR -->
+            <div class="card-top">
+              <div class="card-id-group" @click.stop>
+                <input
+                  type="checkbox"
+                  class="card-chk"
+                  :checked="selectedCardIds.includes(c.id)"
+                  :title="isAr ? 'تحديد البطاقة' : 'Select card'"
+                  @change="toggleSelectCard(c.id)"
+                />
+                <span class="card-type-ico" :title="isAr ? CARD_ICONS[getCardIconKey(c)].labelAr : CARD_ICONS[getCardIconKey(c)].labelEn">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path :d="CARD_ICONS[getCardIconKey(c)].path" />
+                  </svg>
+                </span>
+                <span :class="['prio', c.priority || 'medium']">{{ c.priority || 'medium' }}</span>
+              </div>
+<!-- CARD QUICK ACTIONS: UP / DOWN / EDIT / HIDE / DELETE -->
+              <div class="card-tools" @click.stop>
+                <button
+                  type="button"
+                  class="mini-btn"
+                  :disabled="cIdx === 0"
+                  :title="isAr ? 'نقل لأعلى' : 'Move Up'"
+                  @click="moveCardOrder(bk.id, c.id, -1)"
+                >▲</button>
+                <button
+                  type="button"
+                  class="mini-btn"
+                  :disabled="cIdx === bk.cards.length - 1"
+                  :title="isAr ? 'نقل لأسفل' : 'Move Down'"
+                  @click="moveCardOrder(bk.id, c.id, 1)"
+                >▼</button>
+                <button
+                  type="button"
+                  class="mini-btn"
+                  :title="isAr ? 'تحرير' : 'Edit'"
+                  @click="openCard(c)"
+                >✎</button>
+                <button
+                  type="button"
+                  class="mini-btn"
+                  :title="isAr ? 'إخفاء' : 'Hide'"
+                  @click="hideCard(c.id)"
+                >👁</button>
+                <button
+                  type="button"
+                  class="mini-btn danger-ico"
+                  :title="isAr ? 'حذف' : 'Delete'"
+                  @click="deleteCard(c.id)"
+                >🗑</button>
+              </div>
+            </div>
+
+            <div class="card-title">{{ c.title }}</div>
+            <div v-if="c.description" class="card-desc">{{ c.description }}</div>
+
+            <div class="card-meta">
+              <span class="status-chip">{{ formatProgress(c.progress) }}</span>
+              <span v-if="c.due_date" class="due">📅 {{ c.due_date }}</span>
+              <span v-if="c.timer_running" class="timer-live" :data-t="tick">● {{ fmtSeconds(c.live_seconds || 0) }}</span>
+              <span v-else-if="c.logged_seconds">⏱ {{ fmtSeconds(c.logged_seconds) }}</span>
+            </div>
+          </div>
+
+          <div v-if="!bk.cards.length" class="empty-drop-hint">
+            {{ isAr ? 'اسحب بطاقة هنا أو أضف مهمة بالأسفل' : 'Drop card here or add task below' }}
+          </div>
+        </div>
+
+        <form class="quick-add" @submit.prevent="addCard(bk.id)">
+          <input v-model="quickCard[bk.id]" :placeholder="isAr ? '+ إضافة مهمة...' : '+ Add task...'" />
+          <button type="submit" class="btn primary add-task-btn" :title="isAr ? 'إضافة مهمة' : 'Add task'">+</button>
+        </form>
+      </div>
+
+      <!-- ADD NEW BUCKET COLUMN -->
+      <form class="bucket-col add-bucket" @submit.prevent="addBucket">
+        <div class="bucket-head">
+          <strong class="bucket-title">{{ isAr ? 'عمود جديد' : 'New Bucket' }}</strong>
+        </div>
+        <input v-model="newBucketName" :placeholder="isAr ? 'اسم العمود...' : 'Bucket name...'" />
+        <button class="btn primary" type="submit">+ {{ isAr ? 'إضافة عمود' : 'Add Bucket' }}</button>
+      </form>
+    </div>
+
+    <!-- LIST & TIMELINE VIEWS -->
+<div v-else-if="board" class="list-wrap">
+      <table class="planner-table">
+        <thead>
+          <tr>
+            <th style="width:36px"></th>
+            <th>{{ isAr ? 'المهمة' : 'Task' }}</th>
+            <th>{{ isAr ? 'العمود' : 'Bucket' }}</th>
+            <th>{{ isAr ? 'الأولوية' : 'Priority' }}</th>
+            <th>{{ isAr ? 'الحالة' : 'Status' }}</th>
+            <th>{{ isAr ? 'الاستحقاق' : 'Due' }}</th>
+            <th>{{ isAr ? 'إجراءات' : 'Actions' }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="c in allCards" :key="c.id" @click="openCard(c)">
+            <td @click.stop>
+              <input type="checkbox" :checked="selectedCardIds.includes(c.id)" @change="toggleSelectCard(c.id)" />
+            </td>
+            <td>
+              <div style="display:flex; align-items:center; gap:.45rem;">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+                  <path :d="CARD_ICONS[getCardIconKey(c)].path" />
+                </svg>
+                <strong>{{ c.title }}</strong>
+              </div>
+            </td>
+            <td><span class="badge">{{ c.bucket_name }}</span></td>
+            <td><span :class="['prio', c.priority || 'medium']">{{ c.priority || 'medium' }}</span></td>
+            <td>{{ formatProgress(c.progress) }}</td>
+            <td>{{ c.due_date || '—' }}</td>
+            <td @click.stop>
+              <div style="display:flex; gap:.3rem;">
+                <button class="mini-btn" @click="openCard(c)">✎</button>
+                <button class="mini-btn" @click="hideCard(c.id)">👁</button>
+                <button class="mini-btn danger-ico" @click="deleteCard(c.id)">🗑</button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- EDIT BUCKET MODAL -->
+<div v-if="editingBucket" class="modal-backdrop" @click.self="editingBucket = null">
+      <div class="modal-card" style="max-width:420px">
+        <div class="modal-head">
+          <strong>{{ isAr ? 'تحرير العمود' : 'Edit Bucket' }}</strong>
+          <button class="btn" @click="editingBucket = null">✕</button>
+        </div>
+        <label class="fld-lbl">{{ isAr ? 'اسم العمود' : 'Bucket Title' }}
+          <input v-model="editingBucket.title" @keyup.enter="saveBucketEdit" />
+        </label>
+        <div style="display:flex; gap:.75rem; align-items:center;">
+          <label class="fld-lbl">{{ isAr ? 'لون العمود' : 'Color' }}
+            <input v-model="editingBucket.color" type="color" style="width:54px; height:36px; padding:2px;" />
+          </label>
+          <label class="fld-lbl" style="flex:1">{{ isAr ? 'الحد الأقصى للبطاقات (WIP)' : 'WIP Limit (0 = unlimited)' }}
+            <input v-model.number="editingBucket.wip_limit" type="number" min="0" />
+          </label>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" @click="editingBucket = null">{{ isAr ? 'إلغاء' : 'Cancel' }}</button>
+          <button class="btn primary" @click="saveBucketEdit">{{ isAr ? 'حفظ التعديلات' : 'Save' }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- CARD DETAIL MODAL -->
+    <div v-if="activeCard" class="modal-backdrop" @click.self="activeCard = null">
+      <div class="modal-card">
+        <div class="modal-head">
+          <input v-model="activeCard.title" class="title-inp" />
+          <button class="btn" @click="activeCard = null">✕</button>
+        </div>
+        <div class="modal-grid">
+          <label>{{ isAr ? 'العمود' : 'Bucket' }}
+            <select v-model="activeCard.bucket_id">
+              <option v-for="bk in sortedBuckets" :key="bk.id" :value="bk.id">{{ bk.title }}</option>
+            </select>
+          </label>
+          <label>{{ isAr ? 'الأولوية' : 'Priority' }}
+            <select v-model="activeCard.priority">
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="important">Important</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </label>
+          <label>{{ isAr ? 'الحالة' : 'Status' }}
+            <select v-model="activeCard.progress">
+              <option value="not_started">{{ isAr ? 'لم يبدأ' : 'Not Started' }}</option>
+              <option value="in_progress">{{ isAr ? 'قيد التنفيذ' : 'In Progress' }}</option>
+              <option value="completed">{{ isAr ? 'مكتمل' : 'Completed' }}</option>
+            </select>
+          </label>
+          <label>{{ isAr ? 'الاستحقاق' : 'Due Date' }}
+            <input v-model="activeCard.due_date" type="date" />
+          </label>
+          <label>{{ isAr ? 'الأيقونة' : 'Card Icon' }}
+            <select v-model="activeCard.custom_values.icon">
+              <option v-for="(meta, key) in CARD_ICONS" :key="key" :value="key">
+                {{ isAr ? meta.labelAr : meta.labelEn }}
+              </option>
+            </select>
+          </label>
+          <label>{{ isAr ? 'لون الشريط' : 'Accent Color' }}
+            <input v-model="activeCard.cover_color" type="color" style="width:100%; height:36px; padding:2px;" />
+          </label>
+        </div>
+<textarea v-model="activeCard.description" rows="3" :placeholder="isAr ? 'الوصف...' : 'Description...'"></textarea>
+
+        <div class="timer-bar">
+          <span>{{ isAr ? 'الوقت المسجل:' : 'Logged:' }} <strong>{{ fmtSeconds(activeCard.live_seconds || activeCard.logged_seconds || 0) }}</strong></span>
+          <button v-if="!activeCard.timer_running" class="btn primary" @click="cardOp(activeCard.id, 'timer_start')">▶ {{ isAr ? 'بدء المؤقت' : 'Start Focus' }}</button>
+          <button v-else class="btn danger" @click="cardOp(activeCard.id, 'timer_stop')">■ {{ isAr ? 'إيقاف المؤقت' : 'Stop Focus' }}</button>
+        </div>
+
+        <div class="sub-box">
+          <h4>{{ isAr ? 'قائمة التحقق' : 'Checklist' }}</h4>
+          <div v-for="it in activeCard.checklist || []" :key="it.id" class="check-row" @click="toggleChecklist(it)">
+            <input type="checkbox" :checked="it.is_done" />
+            <span :class="it.is_done && 'done-txt'">{{ it.title }}</span>
+          </div>
+          <form class="inline-form" @submit.prevent="addChecklist">
+            <input v-model="newCheckItem" :placeholder="isAr ? 'عنصر جديد...' : 'New item...'" />
+            <button class="btn" type="submit">+</button>
+          </form>
+        </div>
+
+        <div class="sub-box">
+          <h4>{{ isAr ? 'التعليقات' : 'Comments' }}</h4>
+          <div v-for="cm in activeCard.comments || []" :key="cm.id" class="comment-item">
+            <small>{{ cm.author?.display_name || cm.author }}</small>: {{ cm.body }}
+          </div>
+          <form class="inline-form" @submit.prevent="addComment">
+            <input v-model="newComment" :placeholder="isAr ? 'اكتب تعليقاً...' : 'Write a comment...'" />
+            <button class="btn" type="submit">{{ isAr ? 'إرسال' : 'Post' }}</button>
+          </form>
+        </div>
+
+        <div class="modal-foot">
+          <button class="btn danger" @click="deleteCard(activeCard.id)">{{ isAr ? 'حذف' : 'Delete' }}</button>
+          <button class="btn primary" @click="saveCard">{{ isAr ? 'حفظ' : 'Save' }}</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+<style scoped>
+.planner-wrap.theme-dark {
+  --pl-bg: #0f172a;
+  --pl-col-bg: #1e293b;
+  --pl-card-bg: #0f172a;
+  --pl-card-hover: #162033;
+  --pl-input-bg: #0b1220;
+  --pl-border: #334155;
+  --pl-text: #f1f5f9;
+  --pl-muted: #94a3b8;
+  --pl-accent: #3b82f6;
+  --pl-badge-bg: rgba(148, 163, 184, 0.18);
+}
+
+.planner-wrap.theme-light {
+  --pl-bg: #f8fafc;
+  --pl-col-bg: #f1f5f9;
+  --pl-card-bg: #ffffff;
+  --pl-card-hover: #f8fafc;
+  --pl-input-bg: #ffffff;
+  --pl-border: #cbd5e1;
+  --pl-text: #0f172a;
+  --pl-muted: #475569;
+  --pl-accent: #2563eb;
+  --pl-badge-bg: rgba(100, 116, 139, 0.14);
+}
+
+.planner-wrap {
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: .9rem;
+  color: var(--pl-text);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.planner-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .75rem;
+  align-items: center;
+}
+
+.planner-tabs, .planner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+}
+.pill {
+  padding: .38rem .85rem;
+  border-radius: 999px;
+  border: 1px solid var(--pl-border);
+  background: var(--pl-col-bg);
+  color: var(--pl-text);
+  cursor: pointer;
+  font-size: .85rem;
+}
+.pill.active {
+  background: var(--pl-accent);
+  color: #fff;
+  border-color: var(--pl-accent);
+  font-weight: 600;
+}
+
+.btn {
+  padding: .42rem .85rem;
+  border-radius: .45rem;
+  border: 1px solid var(--pl-border);
+  background: var(--pl-col-bg);
+  color: var(--pl-text);
+  cursor: pointer;
+  font-size: .85rem;
+}
+.btn.primary { background: var(--pl-accent); color: #fff; border-color: var(--pl-accent); font-weight: 600; }
+.btn.danger { background: #dc2626; color: #fff; border-color: #dc2626; }
+.btn.warn-outline { border-color: #f59e0b; color: #fbbf24; }
+
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .6rem;
+  padding: .65rem .9rem;
+  background: rgba(59, 130, 246, 0.15);
+  border: 1px solid var(--pl-accent);
+  border-radius: .55rem;
+}
+.bulk-actions { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+
+.board-select, .search-inp, input, select, textarea {
+  padding: .42rem .65rem;
+  border-radius: .45rem;
+  border: 1px solid var(--pl-border);
+  background: var(--pl-input-bg);
+  color: var(--pl-text);
+  font-size: .86rem;
+}
+.new-board-box {
+  display: flex;
+  gap: .6rem;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: .85rem;
+  background: var(--pl-col-bg);
+  border: 1px solid var(--pl-border);
+  border-radius: .6rem;
+}
+.board-title-inp { flex: 1; min-width: 200px; }
+.color-pick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 36px;
+  border-radius: .45rem;
+  border: 1px solid var(--pl-border);
+  overflow: hidden;
+  cursor: pointer;
+}
+.color-pick input[type="color"] { width: 44px; height: 44px; padding: 0; border: none; background: transparent; }
+
+.kanban-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(255px, 1fr));
+  gap: .9rem;
+  align-items: start;
+  width: 100%;
+}
+
+.bucket-col {
+  background: var(--pl-col-bg);
+  border: 1px solid var(--pl-border);
+  border-radius: .7rem;
+  padding: .75rem;
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.bucket-col.drop-card-target {
+  border-color: var(--pl-accent);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+}
+.bucket-col.drop-col-target {
+  border-style: dashed;
+  border-color: #10b981;
+}
+.bucket-col.dragging-col { opacity: 0.55; }
+.bucket-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .35rem;
+  padding-bottom: .4rem;
+  border-bottom: 1px solid var(--pl-border);
+}
+.bucket-title-group { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+.drag-grip { cursor: grab; color: var(--pl-muted); font-weight: 700; user-select: none; }
+.bucket-title { color: var(--pl-text); font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bucket-nav { display: flex; gap: .2rem; flex-shrink: 0; }
+
+.icon-btn, .mini-btn {
+  padding: .15rem .36rem;
+  font-size: .72rem;
+  line-height: 1.2;
+  border-radius: .3rem;
+  border: 1px solid var(--pl-border);
+  background: var(--pl-card-bg);
+  color: var(--pl-text);
+  cursor: pointer;
+}
+.icon-btn:hover:not(:disabled), .mini-btn:hover:not(:disabled) {
+  background: var(--pl-accent);
+  color: #fff;
+  border-color: var(--pl-accent);
+}
+.icon-btn:disabled, .mini-btn:disabled { opacity: 0.32; cursor: not-allowed; }
+.danger-ico:hover:not(:disabled) { background: #dc2626 !important; border-color: #dc2626 !important; color: #fff !important; }
+
+.badge {
+  font-size: .74rem;
+  font-weight: 600;
+  padding: .08rem .45rem;
+  border-radius: 999px;
+  background: var(--pl-badge-bg);
+  color: var(--pl-text);
+}
+
+.card-stack { display: flex; flex-direction: column; gap: .55rem; min-height: 60px; }
+.task-card {
+  background: var(--pl-card-bg);
+  border: 1px solid var(--pl-border);
+  border-radius: .55rem;
+  padding: .65rem;
+  cursor: grab;
+  transition: transform .12s ease, border-color .15s ease, background .15s ease;
+}
+.task-card:hover { border-color: var(--pl-accent); background: var(--pl-card-hover); }
+.task-card.selected-card {
+  border-color: var(--pl-accent);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+}
+.task-card.dragging-card { opacity: 0.45; }
+.task-card.drop-card-line { border-top: 3px solid #22c55e; }
+
+.card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .3rem;
+}
+.card-id-group { display: flex; align-items: center; gap: .35rem; }
+.card-chk { width: 15px; height: 15px; cursor: pointer; accent-color: var(--pl-accent); }
+.card-type-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: .35rem;
+  background: var(--pl-badge-bg);
+  color: var(--pl-accent);
+}
+.card-tools { display: flex; gap: .18rem; opacity: 0.85; }
+.task-card:hover .card-tools { opacity: 1; }
+
+.card-title { font-weight: 600; font-size: .92rem; color: var(--pl-text); margin: .4rem 0 .25rem; }
+.card-desc { font-size: .78rem; color: var(--pl-muted); margin-bottom: .35rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card-meta { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .35rem; font-size: .74rem; color: var(--pl-muted); }
+.status-chip { background: var(--pl-badge-bg); padding: .1rem .4rem; border-radius: .25rem; }
+
+.empty-drop-hint { border: 1px dashed var(--pl-border); border-radius: .45rem; padding: .85rem .5rem; text-align: center; font-size: .78rem; color: var(--pl-muted); }
+
+.prio { text-transform: uppercase; font-weight: 700; font-size: .64rem; padding: .12rem .38rem; border-radius: .25rem; }
+.prio.urgent { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+.prio.high, .prio.important { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+.prio.medium { background: rgba(59, 130, 246, 0.2); color: #60a5fa; }
+.prio.low { background: rgba(148, 163, 184, 0.2); color: var(--pl-muted); }
+
+.timer-live { color: #22c55e; font-weight: 600; }
+.quick-add { display: flex; gap: .35rem; align-items: center; margin-top: .2rem; }
+.quick-add input { flex: 1; min-width: 0; }
+.add-task-btn { padding: .42rem .7rem; flex-shrink: 0; }
+.add-bucket { border-style: dashed; background: transparent; }
+
+.planner-table { width: 100%; border-collapse: collapse; background: var(--pl-col-bg); border-radius: .6rem; overflow: hidden; }
+.planner-table th, .planner-table td { padding: .7rem; border-bottom: 1px solid var(--pl-border); text-align: start; color: var(--pl-text); }
+.planner-table tbody tr { cursor: pointer; }
+.planner-table tbody tr:hover { background: var(--pl-card-hover); }
+
+.modal-backdrop { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.72); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 1rem; }
+.modal-card { width: min(640px, 100%); max-height: 90vh; overflow-y: auto; background: var(--pl-col-bg); color: var(--pl-text); border: 1px solid var(--pl-border); border-radius: .75rem; padding: 1.25rem; display: flex; flex-direction: column; gap: .85rem; }
+.modal-head, .modal-foot, .timer-bar, .inline-form { display: flex; justify-content: space-between; gap: .5rem; align-items: center; }
+.title-inp { flex: 1; font-size: 1.05rem; font-weight: 700; }
+.modal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .6rem; }
+.modal-grid label, .fld-lbl { display: flex; flex-direction: column; gap: .25rem; font-size: .8rem; color: var(--pl-muted); }
+.check-row { display: flex; gap: .5rem; align-items: center; cursor: pointer; padding: .2rem 0; }
+.done-txt { text-decoration: line-through; opacity: .6; }
+.inline-form input { flex: 1; }
+.err-banner { color: #fca5a5; background: rgba(185, 28, 28, 0.25); border: 1px solid #dc2626; padding: .6rem; border-radius: .4rem; }
+</style>

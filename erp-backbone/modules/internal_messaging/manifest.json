@@ -1,0 +1,70 @@
+{
+  "id": "internal_messaging",
+  "version": "2.19.3",
+  "platform_compatibility": "0.1",
+  "runtime": "internal",
+  "required_dependencies": [],
+  "optional_dependencies": [
+    "work_groups",
+    "planner",
+    "projects"
+  ],
+  "permissions": [
+    "internal_messaging.view",
+    "internal_messaging.send",
+    "internal_messaging.manage"
+  ],
+  "requested_service_permissions": [],
+  "offline_requirements": [],
+  "ui_entries": [
+    "/internal-messaging"
+  ],
+  "group": "General",
+  "name": {
+    "en": "Internal Messaging",
+    "ar": "المراسلات الداخلية"
+  },
+  "description": {
+    "en": "Pure database internal messaging with @user_handle and @group_handle in-app notifications (no email).",
+    "ar": "نظام مراسلات داخلية معتمد على قاعدة البيانات والإشعارات الفورية (@user و @group) بدون بريد إلكتروني."
+  },
+  "contract_version": "0.1",
+  "scope_mode": "site_scoped",
+  "category": "domain_module",
+  "dependencies": [],
+  "events_published": [],
+  "events_subscribed": [],
+  "navigation": [
+    {
+      "route": "/internal-messaging",
+      "label": {
+        "en": "Internal Messaging",
+        "ar": "المراسلات الداخلية"
+      },
+      "required_permission": "internal_messaging.view"
+    }
+  ],
+  "permission_definitions": {
+    "internal_messaging.view": {
+      "name_en": "View internal messages",
+      "name_ar": "عرض الرسائل الداخلية",
+      "description_en": "Read internal direct and group messages",
+      "description_ar": "قراءة الرسائل المباشرة ورسائل المجموعات",
+      "action_type": "read"
+    },
+    "internal_messaging.send": {
+      "name_en": "Send internal messages",
+      "name_ar": "إرسال رسائل داخلية",
+      "description_en": "Send messages and mention @users or @groups",
+      "description_ar": "إرسال رسائل والإشارة للمستخدمين والمجموعات",
+      "action_type": "write"
+    },
+    "internal_messaging.manage": {
+      "name_en": "Manage internal messaging",
+      "name_ar": "إدارة المراسلات الداخلية",
+      "description_en": "Moderate internal channels and broadcasts",
+      "description_ar": "إدارة قنوات المراسلة الداخلية",
+      "action_type": "admin"
+    }
+  }
+}

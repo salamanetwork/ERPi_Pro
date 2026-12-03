@@ -13,7 +13,7 @@ def _read_release_version() -> str:
         val = release_file.read_text(encoding="utf-8").strip()
         if val:
             return val
-    return "2.19.1"
+    return "2.19.3"
 
 RELEASE_VERSION = _read_release_version()
 

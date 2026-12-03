@@ -42,6 +42,9 @@ def catalog():
                 and task.role_id == run.steps[run.next_step]["id"]
                 and authority(user, row, run, scopes)[0])
 
+    from planner.models import PlannerCard, WorkGroup, InternalMessage
+    from projects.models import Project
+
     return {
         "si": Document("supplier_invoices", SupplierInvoice, "/payables/invoices", "SI", lambda: 1,
                        view_permission="ap.view", edit_permission="ap.create"),
@@ -52,6 +55,14 @@ def catalog():
         "po": Document("purchase_orders", PurchaseOrder, "/purchase-orders", "PO", lambda: 1,
                        print_context=order_context, allow_site_numbering=False,
                        view_permission="purchasing.view", edit_permission="purchasing.po.create"),
+        "planner_card": Document("task_planner", PlannerCard, "/planner", "TSK", lambda: 1,
+                                 allow_site_numbering=False, view_permission="task_planner.view", edit_permission="task_planner.edit"),
+        "project": Document("projects", Project, "/projects", "PRJ", lambda: 1,
+                            allow_site_numbering=False, view_permission="projects.view", edit_permission="projects.edit"),
+        "work_group": Document("work_groups", WorkGroup, "/work-groups", "WG", lambda: 1,
+                               allow_site_numbering=False, view_permission="work_groups.view", edit_permission="work_groups.edit"),
+        "internal_message": Document("internal_messaging", InternalMessage, "/internal-messaging", "MSG", lambda: 1,
+                                     allow_site_numbering=False, view_permission="internal_messaging.view", edit_permission="internal_messaging.edit"),
     }
 
 

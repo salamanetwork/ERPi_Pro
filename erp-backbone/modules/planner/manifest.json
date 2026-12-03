@@ -1,0 +1,70 @@
+{
+  "id": "planner",
+  "version": "2.19.3",
+  "platform_compatibility": "0.1",
+  "runtime": "internal",
+  "required_dependencies": [],
+  "optional_dependencies": [
+    "projects",
+    "hr"
+  ],
+  "permissions": [
+    "planner.view",
+    "planner.edit",
+    "planner.manage"
+  ],
+  "requested_service_permissions": [],
+  "offline_requirements": [],
+  "ui_entries": [
+    "/planner"
+  ],
+  "group": "General",
+  "name": {
+    "en": "Task Planner",
+    "ar": "مخطط المهام"
+  },
+  "description": {
+    "en": "Kanban & Task Planner for personal and team boards.",
+    "ar": "مخطط مهام بنظام كانبان للوحات الشخصية والفرق."
+  },
+  "contract_version": "0.1",
+  "scope_mode": "site_scoped",
+  "category": "domain_module",
+  "dependencies": [],
+  "events_published": [],
+  "events_subscribed": [],
+  "permission_definitions": {
+    "planner.view": {
+      "name_en": "View planner boards",
+      "name_ar": "عرض لوحات المخطط",
+      "description_en": "View boards",
+      "description_ar": "عرض اللوحات",
+      "action_type": "read"
+    },
+    "planner.edit": {
+      "name_en": "Edit cards",
+      "name_ar": "تعديل البطاقات",
+      "description_en": "Edit cards",
+      "description_ar": "تعديل البطاقات",
+      "action_type": "write"
+    },
+    "planner.manage": {
+      "name_en": "Manage shared boards",
+      "name_ar": "إدارة اللوحات المشتركة",
+      "description_en": "Manage boards",
+      "description_ar": "إدارة اللوحات",
+      "action_type": "admin"
+    }
+  },
+  "navigation": [
+    {
+      "route": "/planner",
+      "label": {
+        "en": "Task Planner",
+        "ar": "مخطط المهام"
+      },
+      "required_permission": "planner.view"
+    }
+  ],
+  "sop_guides": []
+}

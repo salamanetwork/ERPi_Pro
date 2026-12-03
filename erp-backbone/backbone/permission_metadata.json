@@ -1307,5 +1307,29 @@
       "ar": "اعتماد تعليقات العملاء أو رفضها أو إخفاؤها."
     },
     "type": "admin"
+  },
+  "planner.view": {
+    "module": "planner",
+    "name_en": "View planner boards",
+    "name_ar": "عرض لوحات المخطط",
+    "description_en": "View boards",
+    "description_ar": "عرض اللوحات",
+    "action_type": "read"
+  },
+  "planner.edit": {
+    "module": "planner",
+    "name_en": "Edit planner cards",
+    "name_ar": "تعديل مهام المخطط",
+    "description_en": "Edit cards",
+    "description_ar": "تعديل البطاقات",
+    "action_type": "write"
+  },
+  "planner.manage": {
+    "module": "planner",
+    "name_en": "Manage shared boards",
+    "name_ar": "إدارة لوحات الفرق المشتركة",
+    "description_en": "Manage boards",
+    "description_ar": "إدارة اللوحات",
+    "action_type": "admin"
   }
 }

@@ -109,7 +109,8 @@ export async function api<T>(url: string, method = 'GET', data?: object, key?: s
   if (typeof payload === 'string') headers['Content-Type'] = 'application/json'
   if (key) headers['Idempotency-Key'] = key
   const formRequest = method === 'GET' ? undefined : captureFormRequest()
-  const response = await fetch('/api' + url, { method, headers, body: payload })
+  const path = url.startsWith('/api/') ? url : '/api' + url
+  const response = await fetch(path, { method, headers, body: payload, credentials: 'same-origin' })
   const result = await response.json().catch(() => ({}))
   if (!response.ok) {
     if (response.status === 401 && !url.startsWith('/login')) window.dispatchEvent(new Event('erp:session-expired'))

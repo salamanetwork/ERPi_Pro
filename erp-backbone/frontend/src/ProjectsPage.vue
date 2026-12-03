@@ -199,7 +199,11 @@ function editCosts(which:string){
               <EntityAutocomplete :label="t('Assignee')" lookup="users" :choices="project.members.filter(row=>row.active).map(row=>({ id: row.id, name: row.username }))" :placeholder="'—'" :empty-value="null" v-model="task.owner_id" />
               <label>{{ t('Parent task') }}<select v-model.number="task.parent_id"><option :value="null">—</option><option v-for="row in project.tasks.filter(row=>row.id!==task.id)" :key="row.id" :value="row.id">{{ row.title }}</option></select></label>
               <label><input v-model="task.milestone" type="checkbox">{{ t('Milestone') }}</label>
-            </div><button class="primary" :disabled="busy">{{ t('Save task') }}</button>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+              <button class="primary" :disabled="busy">{{ t('Save task') }}</button>
+              <button type="button" :disabled="busy" @click="task={id:undefined,title:'',due:'',planned_hours:'',owner_id:null,parent_id:null,milestone:false,state:'todo'};view='list'">{{ t('Cancel') }}</button>
+            </div>
           </form>
         </section>
         <section v-if="view==='list'" class="panel table-panel">

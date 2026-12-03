@@ -278,7 +278,7 @@ urlpatterns = [
     path("print/<slug:kind>/<int:pk>", printing.print_document),
     # Business endpoints and document printing resolve before the SPA fallback.
     re_path(
-        r"^(?:(?:assets|work-orders|purchase-requests|purchase-orders|suppliers|sales|pos|inventory|accounting|payables|maintenance|reports|budgeting|hr|payroll|crm|supply" + "".join(f"|{prefix}" for prefix in spa_prefixes()) + r")(?:/.*)?"
+        r"^(?:(?:assets|work-orders|purchase-requests|purchase-orders|suppliers|sales|pos|inventory|accounting|payables|maintenance|reports|budgeting|hr|payroll|crm|supply" + "".join(f"|{prefix}" for prefix in spa_prefixes()) + "|internal-messaging|work-groups|task-planner" + r")(?:/.*)?"
         r"|modules|approval-templates|access|sites|module-visibility|audit|settings(?:/company)?|profile|delegations|purchase-templates|document-settings|inbox|search|notifications|data-import)?/?$",
         views.shell,
     ),

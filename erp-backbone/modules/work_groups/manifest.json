@@ -1,0 +1,69 @@
+{
+  "id": "work_groups",
+  "version": "2.19.3",
+  "platform_compatibility": "0.1",
+  "runtime": "internal",
+  "required_dependencies": [],
+  "optional_dependencies": [
+    "planner",
+    "projects"
+  ],
+  "permissions": [
+    "work_groups.view",
+    "work_groups.edit",
+    "work_groups.manage"
+  ],
+  "requested_service_permissions": [],
+  "offline_requirements": [],
+  "ui_entries": [
+    "/work-groups"
+  ],
+  "group": "General",
+  "name": {
+    "en": "Work Groups",
+    "ar": "مجموعات العمل"
+  },
+  "description": {
+    "en": "Manage internal work groups with Managers, Observers, and Members roles.",
+    "ar": "إدارة مجموعات العمل الداخلية بصلاحيات المديرين والمراقبين والأعضاء."
+  },
+  "contract_version": "0.1",
+  "scope_mode": "site_scoped",
+  "category": "domain_module",
+  "dependencies": [],
+  "events_published": [],
+  "events_subscribed": [],
+  "navigation": [
+    {
+      "route": "/work-groups",
+      "label": {
+        "en": "Work Groups",
+        "ar": "مجموعات العمل"
+      },
+      "required_permission": "work_groups.view"
+    }
+  ],
+  "permission_definitions": {
+    "work_groups.view": {
+      "name_en": "View work groups",
+      "name_ar": "عرض مجموعات العمل",
+      "description_en": "View groups and members",
+      "description_ar": "عرض المجموعات والأعضاء",
+      "action_type": "read"
+    },
+    "work_groups.edit": {
+      "name_en": "Participate in work groups",
+      "name_ar": "المشاركة في مجموعات العمل",
+      "description_en": "Post updates and mentions in groups",
+      "description_ar": "نشر التحديثات والإشارات داخل المجموعات",
+      "action_type": "write"
+    },
+    "work_groups.manage": {
+      "name_en": "Manage work groups",
+      "name_ar": "إدارة مجموعات العمل",
+      "description_en": "Create groups and assign Manager/Observer/Member roles",
+      "description_ar": "إنشاء المجموعات وتعيين أدوار المدير والمراقب والعضو",
+      "action_type": "admin"
+    }
+  }
+}

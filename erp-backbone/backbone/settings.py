@@ -17,8 +17,11 @@ import sys
 ERP_APP_MODE = app_mode("development")
 BASE_DIR = Path(__file__).resolve().parent.parent
 MODULES_DIR = BASE_DIR / "modules"
-if MODULES_DIR.is_dir() and str(MODULES_DIR) not in sys.path:
-    sys.path.insert(1, str(MODULES_DIR))
+if MODULES_DIR.is_dir():
+    if str(MODULES_DIR) not in sys.path:
+        sys.path.insert(1, str(MODULES_DIR))
+    import importlib
+    importlib.invalidate_caches()
 
 DEBUG = os.getenv("ERP_DEBUG") == "1"
 SECRET_KEY = os.getenv("ERP_SECRET_KEY", "")
@@ -57,6 +60,7 @@ INSTALLED_APPS = [
 ]
 INSTALLED_APPS += ERP_COMPATIBLE_EXTENSION_APPS
 MIDDLEWARE = [
+    "backbone.http.ProblemMiddleware",
     "django.middleware.security.SecurityMiddleware", "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware", "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware", "django.middleware.clickjacking.XFrameOptionsMiddleware",

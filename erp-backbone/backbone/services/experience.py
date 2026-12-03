@@ -229,6 +229,44 @@ def notice_items(user):
         from marketing.feedback import notice_rows
         yield from notice_rows(user)
     for notice in ExperienceNotice.objects.filter(user=user).exclude(kind__in=["helpdesk","marketing_timezone","marketing_complaint"]).order_by("-id"):
+        if notice.kind in ("planner_card", "work_group", "work_group_msg", "internal_message"):
+            route_map = {
+                "planner_card": "/planner",
+                "work_group": "/work-groups",
+                "work_group_msg": "/work-groups",
+                "internal_message": "/internal-messaging",
+            }
+            label = None
+            if notice.kind in ("work_group", "work_group_msg"):
+                from planner.models import WorkGroup
+                wg = WorkGroup.objects.filter(pk=notice.object_id).first()
+                if wg:
+                    label = f"@{wg.handle} · {wg.name}"
+            elif notice.kind == "internal_message":
+                from planner.models import InternalMessage
+                im = InternalMessage.objects.select_related("sender", "group").filter(pk=notice.object_id).first()
+                if im:
+                    prefix = f"@{im.group.handle}" if im.group_id else f"@{im.sender.get_username()}"
+                    label = f"{prefix}: {im.body[:48]}"
+            elif notice.kind == "planner_card":
+                from planner.models import PlannerCard
+                pc = PlannerCard.objects.filter(pk=notice.object_id).first()
+                if pc:
+                    label = f"{pc.title[:54]}"
+            label_map = {
+                "planner_card": label or f"Task #{notice.object_id}",
+                "work_group": label or f"Group #{notice.object_id}",
+                "work_group_msg": label or f"Group Msg #{notice.object_id}",
+                "internal_message": label or f"Message #{notice.object_id}",
+            }
+            yield {
+                "key": notice.key,
+                "number": label_map.get(notice.kind, f"#{notice.object_id}"),
+                "route": route_map.get(notice.kind, "/notifications"),
+                "event": notice.event or "mentioned",
+                "created_at": notice.created_at.isoformat(),
+            }
+            continue
         if notice.kind == "wo":
             module, model, path, permission = "workorders", WorkOrder, "/work-orders", "workorders.view"
         else:
@@ -240,7 +278,7 @@ def notice_items(user):
         row = visible(model.objects.filter(pk=notice.object_id), user, permission).first()
         if row is None or archive_rows(notice.kind).filter(object_id=row.pk).exists():
             continue
-        yield {"key": notice.key, "number": f"WO-{row.pk}" if notice.kind == "wo" else row.document_number,
+        yield {"key": notice.key, "number": _notice_display_number(notice.kind, row),
                "route": f"{path}/{row.pk}", "event": notice.event, "created_at": notice.created_at.isoformat()}
     if "accounting" in enabled and has_permission(user, "accounting.view", None) and has_permission(user, "accounting.post", None):
         for row in Posting.objects.filter(state="pending").select_related("sale__document").order_by("-id"):
@@ -259,6 +297,25 @@ def helpdesk_notices(user, site=None, limit=100):
                "event":notice.event,"created_at":notice.created_at.isoformat()}
 
 
+
+def _notice_display_number(kind, row):
+    if kind == "wo":
+        return f"WO-{row.pk}"
+    if kind == "work_group":
+        return f"@{row.handle} · {row.name}"
+    if kind == "internal_message":
+        sender = getattr(getattr(row, "sender", None), "username", "")
+        snippet = (getattr(row, "body", "") or "").strip().splitlines()[0][:45] if getattr(row, "body", "") else ""
+        return f"@{sender}: {snippet}" if sender else f"MSG-{row.pk}"
+    if kind == "project":
+        code = getattr(row, "code", "") or f"PRJ-{row.pk}"
+        title = getattr(row, "name", "") or getattr(row, "title", "")
+        return f"{code} · {title}" if title else code
+    if kind == "planner_card":
+        title = getattr(row, "title", "")
+        return f"TSK-{row.pk} · {title}" if title else f"TSK-{row.pk}"
+    return getattr(row, "document_number", None) or getattr(row, "number", None) or f"{kind.upper()}-{row.pk}"
+
 def recent_notices(user, site, limit):
     from workorders.models import WorkOrder
 
@@ -276,7 +333,7 @@ def recent_notices(user, site, limit):
         if module not in enabled:
             continue
         rows = visible(model.objects.all(), user, permission)
-        if site is not None:
+        if site is not None and any(f.name in ("site", "site_id") for f in model._meta.get_fields()):
             rows = rows.filter(site_id=site)
         rows = rows.exclude(pk__in=archive_rows(kind).values("object_id"))
         eligible |= Q(kind=kind, object_id__in=rows.order_by().values("pk"))
@@ -286,7 +343,7 @@ def recent_notices(user, site, limit):
     for kind in {notice.kind for notice in selected}:
         _, rows = sources[kind]
         documents[kind] = rows.in_bulk([notice.object_id for notice in selected if notice.kind == kind])
-    result = [{"key": notice.key, "number": f"WO-{row.pk}" if notice.kind == "wo" else row.document_number,
+    result = [{"key": notice.key, "number": _notice_display_number(notice.kind, row),
              "route": f"{sources[notice.kind][0]}/{row.pk}", "event": notice.event, "created_at": notice.created_at.isoformat()}
             for notice in selected if (row := documents[notice.kind].get(notice.object_id)) is not None]
     if "crm" in enabled and has_permission(user, "crm.view"):

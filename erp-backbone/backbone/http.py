@@ -107,3 +107,33 @@ def once(request, operation, payload, create):
         receipt.response = create()
         receipt.save(update_fields=["response"])
         return receipt.response, 201
+
+
+# --- Auto-added ProblemMiddleware ---
+from django.http import JsonResponse as _JsonResponse
+from backbone.validation import Problem as _Problem
+
+class ProblemMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+
+    def process_exception(self, request, exception):
+        if isinstance(exception, _Problem):
+            status = (
+                getattr(exception, "status", None)
+                or getattr(exception, "status_code", None)
+                or (exception.args[1] if len(exception.args) > 1 and isinstance(exception.args[1], int) else 400)
+            )
+            detail = (
+                getattr(exception, "detail", None)
+                or getattr(exception, "message", None)
+                or (str(exception.args[0]) if exception.args else "error")
+            )
+            payload = {"error": detail, "status": status}
+            if hasattr(exception, "extra") and isinstance(exception.extra, dict):
+                payload.update(exception.extra)
+            return _JsonResponse(payload, status=status)
+        return None

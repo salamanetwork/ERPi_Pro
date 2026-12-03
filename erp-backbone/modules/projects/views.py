@@ -239,7 +239,13 @@ def tasks(request,pk):
             task.due=day_field(data,"due")
             task.planned_hours=decimal_value(data.get("planned_hours"),8,2,"planned_hours")
             owner=identifier(data.get("owner_id"),"owner_id",optional=True)
-            task.owner=by_id(row.memberships.filter(active=True),owner) if owner else None
+            if owner:
+                m_obj = row.memberships.filter(active=True, pk=owner).first() or row.memberships.filter(active=True, user_id=owner).first()
+                if m_obj is None:
+                    raise Problem("not_found", 404, field="owner_id")
+                task.owner = m_obj
+            else:
+                task.owner = None
             parent=identifier(data.get("parent_id"),"parent_id",optional=True)
             task.parent=by_id(row.tasks,parent) if parent else None
             cursor=task.parent

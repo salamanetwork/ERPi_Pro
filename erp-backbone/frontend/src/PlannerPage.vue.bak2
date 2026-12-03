@@ -1,0 +1,928 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { api, type Workspace } from './api'
+
+const props = defineProps<{ workspace: Workspace }>()
+const boards = ref<any[]>([])
+const sections = ref<any[]>([])
+const boardId = ref<number | null>(null)
+const board = ref<any>(null)
+const viewMode = ref<'board' | 'list' | 'timeline'>('board')
+const scopeFilter = ref<'all' | 'personal' | 'shared'>('all')
+const search = ref('')
+const loading = ref(false)
+const err = ref('')
+
+// Forms & Modals
+const showNewBoard = ref(false)
+const newBoard = ref({ title: '', visibility: 'personal', background: '#2563eb' })
+const newBucketName = ref('')
+const quickCard = ref<Record<number, string>>({})
+const activeCard = ref<any>(null)
+const newCheckItem = ref('')
+const newComment = ref('')
+
+// Drag & Drop State (Cards & Buckets)
+const dragCardId = ref<number | null>(null)
+const dragOverBucketId = ref<number | null>(null)
+const dragBucketId = ref<number | null>(null)
+const dragOverBucketColId = ref<number | null>(null)
+
+const tick = ref(0)
+let timerHandle: any = null
+
+const isAr = computed(() => props.workspace?.language === 'ar')
+
+// Detect Dark / Light mode dynamically from workspace or system
+const isDark = computed(() => {
+  const th = props.workspace?.theme
+  if (th === 'dark') return true
+  if (th === 'light') return false
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-theme') || document.body.getAttribute('data-theme')
+    if (attr === 'dark' || document.documentElement.classList.contains('dark')) return true
+    if (attr === 'light') return false
+  }
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+})
+
+const visibleBoards = computed(() =>
+  boards.value.filter(b => scopeFilter.value === 'all' || b.visibility === scopeFilter.value)
+)
+
+function extractCards(bk: any): any[] {
+  if (Array.isArray(bk.cards)) return bk.cards
+  if (Array.isArray(bk.items)) return bk.items
+  if (Array.isArray(bk.tasks)) return bk.tasks
+  // Fallback: if board has top-level cards array
+  if (Array.isArray(board.value?.cards)) {
+    return board.value.cards.filter((c: any) => c.bucket_id === bk.id)
+  }
+  return []
+}
+
+const sortedBuckets = computed(() => {
+  if (!board.value?.buckets) return []
+  return [...board.value.buckets].sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
+})
+
+const filteredBuckets = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  return sortedBuckets.value.map((bk: any) => {
+    const rawCards = extractCards(bk)
+    const cards = rawCards
+      .filter((c: any) => !q || (c.title || '').toLowerCase().includes(q) || (c.description || '').toLowerCase().includes(q))
+      .sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
+    return { ...bk, cards }
+  })
+})
+
+const allCards = computed(() =>
+  filteredBuckets.value.flatMap((bk: any) =>
+    bk.cards.map((c: any) => ({ ...c, bucket_name: bk.title }))
+  )
+)
+
+async function loadBootstrap() {
+  loading.value = true
+  err.value = ''
+  try {
+    const res: any = await api('/planner/bootstrap')
+    boards.value = res.boards || []
+    sections.value = res.sections || []
+    if (!boardId.value && boards.value.length) {
+      boardId.value = boards.value[0].id
+    }
+    if (boardId.value) await loadBoard(boardId.value)
+  } catch (e: any) {
+    err.value = e?.detail || e?.message || 'Error'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadBoard(id: number) {
+  boardId.value = id
+  const res: any = await api(`/planner/boards/${id}`)
+  board.value = res
+  if (activeCard.value) {
+    const found = (res.buckets || []).flatMap((b: any) => extractCards(b)).find((c: any) => c.id === activeCard.value.id)
+    if (found) activeCard.value = await api(`/planner/cards/${found.id}`)
+  }
+}
+
+async function createBoard() {
+  if (!newBoard.value.title.trim()) return
+  const created: any = await api('/planner/boards', 'POST', newBoard.value)
+  newBoard.value = { title: '', visibility: 'personal', background: '#2563eb' }
+  showNewBoard.value = false
+  await loadBootstrap()
+  if (created?.id) await loadBoard(created.id)
+}
+
+async function addBucket() {
+  if (!board.value || !newBucketName.value.trim()) return
+  await api(`/planner/boards/${board.value.id}/buckets`, 'POST', { title: newBucketName.value.trim() })
+  newBucketName.value = ''
+  await loadBoard(board.value.id)
+}
+
+async function moveBucket(bucketId: number, direction: -1 | 1) {
+  if (!board.value) return
+  const list = [...sortedBuckets.value]
+  const idx = list.findIndex((b: any) => b.id === bucketId)
+  const targetIdx = idx + direction
+  if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return
+
+  // Swap positions in array
+  const [moved] = list.splice(idx, 1)
+  list.splice(targetIdx, 0, moved)
+
+  // Optimistic update
+  list.forEach((b: any, i: number) => { b.position = i })
+  board.value.buckets = list
+
+  // Persist new positions
+  await Promise.all(
+    list.map((b: any, i: number) => api(`/planner/buckets/${b.id}`, 'PATCH', { position: i }))
+  )
+  await loadBoard(board.value.id)
+}
+
+async function reorderBucketsByDrop(sourceId: number, targetId: number) {
+  if (!board.value || sourceId === targetId) return
+  const list = [...sortedBuckets.value]
+  const fromIdx = list.findIndex((b: any) => b.id === sourceId)
+  const toIdx = list.findIndex((b: any) => b.id === targetId)
+  if (fromIdx < 0 || toIdx < 0) return
+
+  const [moved] = list.splice(fromIdx, 1)
+  list.splice(toIdx, 0, moved)
+  list.forEach((b: any, i: number) => { b.position = i })
+  board.value.buckets = list
+
+  await Promise.all(
+    list.map((b: any, i: number) => api(`/planner/buckets/${b.id}`, 'PATCH', { position: i }))
+  )
+  await loadBoard(board.value.id)
+}
+
+async function addCard(bucketId: number) {
+  const title = (quickCard.value[bucketId] || '').trim()
+  if (!board.value || !title) return
+  quickCard.value[bucketId] = ''
+  await api(`/planner/boards/${board.value.id}/cards`, 'POST', { bucket_id: bucketId, title })
+  await loadBoard(board.value.id)
+}
+
+async function openCard(c: any) {
+  activeCard.value = await api(`/planner/cards/${c.id}`)
+}
+
+async function saveCard() {
+  if (!activeCard.value) return
+  await api(`/planner/cards/${activeCard.value.id}`, 'PATCH', {
+    title: activeCard.value.title,
+    description: activeCard.value.description,
+    priority: activeCard.value.priority,
+    progress: activeCard.value.progress,
+    due_date: activeCard.value.due_date || null,
+    bucket_id: activeCard.value.bucket_id,
+  })
+  await loadBoard(board.value.id)
+}
+
+async function deleteCard(id: number) {
+  await api(`/planner/cards/${id}`, 'DELETE')
+  activeCard.value = null
+  await loadBoard(board.value.id)
+}
+
+// Unified Drag & Drop handlers
+function onCardDragStart(e: DragEvent, cardId: number) {
+  e.stopPropagation()
+  dragBucketId.value = null
+  dragCardId.value = cardId
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', `card:${cardId}`)
+  }
+}
+
+function onBucketDragStart(e: DragEvent, bucketId: number) {
+  dragCardId.value = null
+  dragBucketId.value = bucketId
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', `bucket:${bucketId}`)
+  }
+}
+
+function onBucketDragOver(e: DragEvent, bucketId: number) {
+  e.preventDefault()
+  if (dragCardId.value !== null) {
+    dragOverBucketId.value = bucketId
+  } else if (dragBucketId.value !== null && dragBucketId.value !== bucketId) {
+    dragOverBucketColId.value = bucketId
+  }
+}
+
+async function onBucketDrop(e: DragEvent, targetBucketId: number) {
+  e.preventDefault()
+  const cId = dragCardId.value
+  const bId = dragBucketId.value
+  dragCardId.value = null
+  dragBucketId.value = null
+  dragOverBucketId.value = null
+  dragOverBucketColId.value = null
+
+  if (cId !== null && board.value) {
+    await api(`/planner/cards/${cId}/move`, 'POST', { bucket_id: targetBucketId })
+    await loadBoard(board.value.id)
+  } else if (bId !== null && bId !== targetBucketId) {
+    await reorderBucketsByDrop(bId, targetBucketId)
+  }
+}
+
+function onDragEnd() {
+  dragCardId.value = null
+  dragBucketId.value = null
+  dragOverBucketId.value = null
+  dragOverBucketColId.value = null
+}
+
+async function cardOp(id: number, op: string, body: any = {}) {
+  await api(`/planner/cards/${id}/${op}`, 'POST', body)
+  await loadBoard(board.value.id)
+}
+
+async function addChecklist() {
+  if (!activeCard.value || !newCheckItem.value.trim()) return
+  await cardOp(activeCard.value.id, 'checklist', { action: 'add', title: newCheckItem.value.trim() })
+  newCheckItem.value = ''
+}
+
+async function toggleChecklist(item: any) {
+  await cardOp(activeCard.value.id, 'checklist', { action: 'toggle', item_id: item.id })
+}
+
+async function addComment() {
+  if (!activeCard.value || !newComment.value.trim()) return
+  await cardOp(activeCard.value.id, 'comment', { body: newComment.value.trim() })
+  newComment.value = ''
+}
+
+async function exportJson() {
+  if (!board.value) return
+  const data = await api(`/planner/boards/${board.value.id}/export?format=json`)
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `${board.value.title || 'planner'}.json`
+  a.click()
+}
+
+const importInput = ref<HTMLInputElement | null>(null)
+function triggerImportJson() { importInput.value?.click() }
+
+async function importJsonFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    err.value = ''
+    const text = await file.text()
+    const payload = JSON.parse(text)
+    const created: any = await api('/planner/import', 'POST', payload)
+    await loadBootstrap()
+    if (created?.id) await loadBoard(created.id)
+  } catch (ex: any) {
+    err.value = ex?.message || (isAr.value ? 'فشل استيراد ملف JSON' : 'Failed to import JSON file')
+  } finally {
+    input.value = ''
+  }
+}
+
+function fmtSeconds(sec: number) {
+  const s = Math.max(0, Math.floor(sec))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const r = s % 60
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+}
+
+onMounted(() => {
+  loadBootstrap()
+  timerHandle = setInterval(() => { tick.value++ }, 1000)
+})
+onUnmounted(() => { if (timerHandle) clearInterval(timerHandle) })
+watch(() => props.workspace?.sites, () => loadBootstrap())
+</script>
+
+<template>
+  <div :class="['planner-wrap', isDark ? 'theme-dark' : 'theme-light']" :dir="isAr ? 'rtl' : 'ltr'">
+    <!-- TOP BAR -->
+    <div class="planner-bar">
+      <div class="planner-tabs">
+        <button :class="['pill', scopeFilter === 'all' && 'active']" @click="scopeFilter = 'all'">{{ isAr ? 'الكل' : 'All' }}</button>
+        <button :class="['pill', scopeFilter === 'personal' && 'active']" @click="scopeFilter = 'personal'">{{ isAr ? 'شخصي' : 'Personal' }}</button>
+        <button :class="['pill', scopeFilter === 'shared' && 'active']" @click="scopeFilter = 'shared'">{{ isAr ? 'مشترك' : 'Shared' }}</button>
+        <select v-model="boardId" class="board-select" @change="boardId && loadBoard(boardId)">
+          <option v-for="b in visibleBoards" :key="b.id" :value="b.id">{{ b.title }}</option>
+        </select>
+        <button class="btn primary" @click="showNewBoard = !showNewBoard">+ {{ isAr ? 'لوحة' : 'Board' }}</button>
+      </div>
+      <div class="planner-actions">
+        <input v-model="search" class="search-inp" :placeholder="isAr ? 'بحث في البطاقات...' : 'Search cards...'" />
+        <button :class="['pill', viewMode === 'board' && 'active']" @click="viewMode = 'board'">{{ isAr ? 'كانبان' : 'Board' }}</button>
+        <button :class="['pill', viewMode === 'list' && 'active']" @click="viewMode = 'list'">{{ isAr ? 'قائمة' : 'List' }}</button>
+        <button :class="['pill', viewMode === 'timeline' && 'active']" @click="viewMode = 'timeline'">{{ isAr ? 'جدول زمني' : 'Timeline' }}</button>
+        <button v-if="board" class="btn" @click="exportJson">{{ isAr ? 'تصدير JSON' : 'Export JSON' }}</button>
+        <button class="btn" @click="triggerImportJson">{{ isAr ? 'استيراد JSON' : 'Import JSON' }}</button>
+        <input ref="importInput" type="file" accept=".json,application/json" style="display:none" @change="importJsonFile" />
+      </div>
+    </div>
+
+    <!-- NEW BOARD FORM -->
+    <div v-if="showNewBoard" class="new-board-box">
+      <input v-model="newBoard.title" class="board-title-inp" :placeholder="isAr ? 'اسم اللوحة' : 'Board name'" @keyup.enter="createBoard" />
+      <select v-model="newBoard.visibility">
+        <option value="personal">{{ isAr ? 'شخصية' : 'Personal' }}</option>
+        <option value="shared">{{ isAr ? 'مشتركة' : 'Shared' }}</option>
+      </select>
+      <label class="color-pick" :title="isAr ? 'لون اللوحة' : 'Board Color'">
+        <input v-model="newBoard.background" type="color" />
+      </label>
+      <button class="btn primary" @click="createBoard">{{ isAr ? 'إنشاء' : 'Create' }}</button>
+      <button class="btn" @click="showNewBoard = false">{{ isAr ? 'إلغاء' : 'Cancel' }}</button>
+    </div>
+
+    <div v-if="err" class="err-banner">{{ err }}</div>
+    <div v-else-if="loading" class="muted-msg">{{ isAr ? 'جاري التحميل...' : 'Loading...' }}</div>
+
+    <!-- KANBAN BOARD VIEW -->
+    <div v-else-if="board && viewMode === 'board'" class="kanban-grid">
+      <div
+        v-for="(bk, idx) in filteredBuckets"
+        :key="bk.id"
+        :class="[
+          'bucket-col',
+          dragOverBucketId === bk.id && 'drop-card-target',
+          dragOverBucketColId === bk.id && 'drop-col-target',
+          dragBucketId === bk.id && 'dragging-col'
+        ]"
+        draggable="true"
+        @dragstart="onBucketDragStart($event, bk.id)"
+        @dragover="onBucketDragOver($event, bk.id)"
+        @drop="onBucketDrop($event, bk.id)"
+        @dragend="onDragEnd"
+      >
+        <div class="bucket-head">
+          <div class="bucket-title-group">
+            <span class="drag-grip" :title="isAr ? 'اسحب لتحريك العمود' : 'Drag to reorder column'">⋮⋮</span>
+            <strong class="bucket-title">{{ bk.title }}</strong>
+            <span class="badge">{{ bk.cards.length }}</span>
+          </div>
+          <div class="bucket-nav">
+            <button
+              type="button"
+              class="icon-btn"
+              :disabled="idx === 0"
+              :title="isAr ? 'تحريك لليمين' : 'Move Left'"
+              @click.stop="moveBucket(bk.id, -1)"
+            >{{ isAr ? '▶' : '◀' }}</button>
+            <button
+              type="button"
+              class="icon-btn"
+              :disabled="idx === filteredBuckets.length - 1"
+              :title="isAr ? 'تحريك لليسار' : 'Move Right'"
+              @click.stop="moveBucket(bk.id, 1)"
+            >{{ isAr ? '◀' : '▶' }}</button>
+          </div>
+        </div>
+
+        <div class="card-stack">
+          <div
+            v-for="c in bk.cards"
+            :key="c.id"
+            :class="['task-card', dragCardId === c.id && 'dragging-card']"
+            draggable="true"
+            @dragstart="onCardDragStart($event, c.id)"
+            @dragend="onDragEnd"
+            @click="openCard(c)"
+          >
+            <div class="card-top">
+              <span :class="['prio', c.priority || 'medium']">{{ c.priority || 'medium' }}</span>
+              <span v-if="c.due_date" class="due">📅 {{ c.due_date }}</span>
+            </div>
+            <div class="card-title">{{ c.title }}</div>
+            <div v-if="c.description" class="card-desc">{{ c.description }}</div>
+            <div class="card-meta">
+              <span v-if="c.checklist_total">☑ {{ c.checklist_done }}/{{ c.checklist_total }}</span>
+              <span v-if="c.progress">📊 {{ c.progress }}%</span>
+              <span v-if="c.active_timer" class="timer-live" :data-t="tick">● {{ fmtSeconds(c.total_seconds || 0) }}</span>
+              <span v-else-if="c.total_seconds">⏱ {{ fmtSeconds(c.total_seconds) }}</span>
+            </div>
+          </div>
+
+          <div v-if="!bk.cards.length" class="empty-drop-hint">
+            {{ isAr ? 'اسحب بطاقة هنا أو أضف مهمة بالأسفل' : 'Drop card here or add task below' }}
+          </div>
+        </div>
+
+        <form class="quick-add" @submit.prevent="addCard(bk.id)">
+          <input v-model="quickCard[bk.id]" :placeholder="isAr ? '+ إضافة مهمة...' : '+ Add task...'" />
+          <button type="submit" class="btn primary add-task-btn" :title="isAr ? 'إضافة مهمة' : 'Add task'">+</button>
+        </form>
+      </div>
+
+      <!-- ADD NEW BUCKET COLUMN -->
+      <form class="bucket-col add-bucket" @submit.prevent="addBucket">
+        <div class="bucket-head">
+          <strong class="bucket-title">{{ isAr ? 'عمود جديد' : 'New Bucket' }}</strong>
+        </div>
+        <input v-model="newBucketName" :placeholder="isAr ? 'اسم العمود (مثلاً: قيد المراجعة)...' : 'Bucket name...'" />
+        <button class="btn primary" type="submit">+ {{ isAr ? 'إضافة عمود' : 'Add Bucket' }}</button>
+      </form>
+    </div>
+
+    <!-- LIST & TIMELINE VIEWS -->
+    <div v-else-if="board" class="list-wrap">
+      <table class="planner-table">
+        <thead>
+          <tr>
+            <th>{{ isAr ? 'المهمة' : 'Task' }}</th>
+            <th>{{ isAr ? 'العمود' : 'Bucket' }}</th>
+            <th>{{ isAr ? 'الأولوية' : 'Priority' }}</th>
+            <th>{{ isAr ? 'الاستحقاق' : 'Due' }}</th>
+            <th>{{ isAr ? 'التقدم' : 'Progress' }}</th>
+            <th>{{ isAr ? 'الوقت' : 'Time' }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="c in allCards" :key="c.id" @click="openCard(c)">
+            <td><strong>{{ c.title }}</strong></td>
+            <td><span class="badge">{{ c.bucket_name }}</span></td>
+            <td><span :class="['prio', c.priority || 'medium']">{{ c.priority || 'medium' }}</span></td>
+            <td>{{ c.due_date || '—' }}</td>
+            <td>{{ c.progress || 0 }}%</td>
+            <td>{{ fmtSeconds(c.total_seconds || 0) }}</td>
+          </tr>
+          <tr v-if="!allCards.length">
+            <td colspan="6" style="text-align:center; opacity:.7; padding: 1.5rem;">
+              {{ isAr ? 'لا توجد مهام مطابقة' : 'No tasks found' }}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- CARD DETAIL MODAL -->
+    <div v-if="activeCard" class="modal-backdrop" @click.self="activeCard = null">
+      <div class="modal-card">
+        <div class="modal-head">
+          <input v-model="activeCard.title" class="title-inp" />
+          <button class="btn" @click="activeCard = null">✕</button>
+        </div>
+        <div class="modal-grid">
+          <label>{{ isAr ? 'العمود' : 'Bucket' }}
+            <select v-model="activeCard.bucket_id">
+              <option v-for="bk in sortedBuckets" :key="bk.id" :value="bk.id">{{ bk.title }}</option>
+            </select>
+          </label>
+          <label>{{ isAr ? 'الأولوية' : 'Priority' }}
+            <select v-model="activeCard.priority">
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="important">Important</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </label>
+          <label>{{ isAr ? 'الاستحقاق' : 'Due Date' }}
+            <input v-model="activeCard.due_date" type="date" />
+          </label>
+          <label>{{ isAr ? 'التقدم %' : 'Progress %' }}
+            <input v-model.number="activeCard.progress" type="number" min="0" max="100" />
+          </label>
+        </div>
+        <textarea v-model="activeCard.description" rows="3" :placeholder="isAr ? 'الوصف...' : 'Description...'"></textarea>
+
+        <div class="timer-bar">
+          <span>{{ isAr ? 'الوقت المسجل:' : 'Logged:' }} <strong>{{ fmtSeconds(activeCard.total_seconds || 0) }}</strong></span>
+          <button v-if="!activeCard.active_timer" class="btn primary" @click="cardOp(activeCard.id, 'timer_start')">▶ {{ isAr ? 'بدء المؤقت' : 'Start Focus' }}</button>
+          <button v-else class="btn danger" @click="cardOp(activeCard.id, 'timer_stop')">■ {{ isAr ? 'إيقاف المؤقت' : 'Stop Focus' }}</button>
+        </div>
+
+        <div class="sub-box">
+          <h4>{{ isAr ? 'قائمة التحقق' : 'Checklist' }}</h4>
+          <div v-for="it in activeCard.checklist || []" :key="it.id" class="check-row" @click="toggleChecklist(it)">
+            <input type="checkbox" :checked="it.done" />
+            <span :class="it.done && 'done-txt'">{{ it.title }}</span>
+          </div>
+          <form class="inline-form" @submit.prevent="addChecklist">
+            <input v-model="newCheckItem" :placeholder="isAr ? 'عنصر جديد...' : 'New item...'" />
+            <button class="btn" type="submit">+</button>
+          </form>
+        </div>
+
+        <div class="sub-box">
+          <h4>{{ isAr ? 'التعليقات' : 'Comments' }}</h4>
+          <div v-for="cm in activeCard.comments || []" :key="cm.id" class="comment-item">
+            <small>{{ cm.author }}</small>: {{ cm.body }}
+          </div>
+          <form class="inline-form" @submit.prevent="addComment">
+            <input v-model="newComment" :placeholder="isAr ? 'اكتب تعليقاً...' : 'Write a comment...'" />
+            <button class="btn" type="submit">{{ isAr ? 'إرسال' : 'Post' }}</button>
+          </form>
+        </div>
+
+        <div class="modal-foot">
+          <button class="btn danger" @click="deleteCard(activeCard.id)">{{ isAr ? 'حذف' : 'Delete' }}</button>
+          <button class="btn primary" @click="saveCard">{{ isAr ? 'حفظ' : 'Save' }}</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* Explicit Theme Tokens so Dark & Light Modes NEVER clash */
+.planner-wrap.theme-dark {
+  --pl-bg: #0f172a;
+  --pl-col-bg: #1e293b;
+  --pl-card-bg: #0f172a;
+  --pl-card-hover: #162033;
+  --pl-input-bg: #0b1220;
+  --pl-border: #334155;
+  --pl-text: #f1f5f9;
+  --pl-muted: #94a3b8;
+  --pl-accent: #3b82f6;
+  --pl-badge-bg: rgba(148, 163, 184, 0.18);
+}
+
+.planner-wrap.theme-light {
+  --pl-bg: #f8fafc;
+  --pl-col-bg: #f1f5f9;
+  --pl-card-bg: #ffffff;
+  --pl-card-hover: #f8fafc;
+  --pl-input-bg: #ffffff;
+  --pl-border: #cbd5e1;
+  --pl-text: #0f172a;
+  --pl-muted: #475569;
+  --pl-accent: #2563eb;
+  --pl-badge-bg: rgba(100, 116, 139, 0.14);
+}
+
+.planner-wrap {
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  color: var(--pl-text);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.planner-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .75rem;
+  align-items: center;
+}
+
+.planner-tabs, .planner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+}
+
+.pill {
+  padding: .38rem .85rem;
+  border-radius: 999px;
+  border: 1px solid var(--pl-border);
+  background: var(--pl-col-bg);
+  color: var(--pl-text);
+  cursor: pointer;
+  font-size: .85rem;
+  transition: all .15s ease;
+}
+.pill:hover { border-color: var(--pl-accent); }
+.pill.active {
+  background: var(--pl-accent);
+  color: #ffffff;
+  border-color: var(--pl-accent);
+  font-weight: 600;
+}
+
+.btn {
+  padding: .42rem .85rem;
+  border-radius: .45rem;
+  border: 1px solid var(--pl-border);
+  background: var(--pl-col-bg);
+  color: var(--pl-text);
+  cursor: pointer;
+  font-size: .85rem;
+  transition: all .15s ease;
+}
+.btn:hover { border-color: var(--pl-accent); }
+.btn.primary { background: var(--pl-accent); color: #ffffff; border-color: var(--pl-accent); font-weight: 600; }
+.btn.danger { background: #dc2626; color: #ffffff; border-color: #dc2626; }
+
+.board-select, .search-inp, input, select, textarea {
+  padding: .45rem .65rem;
+  border-radius: .45rem;
+  border: 1px solid var(--pl-border);
+  background: var(--pl-input-bg);
+  color: var(--pl-text);
+  font-size: .88rem;
+}
+input::placeholder, textarea::placeholder { color: var(--pl-muted); opacity: 0.85; }
+
+.new-board-box {
+  display: flex;
+  gap: .6rem;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: .85rem;
+  background: var(--pl-col-bg);
+  border: 1px solid var(--pl-border);
+  border-radius: .6rem;
+}
+.board-title-inp { flex: 1; min-width: 200px; }
+.color-pick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 36px;
+  border-radius: .45rem;
+  border: 1px solid var(--pl-border);
+  background: var(--pl-input-bg);
+  overflow: hidden;
+  cursor: pointer;
+}
+.color-pick input[type="color"] {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Responsive Grid: Fits all buckets cleanly on screen without awkward horizontal scroll */
+.kanban-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+  gap: .9rem;
+  align-items: start;
+  width: 100%;
+}
+
+.bucket-col {
+  background: var(--pl-col-bg);
+  border: 1px solid var(--pl-border);
+  border-radius: .7rem;
+  padding: .75rem;
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+  transition: border-color .15s ease, transform .15s ease, box-shadow .15s ease;
+}
+
+.bucket-col.drop-card-target {
+  border-color: var(--pl-accent);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+}
+
+.bucket-col.drop-col-target {
+  border-style: dashed;
+  border-color: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.35);
+}
+
+.bucket-col.dragging-col {
+  opacity: 0.55;
+}
+
+.bucket-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .4rem;
+  padding-bottom: .35rem;
+  border-bottom: 1px solid var(--pl-border);
+}
+
+.bucket-title-group {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  min-width: 0;
+}
+
+.drag-grip {
+  cursor: grab;
+  color: var(--pl-muted);
+  font-weight: 700;
+  user-select: none;
+  padding: 0 .15rem;
+}
+
+.bucket-title {
+  color: var(--pl-text);
+  font-size: .95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bucket-nav {
+  display: flex;
+  gap: .25rem;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  padding: .15rem .4rem;
+  font-size: .72rem;
+  border-radius: .3rem;
+  border: 1px solid var(--pl-border);
+  background: var(--pl-card-bg);
+  color: var(--pl-text);
+  cursor: pointer;
+}
+.icon-btn:hover:not(:disabled) {
+  background: var(--pl-accent);
+  color: #fff;
+  border-color: var(--pl-accent);
+}
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.badge {
+  font-size: .75rem;
+  font-weight: 600;
+  padding: .1rem .5rem;
+  border-radius: 999px;
+  background: var(--pl-badge-bg);
+  color: var(--pl-text);
+}
+
+.card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+  min-height: 60px;
+}
+
+.task-card {
+  background: var(--pl-card-bg);
+  border: 1px solid var(--pl-border);
+  border-radius: .55rem;
+  padding: .7rem;
+  cursor: grab;
+  transition: transform .12s ease, border-color .15s ease, background .15s ease;
+}
+.task-card:hover {
+  border-color: var(--pl-accent);
+  background: var(--pl-card-hover);
+  transform: translateY(-1px);
+}
+.task-card.dragging-card {
+  opacity: 0.5;
+}
+
+.card-top, .card-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem;
+  font-size: .75rem;
+  color: var(--pl-muted);
+}
+
+.card-title {
+  font-weight: 600;
+  font-size: .92rem;
+  color: var(--pl-text);
+  margin: .35rem 0 .25rem;
+  line-height: 1.35;
+}
+
+.card-desc {
+  font-size: .78rem;
+  color: var(--pl-muted);
+  margin-bottom: .35rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.empty-drop-hint {
+  border: 1px dashed var(--pl-border);
+  border-radius: .45rem;
+  padding: .85rem .5rem;
+  text-align: center;
+  font-size: .78rem;
+  color: var(--pl-muted);
+}
+
+.prio {
+  text-transform: uppercase;
+  font-weight: 700;
+  font-size: .66rem;
+  padding: .12rem .42rem;
+  border-radius: .28rem;
+}
+.prio.urgent { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+.prio.high, .prio.important { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+.prio.medium { background: rgba(59, 130, 246, 0.2); color: #60a5fa; }
+.prio.low { background: rgba(148, 163, 184, 0.2); color: var(--pl-muted); }
+
+.theme-light .prio.urgent { background: #fee2e2; color: #b91c1c; }
+.theme-light .prio.high, .theme-light .prio.important { background: #fef3c7; color: #b45309; }
+.theme-light .prio.medium { background: #dbeafe; color: #1d4ed8; }
+.theme-light .prio.low { background: #e2e8f0; color: #334155; }
+
+.timer-live { color: #22c55e; font-weight: 600; }
+
+.quick-add {
+  display: flex;
+  gap: .35rem;
+  align-items: center;
+  margin-top: .2rem;
+}
+.quick-add input {
+  flex: 1;
+  min-width: 0;
+}
+.add-task-btn {
+  padding: .42rem .7rem;
+  flex-shrink: 0;
+}
+
+.add-bucket {
+  border-style: dashed;
+  background: transparent;
+}
+
+.planner-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--pl-col-bg);
+  border-radius: .6rem;
+  overflow: hidden;
+}
+.planner-table th, .planner-table td {
+  padding: .7rem;
+  border-bottom: 1px solid var(--pl-border);
+  text-align: start;
+  color: var(--pl-text);
+}
+.planner-table tbody tr { cursor: pointer; }
+.planner-table tbody tr:hover { background: var(--pl-card-hover); }
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 1rem;
+}
+.modal-card {
+  width: min(640px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--pl-col-bg);
+  color: var(--pl-text);
+  border: 1px solid var(--pl-border);
+  border-radius: .75rem;
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: .85rem;
+}
+.modal-head, .modal-foot, .timer-bar, .inline-form {
+  display: flex;
+  justify-content: space-between;
+  gap: .5rem;
+  align-items: center;
+}
+.title-inp { flex: 1; font-size: 1.05rem; font-weight: 700; }
+.modal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .6rem; }
+.modal-grid label { display: flex; flex-direction: column; gap: .25rem; font-size: .8rem; color: var(--pl-muted); }
+.check-row { display: flex; gap: .5rem; align-items: center; cursor: pointer; padding: .2rem 0; }
+.done-txt { text-decoration: line-through; opacity: .6; }
+.inline-form input { flex: 1; }
+.err-banner { color: #fca5a5; background: rgba(185, 28, 28, 0.25); border: 1px solid #dc2626; padding: .6rem; border-radius: .4rem; }
+</style>
