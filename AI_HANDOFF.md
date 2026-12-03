@@ -1,37 +1,63 @@
-# ERPi Pro (`erp-backbone`) — AI Engineering & Architecture Handoff (`v2.19.2`)
+# AI Handoff — ERPi_Pro (`salamanetwork/ERPi_Pro`)
 
-## 1. Project Identity & Repository State
-- **Project:** `ERPi Pro` (`erp-backbone`) — Full-stack Enterprise Resource Planning platform.
-- **Repository:** `https://github.com/salamanetwork/ERPi_Pro` (Repo root: `/mnt/c/Users/SNW5578/Coding/ERPi_Pro`, App root: `erp-backbone/`)
-- **Current Release / Branch:** `master` at tag **`v2.19.2`** (`origin/master` & `origin/v2.19.2` synced).
-- **Tech Stack:**
-  - **Backend:** Python, Django (`erp-backbone/`), SQLite/PostgreSQL-ready ORM, custom `@endpoint` & `once()` idempotency framework, site-scoped RBAC (`visible()`, `require()`).
-  - **Frontend:** Vue 3 (`<script setup lang="ts">`), TypeScript, Vite (`npm run build` runs `check:i18n && vue-tsc --noEmit && vite build`).
-  - **Internationalization (`i18n`):** 9 strictly synchronized locales (`en`, `ar`, `ur`, `fa`, `fr`, `es`, `de`, `tr`, `hi`) currently at **2075 paired keys** enforced by `erp-backbone/frontend/scripts/check-i18n.mjs`.
+- **Last Updated:** 2026-12-03
+- **Repository:** `https://github.com/salamanetwork/ERPi_Pro.git`
+- **Active Branch:** `master` (synced with `origin/master`)
+- **Latest Code Commits:**
+  - `f69fbbd` — `feat(internal-messaging): fix caret emoji insertion, full-width compose with confirmation, and 14-language i18n`
+  - `fa9a7f2` — `chore: ignore backup files and user-uploaded media directories`
 
-## 2. Architecture & Accounting Invariants (Must Preserve)
-1. **Base Currency & Dual-Amount Ledger:**
-   - Ledger base currency is `AED` (`1.00000000` rate). Foreign-currency postings store both `amount` (base currency) and `transaction_amount` / `currency` / `exchange_rate` on `JournalLine` and source documents.
-   - Standard realized FX account is resolved via `control(ledger, "FX-REALIZED", "expense")` / `_fx_realized_account`.
-2. **IAS 21 Multi-Currency Compliance (`v2.15.0` – `v2.19.2`):**
-   - **Period-End Unrealized FX Revaluation (`IAS 21.23(a)` — `v2.17.0` & `v2.17.1`):** Implemented in `erp-backbone/modules/accounting/revaluation.py` (`FxRevaluationRun`, `FxRevaluationLine`, migration `0018_fx_revaluation_payroll_expenses`). Revalues open monetary `AR`, `AP`, `FC Bank Accounts`, `PayrollRun` (`PAY-NET`), and `ExpenseClaim` (`EMP-PAY`) at closing spot rate with optional next-period Day-1 auto-reversal.
-   - **Multi-Currency Bank Reconciliation (`v2.18.0`):** `bank_reconciliation` (`0003_bank_fx_reconciliation`), native zero-dependency OFX 1.x SGML & OFX 2.x XML parser (`ofx_parser.py` supporting `UTF-8`, `CP1256`, `ISO-8859-1`), `1:1` and `1:N` `auto_suggest` matching, and `realized_fx` settlement adjustments.
-   - **IAS 21.16 & IFRIC 22 Non-Monetary Prepayments, Refunds & Netting (`v2.19.0` – `v2.19.2`):**
-     - Customer prepayments (`Document.kind = "prepayment"` / `"prepay_apply"`) and Supplier prepayments (`SupplierPrepayment`, `SupplierPrepaymentApplication`, `SupplierPrepaymentRefund` across migrations `0019`–`0021`) are recorded at historical exchange rates using `AR-PREPAY` and `AP-PREPAY`.
-     - Excluded from period-end FX revaluation and applied to open invoices at the historical prepayment rate (`FC == 0` ⇔ `AED == 0` zero-orphan invariant).
-     - Supplier prepayment refunds (`POST /api/ap/prepayments/<int:pk>/refund`) support partial/full refunds into any active cash/bank asset account (`bank_account_id`) and automatically post realized FX gain/loss (`FX-REALIZED`) between the historical deposit rate and refund spot rate.
-     - Unused prepayments can be voided via `POST /api/ap/prepayments/<int:pk>/reverse` or edited via `PATCH /api/ap/prepayments/<int:pk>`.
-3. **Concurrency, Idempotency & Validation Patterns:**
-   - All mutating endpoints wrap database writes in `once(request, key, payload, commit)` and `transaction.atomic()`.
-   - Any `select_for_update()` call must execute inside `transaction.atomic()`.
-   - Every `t('...')` key must exist across all 9 JSON files in `erp-backbone/frontend/src/locales/` (plus `en.json` and `ar.json`).
+---
 
-## 3. Recent Completed Milestones (`v2.19.2`)
-- **Backend (`accounting`):** `SupplierPrepaymentRefund` (`0021_supplierprepaymentrefund`), `POST /api/ap/prepayments/<int:pk>/refund` with partial/full amount support, `bank_account_id` selection, and IAS 21 `FX-REALIZED` calculation; `PATCH /api/ap/prepayments/<int:pk>` and `POST /api/ap/prepayments/<int:pk>/reverse` (`0020_supplierprepayment_po_and_reversal`); zero-orphan `remaining_amount` clamping.
-- **Frontend & i18n:** `PayablesPage.vue` refund workflow with bank/cash account selector, explicit validation messages in `errors.json`, **2075 synchronized keys** across 9 locales, verified `npm run build`.
+## 1. Current Architecture & Stack
+- **Backend:** Django (`erp-backbone/backbone`, modular apps under `erp-backbone/modules/*`).
+- **Frontend:** Vue 3 + TypeScript + Vite (`erp-backbone/frontend`).
+- **Official i18n System:**
+  - Engine: `erp-backbone/frontend/src/i18n.ts` (`t(key)`, `isRtl`, `locale`, `SUPPORTED_LOCALES`).
+  - Manifest: `erp-backbone/locales.json` (14 languages: `en`, `ar`, `fa`, `ur`, `fr`, `es`, `de`, `tr`, `hi`, `ja`, `zh-Hans`, `zh-Hant`, `pl`, `ru`).
+  - Dictionaries: `erp-backbone/frontend/src/locales/*.json` (all 14 files must maintain identical key sets).
+  - Build & Validation Pipeline: `cd erp-backbone/frontend && npm run build` (runs `npm run check:i18n && vue-tsc --noEmit && vite build`).
 
-## 4. Documentation & Key File Map
-- `AI_HANDOFF.md` & `erp-backbone/AI_HANDOFF.md`
-- `erp-backbone/CHANGELOG.md`
-- `erp-backbone/docs/ACCOUNT_CODES.md`
-- `erp-backbone/docs/CREDIT_NOTES_FX_AUDIT.md`
+---
+
+## 2. Completed Work (Up to Current Commit)
+
+### A. Internal Messaging Module (`erp-backbone/modules/internal_messaging/`)
+- **Backend (`views.py`, `urls.py`, `manifest.json`):**
+  - Direct multi-recipient messaging (`@user` multi-select) and group messaging (`@group` multi-select).
+  - Priority levels (`normal`, `important`, `urgent`), read receipts (`Read by`), message editing/deletion, fuzzy search, pagination, and bulk actions (mark read/unread, delete selected).
+  - Permission-protected private attachments served via authenticated endpoint (`ProtectedAttachmentImage.vue` + backend file view) rather than unauthenticated public URLs.
+  - Multi-user `@mention` parsing and in-app notifications.
+- **Frontend UI (`ui/ModulePage.vue`):**
+  - Migrated completely from hardcoded `isAr ? ... : ...` ternaries to official `t(key)` and `isRtl`.
+  - Full-width compose experience with recipient/group fuzzy search chips, attachment size notice, and pre-send confirmation modal.
+  - Dynamic RTL/LTR layout switching (`:dir="isRtl ? 'rtl' : 'ltr'"`) supporting Arabic, Persian (`fa`), Urdu (`ur`), and all 11 LTR locales.
+
+### B. Rich Text Editor (`erp-backbone/frontend/src/RichTextEditor.vue`)
+- Fixed caret-position emoji insertion so emojis insert accurately at the active text cursor/selection inside the `contenteditable` editor.
+- Migrated all toolbar labels, emoji search placeholders, attachment upload states, preset names (`Simple`, `Medium`, `Large`, `Advanced`), and editor settings popovers to `t(key)` and reactive `isRtl` direction watching.
+
+### C. Full 14-Language Localization (`erp-backbone/frontend/src/locales/*.json`)
+- Added and synchronized 80 translation keys covering Internal Messaging and `RichTextEditor.vue` across all 14 locale files (`en`, `ar`, `fa`, `ur`, `fr`, `es`, `de`, `tr`, `hi`, `ja`, `zh-Hans`, `zh-Hant`, `pl`, `ru`).
+- Verified against `frontend/scripts/check-i18n.mjs`, `vue-tsc --noEmit`, and `vite build`.
+
+### D. Repository Hygiene & Git Sync
+- Updated `.gitignore` to exclude backup artifacts (`*.bak`, `*.bak[0-9]*`) and runtime user-uploaded media directories (`erp-backbone/media/`, `erp-backbone/private_internal_messaging/`).
+- Removed previously tracked `.bak` and runtime media files from Git index (`git rm --cached`) while preserving local working files.
+- Pushed clean commits to `origin/master`.
+
+---
+
+## 3. Active Modules & Workspace Status
+- `erp-backbone/modules/internal_messaging/` — Complete, 14-language i18n verified, pushed.
+- `erp-backbone/modules/planner/` — Backend models/migrations/sync/tests & Vue UI (`PlannerPage.vue` / `ui/ModulePage.vue`) committed.
+- `erp-backbone/modules/work_groups/` — Backend & Vue UI (`ui/ModulePage.vue`) committed.
+- `erp-backbone/modules/projects/` — Updated views & `ProjectsPage.vue` committed.
+
+---
+
+## 4. Rules & Next-Agent Guidelines
+1. **Never use hardcoded language ternaries (`isAr ? ... : ...`)** in Vue components; always import `t` and `isRtl` from `frontend/src/i18n.ts`.
+2. **Keep all 14 locale JSON files in sync:** Any new key added to `en.json` must be added to all 13 other files in `frontend/src/locales/` before running `npm run build` (`check-i18n.mjs` enforces strict key parity).
+3. **Always run `cd erp-backbone/frontend && npm run build`** after frontend or locale changes so `dist/` and type checks stay green.
+4. **Do not commit `.bak` files or runtime media folders** (`erp-backbone/media/`, `erp-backbone/private_internal_messaging/`).
