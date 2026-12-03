@@ -15,3 +15,9 @@
 *.sql.gz
 *.dump
 backups/
+
+# Backup & runtime user media files
+*.bak
+*.bak[0-9]*
+erp-backbone/media/
+erp-backbone/private_internal_messaging/
