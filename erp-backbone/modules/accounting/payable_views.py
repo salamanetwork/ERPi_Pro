@@ -650,16 +650,40 @@ def aging(request):
             "currency_totals": {key: str(value) for key, value in currency_totals.items()}}
 
 
-def serialize_prepayment(row):
+def _prepayment_balances(row, *, exclude_invoice_ids=None):
     from django.db.models import Sum
     applied_tx = row.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
     applied_base = row.applications.aggregate(v=Sum("amount"))["v"] or ZERO
     refunded_tx = row.refunds.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
     refunded_base = row.refunds.aggregate(v=Sum("amount"))["v"] or ZERO
+    res_qs = row.rate_allocations.filter(status=SupplierPrepaymentAllocation.Status.RESERVED)
+    if exclude_invoice_ids:
+        res_qs = res_qs.exclude(invoice_id__in=list(exclude_invoice_ids))
+    reserved_tx = res_qs.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
+    reserved_base = res_qs.aggregate(v=Sum("base_amount"))["v"] or ZERO
     is_reversed = bool(row.reversed_entry_id)
-    rem_tx = ZERO if is_reversed else (row.transaction_amount - applied_tx - refunded_tx)
-    rem_base = ZERO if (is_reversed or rem_tx <= ZERO) else (row.amount - applied_base - refunded_base)
-    status_val = "reversed" if is_reversed else ("applied" if rem_tx <= ZERO else "open")
+    rem_tx = ZERO if is_reversed else max(ZERO, row.transaction_amount - applied_tx - refunded_tx)
+    rem_base = ZERO if (is_reversed or rem_tx <= ZERO) else max(ZERO, row.amount - applied_base - refunded_base)
+    avail_tx = ZERO if is_reversed else max(ZERO, row.transaction_amount - applied_tx - refunded_tx - reserved_tx)
+    avail_base = ZERO if (is_reversed or avail_tx <= ZERO) else max(ZERO, row.amount - applied_base - refunded_base - reserved_base)
+    return {
+        "is_reversed": is_reversed,
+        "applied_tx": applied_tx,
+        "applied_base": applied_base,
+        "refunded_tx": refunded_tx,
+        "refunded_base": refunded_base,
+        "reserved_tx": reserved_tx,
+        "reserved_base": reserved_base,
+        "rem_tx": rem_tx,
+        "rem_base": rem_base,
+        "avail_tx": avail_tx,
+        "avail_base": avail_base,
+    }
+
+
+def serialize_prepayment(row):
+    bal = _prepayment_balances(row)
+    status_val = "reversed" if bal["is_reversed"] else ("applied" if bal["rem_tx"] <= ZERO else "open")
     return {
         "id": row.pk,
         "number": row.document_number,
@@ -675,12 +699,16 @@ def serialize_prepayment(row):
         "exchange_rate": str(row.exchange_rate),
         "transaction_amount": str(row.transaction_amount),
         "amount": str(row.amount),
-        "applied_transaction_amount": str(applied_tx),
-        "applied_amount": str(applied_base),
-        "refunded_transaction_amount": str(refunded_tx),
-        "refunded_amount": str(refunded_base),
-        "remaining_transaction_amount": str(rem_tx),
-        "remaining_amount": str(rem_base),
+        "applied_transaction_amount": str(bal["applied_tx"]),
+        "applied_amount": str(bal["applied_base"]),
+        "refunded_transaction_amount": str(bal["refunded_tx"]),
+        "refunded_amount": str(bal["refunded_base"]),
+        "reserved_transaction_amount": str(bal["reserved_tx"]),
+        "reserved_amount": str(bal["reserved_base"]),
+        "available_transaction_amount": str(bal["avail_tx"]),
+        "available_amount": str(bal["avail_base"]),
+        "remaining_transaction_amount": str(bal["rem_tx"]),
+        "remaining_amount": str(bal["rem_base"]),
         "posting_date": row.entry.date.isoformat() if row.entry_id else None,
         "entry_id": row.entry_id,
         "reversed_entry_id": row.reversed_entry_id,
@@ -708,11 +736,27 @@ def prepayments(request):
     user = request.user
     require_ap(user)
     if request.method == "GET":
-        from django.db.models import Q, Sum, Value, DecimalField
+        from django.db.models import Q, Sum, Value, DecimalField, Subquery, OuterRef
         from django.db.models.functions import Coalesce
+        dec_field = DecimalField(max_digits=26, decimal_places=2)
+        applied_sq = (
+            SupplierPrepaymentApplication.objects.filter(prepayment=OuterRef("pk"))
+            .values("prepayment")
+            .annotate(total=Sum("transaction_amount"))
+            .values("total")
+        )
+        refunded_sq = (
+            SupplierPrepaymentRefund.objects.filter(prepayment=OuterRef("pk"))
+            .values("prepayment")
+            .annotate(total=Sum("transaction_amount"))
+            .values("total")
+        )
         qs = visible(
             SupplierPrepayment.objects.select_related("supplier", "entry", "purchase_order").annotate(
-                settled_tx=(Coalesce(Sum("applications__transaction_amount"), Value(ZERO, output_field=DecimalField(max_digits=26, decimal_places=2))) + Coalesce(Sum("refunds__transaction_amount"), Value(ZERO, output_field=DecimalField(max_digits=26, decimal_places=2))))
+                settled_tx=(
+                    Coalesce(Subquery(applied_sq, output_field=dec_field), Value(ZERO, output_field=dec_field))
+                    + Coalesce(Subquery(refunded_sq, output_field=dec_field), Value(ZERO, output_field=dec_field))
+                )
             ).order_by("-id"),
             user,
             "ap.view",
@@ -949,14 +993,13 @@ def refund_prepayment(request, pk):
         if day < deposit.entry.date:
             raise Problem("ap_before_source", 409)
 
-        applied_tx = deposit.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-        applied_base = deposit.applications.aggregate(v=Sum("amount"))["v"] or ZERO
-        refunded_tx = deposit.refunds.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-        refunded_base = deposit.refunds.aggregate(v=Sum("amount"))["v"] or ZERO
-        rem_tx = deposit.transaction_amount - applied_tx - refunded_tx
-        rem_base = deposit.amount - applied_base - refunded_base
+        bal = _prepayment_balances(deposit)
+        rem_tx = bal["avail_tx"]
+        rem_base = bal["avail_base"]
 
-        if rem_tx <= ZERO or tx_refund > rem_tx:
+        if tx_refund > rem_tx:
+            if bal["reserved_tx"] > ZERO and tx_refund <= bal["rem_tx"]:
+                raise Problem("ap_prepayment_reserved_for_invoice", 409)
             raise Problem("ap_prepayment_insufficient", 409)
 
         if bank_id:
@@ -1061,15 +1104,8 @@ def apply_prepayment(request, pk):
         if day < deposit.entry.date:
             raise Problem("ap_before_source", 409)
         is_fx = deposit.currency != ledger.currency
-        applied_tx_so_far = deposit.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-        refunded_tx_so_far = deposit.refunds.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-        reserved_for_others_tx = (
-            deposit.rate_allocations.filter(status=SupplierPrepaymentAllocation.Status.RESERVED)
-            .exclude(invoice_id__in=list(amounts.keys()))
-            .aggregate(v=Sum("transaction_amount"))["v"]
-            or ZERO
-        )
-        rem_tx_deposit = deposit.transaction_amount - applied_tx_so_far - refunded_tx_so_far - reserved_for_others_tx
+        bal = _prepayment_balances(deposit, exclude_invoice_ids=list(amounts.keys()))
+        rem_tx_deposit = bal["avail_tx"]
         allocations = []
         total_tx = ZERO
         total_inv_base = ZERO
