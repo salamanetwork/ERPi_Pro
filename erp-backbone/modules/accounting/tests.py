@@ -2498,6 +2498,137 @@ class PrepaymentV2205AcceptanceTests(PurchaseOrderFixture, TestCase):
         self.assertEqual(_prepayment_balances(dep, exclude_invoice_ids=[inv_c.pk])["avail_tx"], Decimal("200.00"))
 
 
+    def test_partial_application_different_rates_then_full_refund_clears_ap_prepay(self):
+        """
+        v2.20.7 Acceptance Scenario (367 vs 370 AED):
+        1. Prepayment: 1,000.00 USD @ 3.67 -> 3,670.00 AED in AP-PREPAY.
+        2. Supplier Invoice: 100.00 USD @ 3.70 -> 370.00 AED in AP-CONTROL.
+        3. Apply 100.00 USD:
+           - AP-CONTROL debited 370.00 AED (SupplierPrepaymentApplication.amount = 370.00)
+           - AP-PREPAY credited 367.00 AED (SupplierPrepaymentApplication.prepayment_carrying_amount = 367.00)
+           - FX-REALIZED credited 3.00 AED
+           - Remaining prepayment balance must be 900.00 USD / 3,303.00 AED (NOT 3,300.00 AED).
+        4. Refund full remaining 900.00 USD @ 3.70:
+           - Bank debited 3,330.00 AED, AP-PREPAY credited 3,303.00 AED, FX-REALIZED credited 27.00 AED
+           - Prepayment remaining_transaction_amount == 0.00, remaining_amount == 0.00
+           - AP-PREPAY GL balance for this supplier's prepayment entries == 0.00 AED.
+        """
+        from django.db.models import Sum
+        from accounting.models import (
+            Account, Currency, ExchangeRate, Ledger, Line, Period,
+            SupplierInvoice, SupplierPrepayment, SupplierPrepaymentApplication, SupplierPrepaymentRefund,
+        )
+        from accounting.payable_views import serialize_prepayment
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        site = self.east
+        user = self.admin
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        day = date(2026, 12, 15)
+        p_dec = Period.objects.get(pk=self.next_period)
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=day, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.70000000")},
+        )
+        supplier = Supplier.objects.create(code="SUP-CARRY-2207", name="Carrying Parity Supplier")
+        PRModel = PurchaseOrder._meta.get_field("source_pr").related_model
+        pr = getattr(self, "pr", None) or PRModel.objects.first() or PRModel.objects.create(
+            number="PR-CARRY-2207", site=site, requested_by=user.username, status="approved", lines=[],
+        )
+        po = PurchaseOrder.objects.create(
+            number="PO-CARRY-2207", source_pr=pr, supplier=supplier, site=site, status="issued",
+            currency="USD", lines=[], total=Decimal("1000.00"),
+            snapshot={"supplier": supplier.name, "currency": "USD", "exchange_rate": "3.70000000"},
+        )
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        ap_acct = Account.objects.filter(ledger=ledger, code="AP-CONTROL").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+        exp_acct, _ = Account.objects.get_or_create(
+            ledger=ledger, code="5100",
+            defaults={"name": "Operating Expense", "kind": "expense", "control": False, "active": True},
+        )
+
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Advance 1000 USD @ 3.67", "ap_prepay",
+            [(prepay_acct, Decimal("3670.00"), site.pk, None, Decimal("1000.00")),
+             (bank_acct, Decimal("-3670.00"), site.pk, None, Decimal("-1000.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po,
+            reference="ADV-CARRY-1000", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("1000.00"), amount=Decimal("3670.00"), entry=prep_entry,
+        )
+
+        inv_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Invoice 100 USD @ 3.70", "ap_invoice",
+            [(exp_acct, Decimal("370.00"), site.pk, None, Decimal("100.00")),
+             (ap_acct, Decimal("-370.00"), site.pk, None, Decimal("-100.00"))],
+            currency="USD", exchange_rate=Decimal("3.70000000"),
+        )
+        inv = SupplierInvoice.objects.create(
+            supplier_number="INV-CARRY-100", supplier_number_key="INV-CARRY-100", draft_lines=[],
+            created_by=user, supplier=supplier, site=site, order=po,
+            currency="USD", exchange_rate=Decimal("3.70000000"),
+            invoice_date=day, due_date=day, status="posted",
+            transaction_total=Decimal("100.00"), total=Decimal("370.00"), declared_total=Decimal("100.00"),
+            entry=inv_entry,
+        )
+
+        # Step 1: Apply 100 USD (367 AED from prepayment vs 370 AED from invoice liability)
+        r_apply = self.post(
+            f"/api/ap/prepayments/{dep.pk}/apply",
+            {
+                "posting_date": day.isoformat(),
+                "allocations": [{"invoice_id": inv.pk, "amount": "100.00"}],
+            },
+            HTTP_IDEMPOTENCY_KEY=uuid4().hex,
+        )
+        self.assertEqual(r_apply.status_code, 201, r_apply.content)
+
+        app_obj = SupplierPrepaymentApplication.objects.get(prepayment=dep, invoice=inv)
+        self.assertEqual(app_obj.amount, Decimal("370.00"))
+        self.assertEqual(app_obj.prepayment_carrying_amount, Decimal("367.00"))
+
+        ser_after_apply = serialize_prepayment(dep)
+        self.assertEqual(ser_after_apply["applied_amount"], "367.00")
+        self.assertEqual(ser_after_apply["remaining_transaction_amount"], "900.00")
+        self.assertEqual(ser_after_apply["remaining_amount"], "3303.00")
+
+        # Step 2: Refund full remaining 900 USD @ 3.70 -> Bank 3,330.00 AED, Carrying 3,303.00 AED
+        r_ref = self.post(
+            f"/api/ap/prepayments/{dep.pk}/refund",
+            {
+                "posting_date": day.isoformat(),
+                "reference": "REF-CARRY-900",
+                "amount": "900.00",
+                "exchange_rate": "3.70000000",
+            },
+            HTTP_IDEMPOTENCY_KEY=uuid4().hex,
+        )
+        self.assertEqual(r_ref.status_code, 201, r_ref.content)
+        body_ref = r_ref.json()
+        self.assertEqual(body_ref["remaining_transaction_amount"], "0.00")
+        self.assertEqual(body_ref["remaining_amount"], "0.00")
+
+        ref_obj = SupplierPrepaymentRefund.objects.get(reference="REF-CARRY-900")
+        self.assertEqual(ref_obj.amount, Decimal("3330.00"))
+        self.assertEqual(ref_obj.prepayment_carrying_amount, Decimal("3303.00"))
+
+        entry_ids = [dep.entry_id, app_obj.entry_id, ref_obj.entry_id]
+        gl_ap_prepay = (
+            Line.objects.filter(entry_id__in=entry_ids, account=prepay_acct)
+            .aggregate(v=Sum("amount"))["v"]
+            or Decimal("0.00")
+        )
+        self.assertEqual(gl_ap_prepay, Decimal("0.00"))
+
+
 class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
     def setUp(self):
         super().setUp()
@@ -2663,3 +2794,111 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         # 3) Unknown site raises CommandError
         with self.assertRaises(CommandError):
             call_command("audit_prepayment_allocations", "--site", "NON-EXISTENT-SITE")
+        # 4) Empty --site or --site-name is rejected instead of silently expanding to all sites
+        with self.assertRaises(CommandError):
+            call_command("audit_prepayment_allocations", "--site", "")
+        with self.assertRaises(CommandError):
+            call_command("audit_prepayment_allocations", "--site-name", "   ")
+
+        # 5) Cross-site --repair without --all-sites is rejected; --repair --all-sites succeeds
+        _, alloc_east_3 = _make_stale_prepay(site_east, "EAST-3")
+        _, alloc_west_2 = _make_stale_prepay(site_west, "WEST-2")
+        with self.assertRaises(CommandError):
+            call_command("audit_prepayment_allocations", "--repair", "--domain", "ap")
+
+        out_all = StringIO()
+        call_command(
+            "audit_prepayment_allocations",
+            "--repair",
+            "--all-sites",
+            "--domain",
+            "ap",
+            "--json",
+            stdout=out_all,
+        )
+        alloc_east_3.refresh_from_db()
+        alloc_west_2.refresh_from_db()
+        self.assertEqual(alloc_east_3.status, SupplierPrepaymentAllocation.Status.APPLIED)
+        self.assertEqual(alloc_west_2.status, SupplierPrepaymentAllocation.Status.APPLIED)
+
+        # 6) --site-name and --site-id work explicitly and mutually exclusively
+        with self.assertRaises(CommandError):
+            call_command(
+                "audit_prepayment_allocations",
+                "--site-id",
+                str(site_east.pk),
+                "--site-name",
+                site_west.name,
+            )
+
+    def test_audit_orphan_fx_three_way_prepayment_reconciliation(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from accounting.models import (
+            Account, Currency, Ledger, Period,
+            SupplierInvoice, SupplierPrepayment, SupplierPrepaymentApplication,
+        )
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        p_dec = Period.objects.get(pk=self.next_period)
+        day = date(2026, 12, 18)
+        user = self.admin
+        site = self.east
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        supplier = Supplier.objects.create(code="SUP-3WAY-2207", name="Three-Way Audit Supplier")
+        PRModel = PurchaseOrder._meta.get_field("source_pr").related_model
+        pr = getattr(self, "pr", None) or PRModel.objects.first() or PRModel.objects.create(
+            number="PR-3WAY-2207", site=site, requested_by=user.username, status="approved", lines=[],
+        )
+        po = PurchaseOrder.objects.create(
+            number="PO-3WAY-2207", source_pr=pr, supplier=supplier, site=site, status="issued",
+            currency="USD", lines=[], total=Decimal("100.00"), snapshot={"currency": "USD", "supplier": supplier.name},
+        )
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        ap_acct = Account.objects.filter(ledger=ledger, code="AP-CONTROL").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+
+        # Prepayment 100 USD @ 3.67 = 367 AED, applied to 100 USD @ 3.70 = 370 AED,
+        # but carrying amount on application erroneously recorded as 370 AED (3 AED three-way drift).
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Advance 100 USD 3-way", "ap_prepay",
+            [(prepay_acct, Decimal("367.00"), site.pk, None, Decimal("100.00")),
+             (bank_acct, Decimal("-367.00"), site.pk, None, Decimal("-100.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po,
+            reference="ADV-3WAY-100", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("100.00"), amount=Decimal("367.00"), entry=prep_entry,
+        )
+        inv = SupplierInvoice.objects.create(
+            supplier_number="INV-3WAY-100", supplier_number_key="INV-3WAY-100", draft_lines=[],
+            created_by=user, supplier=supplier, site=site, order=po,
+            currency="USD", exchange_rate=Decimal("3.70000000"),
+            invoice_date=day, due_date=day, status="posted",
+            transaction_total=Decimal("100.00"), total=Decimal("370.00"), declared_total=Decimal("100.00"),
+        )
+        fx_acct = Account.objects.filter(ledger=ledger, code="FX-REALIZED").first()
+        app_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Apply 100 USD 3-way", "ap_prepay_apply",
+            [(ap_acct, Decimal("370.00"), site.pk, None, Decimal("100.00")),
+             (prepay_acct, Decimal("-367.00"), site.pk, None, Decimal("-100.00")),
+             (fx_acct, Decimal("-3.00"), site.pk, None, Decimal("0.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        SupplierPrepaymentApplication.objects.create(
+            prepayment=dep, invoice=inv,
+            transaction_amount=Decimal("100.00"), amount=Decimal("370.00"),
+            prepayment_carrying_amount=Decimal("370.00"),  # intentional 3 AED drift vs GL 367.00
+            entry=app_entry,
+        )
+
+        out = StringIO()
+        with self.assertRaises(CommandError):
+            call_command("audit_orphan_fx", "--fail-on-orphan", "--json", stdout=out)
+

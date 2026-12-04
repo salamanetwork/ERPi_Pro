@@ -155,14 +155,66 @@ class Command(BaseCommand):
                 ref_qs = ref_qs.filter(entry__date__lte=as_of)
 
             app_tx = app_qs.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-            app_base = sum((convert_to_base(a.transaction_amount, dep.exchange_rate) for a in app_qs), ZERO)
+            app_carrying_base = sum(
+                (
+                    (a.prepayment_carrying_amount if a.prepayment_carrying_amount else convert_to_base(a.transaction_amount, dep.exchange_rate))
+                    for a in app_qs
+                ),
+                ZERO,
+            )
             ref_tx = ref_qs.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-            ref_base = sum((convert_to_base(r.transaction_amount, dep.exchange_rate) for r in ref_qs), ZERO)
+            ref_carrying_base = sum(
+                (
+                    (r.prepayment_carrying_amount if r.prepayment_carrying_amount else convert_to_base(r.transaction_amount, dep.exchange_rate))
+                    for r in ref_qs
+                ),
+                ZERO,
+            )
+
+            # Three-way reconciliation:
+            # 1) Sub-ledger carrying balance: dep.amount - app_carrying_base - ref_carrying_base
+            # 2) GL AP-PREPAY net balance across dep.entry + application entries + refund entries
+            # 3) Settlement / refund counterpart parity: carrying + realized_fx == invoice/bank base
+            related_entry_ids = {dep.entry_id}
+            related_entry_ids.update(app_qs.values_list("entry_id", flat=True))
+            related_entry_ids.update(ref_qs.values_list("entry_id", flat=True))
+            gl_prepay_net = (
+                Line.objects.filter(entry_id__in=related_entry_ids, account__code="AP-PREPAY")
+                .aggregate(v=Sum("amount"))["v"]
+                or ZERO
+            ).quantize(base_q)
 
             open_tx = (dep.transaction_amount - app_tx - ref_tx).quantize(tx_q)
-            open_base = (dep.amount - app_base - ref_base).quantize(base_q)
+            open_base = (dep.amount - app_carrying_base - ref_carrying_base).quantize(base_q)
+            three_way_gl_drift = (gl_prepay_net - open_base).quantize(base_q)
 
-            if (open_tx == ZERO and open_base != ZERO) or (open_tx != ZERO and open_base == ZERO):
+            # Check counterpart FX parity on applications and refunds
+            counterpart_drift = ZERO
+            for a in app_qs:
+                c_amt = a.prepayment_carrying_amount if a.prepayment_carrying_amount else convert_to_base(a.transaction_amount, dep.exchange_rate)
+                fx_posted = (
+                    Line.objects.filter(entry_id=a.entry_id, account__code="FX-REALIZED")
+                    .aggregate(v=Sum("amount"))["v"]
+                    or ZERO
+                )
+                expected_fx = (c_amt - a.amount).quantize(base_q)
+                if fx_posted.quantize(base_q) != expected_fx:
+                    counterpart_drift += (fx_posted - expected_fx).quantize(base_q)
+
+            for r in ref_qs:
+                c_amt = r.prepayment_carrying_amount if r.prepayment_carrying_amount else convert_to_base(r.transaction_amount, dep.exchange_rate)
+                fx_posted = (
+                    Line.objects.filter(entry_id=r.entry_id, account__code="FX-REALIZED")
+                    .aggregate(v=Sum("amount"))["v"]
+                    or ZERO
+                )
+                expected_fx = (c_amt - r.amount).quantize(base_q)
+                if fx_posted.quantize(base_q) != expected_fx:
+                    counterpart_drift += (fx_posted - expected_fx).quantize(base_q)
+
+            has_orphan = (open_tx == ZERO and open_base != ZERO) or (open_tx != ZERO and open_base == ZERO)
+            has_three_way_drift = (three_way_gl_drift != ZERO) or (counterpart_drift != ZERO)
+            if has_orphan or has_three_way_drift:
                 orphans.append(
                     {
                         "module": "AP",
@@ -177,6 +229,9 @@ class Command(BaseCommand):
                         "base_currency": ledger_curr,
                         "open_transaction_amount": str(open_tx),
                         "open_base_amount": str(open_base),
+                        "gl_ap_prepay_balance": str(gl_prepay_net),
+                        "three_way_gl_drift": str(three_way_gl_drift),
+                        "counterpart_fx_drift": str(counterpart_drift),
                     }
                 )
         return orphans

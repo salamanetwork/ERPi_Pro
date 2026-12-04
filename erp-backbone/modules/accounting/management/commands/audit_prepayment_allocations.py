@@ -13,10 +13,27 @@ class Command(BaseCommand):
             help="Safely repair historical discrepancies where no subsequent cash refund exists.",
         )
         parser.add_argument(
+            "--site-id",
+            type=int,
+            default=None,
+            help="Filter audit/repair to a single Site by numeric ID.",
+        )
+        parser.add_argument(
+            "--site-name",
+            type=str,
+            default=None,
+            help="Filter audit/repair to a single Site by exact case-insensitive name.",
+        )
+        parser.add_argument(
             "--site",
             type=str,
             default=None,
-            help="Filter audit/repair to a single Site (by numeric ID or exact name).",
+            help="Deprecated alias for --site-id / --site-name (rejects empty values).",
+        )
+        parser.add_argument(
+            "--all-sites",
+            action="store_true",
+            help="Explicitly authorize cross-site execution when running --repair without a site filter.",
         )
         parser.add_argument(
             "--domain",
@@ -44,6 +61,10 @@ class Command(BaseCommand):
             report = audit_and_repair_prepayments(
                 repair=repair,
                 site=options["site"],
+                site_id=options["site_id"],
+                site_name=options["site_name"],
+                all_sites=bool(options["all_sites"]),
+                require_explicit_scope=True,
                 domain=options["domain"],
                 batch_size=options["batch_size"],
             )

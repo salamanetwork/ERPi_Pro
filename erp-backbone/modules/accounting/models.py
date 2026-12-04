@@ -489,6 +489,7 @@ class SupplierPrepaymentApplication(models.Model):
     invoice = models.ForeignKey(SupplierInvoice, on_delete=models.PROTECT, related_name="prepayment_applications")
     transaction_amount = models.DecimalField(max_digits=26, decimal_places=2, default=0)
     amount = models.DecimalField(max_digits=26, decimal_places=2)
+    prepayment_carrying_amount = models.DecimalField(max_digits=26, decimal_places=2, default=0)
     entry = models.ForeignKey(Entry, on_delete=models.PROTECT, related_name="supplier_prepayment_applications")
 
 

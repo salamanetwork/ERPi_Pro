@@ -13,14 +13,51 @@ def _chunked(seq, size: int):
         yield seq[i : i + step]
 
 
-def _resolve_site_filter(registry, site):
-    if site is None or str(site).strip() == "":
-        return None
+def _resolve_site_filter(registry, *, site=None, site_id=None, site_name=None):
     Site = registry.get_model("backbone", "Site")
-    raw = str(site).strip()
-    if raw.isdigit():
-        return Site.objects.filter(Q(id=int(raw)) | Q(name__iexact=raw)).values_list("id", flat=True).first()
-    return Site.objects.filter(name__iexact=raw).values_list("id", flat=True).first()
+    provided = [
+        name
+        for name, val in (("site", site), ("site_id", site_id), ("site_name", site_name))
+        if val is not None
+    ]
+    if len(provided) > 1:
+        raise ValueError("Specify only one of site, site_id, or site_name.")
+
+    if site_id is not None:
+        if isinstance(site_id, bool):
+            raise ValueError("Invalid site_id.")
+        raw_id = str(site_id).strip()
+        if not raw_id or not raw_id.isdigit():
+            raise ValueError(f"Invalid site_id '{site_id}'. Expected a positive integer.")
+        resolved = Site.objects.filter(id=int(raw_id)).values_list("id", flat=True).first()
+        if resolved is None:
+            raise ValueError(f"Site with id={raw_id} not found.")
+        return resolved
+
+    if site_name is not None:
+        raw_name = str(site_name).strip()
+        if not raw_name:
+            raise ValueError("site_name cannot be empty or whitespace.")
+        matches = list(Site.objects.filter(name__iexact=raw_name).values_list("id", flat=True)[:2])
+        if not matches:
+            raise ValueError(f"Site with name '{raw_name}' not found.")
+        if len(matches) > 1:
+            raise ValueError(f"Ambiguous site_name '{raw_name}'; use --site-id instead.")
+        return matches[0]
+
+    if site is not None:
+        raw = str(site).strip()
+        if not raw:
+            raise ValueError("site filter cannot be empty or whitespace.")
+        if raw.isdigit():
+            resolved = Site.objects.filter(id=int(raw)).values_list("id", flat=True).first()
+        else:
+            resolved = Site.objects.filter(name__iexact=raw).values_list("id", flat=True).first()
+        if resolved is None:
+            raise ValueError(f"Site '{raw}' not found.")
+        return resolved
+
+    return None
 
 
 def _reconcile_ap(registry, *, repair: bool, report: dict, site_id=None, batch_size: int = DEFAULT_BATCH_SIZE):
@@ -298,6 +335,10 @@ def audit_and_repair_prepayments(
     repair=False,
     apps_registry=None,
     site=None,
+    site_id=None,
+    site_name=None,
+    all_sites: bool = False,
+    require_explicit_scope: bool = False,
     domain: str = "all",
     batch_size: int = DEFAULT_BATCH_SIZE,
 ):
@@ -313,25 +354,29 @@ def audit_and_repair_prepayments(
     if normalized_domain not in ("all", "ap", "ar"):
         raise ValueError(f"Unsupported domain '{domain}'. Expected one of: all, ap, ar.")
 
-    site_id = None
-    if site is not None and str(site).strip() != "":
-        site_id = _resolve_site_filter(registry, site)
-        if site_id is None:
-            raise ValueError(f"Site '{site}' not found.")
+    resolved_site_id = _resolve_site_filter(
+        registry, site=site, site_id=site_id, site_name=site_name
+    )
+    if all_sites and resolved_site_id is not None:
+        raise ValueError("Cannot combine --all-sites with a specific site filter.")
+    if require_explicit_scope and repair and resolved_site_id is None and not all_sites:
+        raise ValueError(
+            "Refusing cross-site --repair without explicit scope: specify --site-id, --site-name, or pass --all-sites."
+        )
 
     report = {
         "ap": {"checked": 0, "discrepancies": [], "repaired": 0, "manual_review": []},
         "ar": {"checked": 0, "discrepancies": [], "repaired": 0, "manual_review": []},
         "meta": {
-            "site_id": site_id,
+            "site_id": resolved_site_id,
             "domain": normalized_domain,
             "batch_size": max(1, int(batch_size)),
         },
     }
 
     if normalized_domain in ("all", "ap"):
-        _reconcile_ap(registry, repair=bool(repair), report=report, site_id=site_id, batch_size=batch_size)
+        _reconcile_ap(registry, repair=bool(repair), report=report, site_id=resolved_site_id, batch_size=batch_size)
     if normalized_domain in ("all", "ar"):
-        _reconcile_ar(registry, repair=bool(repair), report=report, site_id=site_id, batch_size=batch_size)
+        _reconcile_ar(registry, repair=bool(repair), report=report, site_id=resolved_site_id, batch_size=batch_size)
 
     return report

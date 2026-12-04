@@ -1,5 +1,15 @@
 # Changelog
 
+## [v2.20.7] - 2026-12-04
+
+### Fixed
+- **Prepayment Carrying Amount Isolation (`accounting`):** Added `prepayment_carrying_amount` on `SupplierPrepaymentApplication` (`0026_supplierprepaymentapplication_carrying_amount`) with proportional multi-invoice backfill so remaining `AP-PREPAY` carrying balances debit actual prepayment outflows rather than invoice liability base amounts across differing FX rates (resolving the 367 vs 370 AED partial-application + full-refund drift).
+- **Strict Multi-Site Scoping in Prepayment Audit CLI (`accounting`):** Separated `--site-id` and `--site-name` in `prepayment_audit.py` and `audit_prepayment_allocations`, rejected empty/whitespace site filters, and required explicit `--all-sites` authorization before cross-site `--repair` execution.
+
+### Added
+- **Three-Way Orphan FX Reconciliation (`audit_orphan_fx`):** Upgraded `audit_orphan_fx` to cross-verify GL `AP-PREPAY` net balances, sub-ledger prepayment carrying balances, and application/refund counterpart FX parity (`three_way_gl_drift`, `counterpart_fx_drift`).
+- **Acceptance & Regression Coverage (`accounting`):** Added `test_partial_application_different_rates_then_full_refund_clears_ap_prepay`, `test_audit_orphan_fx_three_way_prepayment_reconciliation`, and strict site-scoping CLI tests.
+
 ## [v2.19.2] - 2026-12-02
 
 ### Added

@@ -670,7 +670,7 @@ def _prepayment_balances(row, *, exclude_invoice_ids=None):
         reserved_base = (row.ann_reserved_base or ZERO) if is_fx_row else reserved_tx
     else:
         applied_tx = row.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-        applied_base = row.applications.aggregate(v=Sum("amount"))["v"] or ZERO
+        applied_base = row.applications.aggregate(v=Sum("prepayment_carrying_amount"))["v"] or ZERO
         refunded_tx = row.refunds.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
         refunded_base = row.refunds.aggregate(v=Sum("prepayment_carrying_amount"))["v"] or ZERO
         res_qs = row.rate_allocations.filter(status=SupplierPrepaymentAllocation.Status.RESERVED)
@@ -779,7 +779,7 @@ def prepayments(request):
         applied_base_sq = (
             SupplierPrepaymentApplication.objects.filter(prepayment=OuterRef("pk"))
             .values("prepayment")
-            .annotate(total=Sum("amount"))
+            .annotate(total=Sum("prepayment_carrying_amount"))
             .values("total")
         )
         refunded_tx_sq = (
@@ -1215,7 +1215,7 @@ def apply_prepayment(request, pk):
                 inv_base_alloc = dep_base_alloc
             else:
                 inv_base_alloc = (base_rem * tx_alloc / tx_rem).quantize(Decimal("0.01"))
-            allocations.append((row, tx_alloc, inv_base_alloc))
+            allocations.append((row, tx_alloc, inv_base_alloc, dep_base_alloc))
             total_tx += tx_alloc
             total_inv_base += inv_base_alloc
             total_dep_base += dep_base_alloc
@@ -1240,12 +1240,13 @@ def apply_prepayment(request, pk):
             currency=deposit.currency,
             exchange_rate=deposit.exchange_rate,
         )
-        for row, tx_alloc, base_alloc in allocations:
+        for row, tx_alloc, base_alloc, dep_base_alloc in allocations:
             app_obj = SupplierPrepaymentApplication.objects.create(
                 prepayment=deposit,
                 invoice=row,
                 transaction_amount=tx_alloc,
                 amount=base_alloc,
+                prepayment_carrying_amount=dep_base_alloc,
                 entry=entry,
             )
             alloc_row = (
