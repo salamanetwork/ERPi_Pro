@@ -2141,5 +2141,8 @@
   "Simple": "簡潔",
   "Medium": "中等",
   "Large": "大型",
-  "Advanced": "進階"
+  "Advanced": "進階",
+  "Available to refund": "Available to refund",
+  "Reserved for open invoices": "Reserved for open invoices",
+  "This prepayment balance is reserved for an open invoice and cannot be refunded.": "This prepayment balance is reserved for an open invoice and cannot be refunded."
 }

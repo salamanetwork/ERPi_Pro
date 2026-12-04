@@ -502,6 +502,7 @@ class SupplierPrepaymentAllocation(models.Model):
         "purchasing.PurchaseOrder", null=True, blank=True, on_delete=models.PROTECT, related_name="prepayment_rate_allocations"
     )
     transaction_amount = models.DecimalField(max_digits=26, decimal_places=2)
+    consumed_transaction_amount = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
     exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
     base_amount = models.DecimalField(max_digits=26, decimal_places=2)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.RESERVED)
@@ -518,4 +519,15 @@ class SupplierPrepaymentAllocation(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["prepayment", "invoice"], name="ap_prepayment_invoice_rate_alloc_uniq"),
             models.CheckConstraint(condition=models.Q(transaction_amount__gt=0), name="ap_prepay_alloc_tx_positive"),
+            models.CheckConstraint(
+                condition=models.Q(consumed_transaction_amount__gte=0)
+                & models.Q(consumed_transaction_amount__lte=models.F("transaction_amount")),
+                name="ap_prepay_alloc_consumed_bounds",
+            ),
         ]
+
+    @property
+    def remaining_reserved_transaction_amount(self):
+        if self.status != self.Status.RESERVED:
+            return Decimal("0.00")
+        return max(Decimal("0.00"), self.transaction_amount - self.consumed_transaction_amount)

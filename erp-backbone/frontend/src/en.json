@@ -1954,5 +1954,8 @@
   "The refund or allocation amount exceeds the remaining unapplied prepayment balance.": "The refund or allocation amount exceeds the remaining unapplied prepayment balance.",
   "A refund with this reference already exists for this prepayment.": "A refund with this reference already exists for this prepayment.",
   "Amount must be greater than zero.": "Amount must be greater than zero.",
-  "No active bank or cash account is available for posting.": "No active bank or cash account is available for posting."
+  "No active bank or cash account is available for posting.": "No active bank or cash account is available for posting.",
+  "Available to refund": "Available to refund",
+  "Reserved for open invoices": "Reserved for open invoices",
+  "This prepayment balance is reserved for an open invoice and cannot be refunded.": "This prepayment balance is reserved for an open invoice and cannot be refunded."
 }

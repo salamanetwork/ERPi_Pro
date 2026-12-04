@@ -2141,5 +2141,8 @@
   "Simple": "Einfach",
   "Medium": "Mittel",
   "Large": "Groß",
-  "Advanced": "Erweitert"
+  "Advanced": "Erweitert",
+  "Available to refund": "Available to refund",
+  "Reserved for open invoices": "Reserved for open invoices",
+  "This prepayment balance is reserved for an open invoice and cannot be refunded.": "This prepayment balance is reserved for an open invoice and cannot be refunded."
 }
