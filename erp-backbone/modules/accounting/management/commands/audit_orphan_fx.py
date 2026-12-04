@@ -178,6 +178,15 @@ class Command(BaseCommand):
             related_entry_ids = {dep.entry_id}
             related_entry_ids.update(app_qs.values_list("entry_id", flat=True))
             related_entry_ids.update(ref_qs.values_list("entry_id", flat=True))
+            adj_qs = Entry.objects.filter(
+                ledger_id=dep.entry.ledger_id,
+                kind="fx_adjustment",
+                description__contains=dep.document_number,
+            )
+            if as_of is not None:
+                adj_qs = adj_qs.filter(date__lte=as_of)
+            adj_entry_ids = set(adj_qs.values_list("id", flat=True))
+            related_entry_ids.update(adj_entry_ids)
             gl_prepay_net = (
                 Line.objects.filter(entry_id__in=related_entry_ids, account__code="AP-PREPAY")
                 .aggregate(v=Sum("amount"))["v"]
@@ -204,7 +213,7 @@ class Command(BaseCommand):
             for r in ref_qs:
                 c_amt = r.prepayment_carrying_amount if r.prepayment_carrying_amount else convert_to_base(r.transaction_amount, dep.exchange_rate)
                 fx_posted = (
-                    Line.objects.filter(entry_id=r.entry_id, account__code="FX-REALIZED")
+                    Line.objects.filter(entry_id__in=({r.entry_id} | adj_entry_ids), account__code="FX-REALIZED")
                     .aggregate(v=Sum("amount"))["v"]
                     or ZERO
                 )
@@ -445,6 +454,7 @@ class Command(BaseCommand):
         review_warnings = []
         base_only_lines = (
             line_qs.exclude(account__code__in=FX_ADJUSTMENT_CODES)
+            .exclude(entry__kind="fx_adjustment")
             .filter(transaction_amount=ZERO)
             .exclude(amount=ZERO)
             .exclude(entry__currency__isnull=True)
