@@ -653,6 +653,8 @@ def aging(request):
 
 def _prepayment_balances(row, *, exclude_invoice_ids=None):
     from django.db.models import F, Sum
+    ledger_currency = row.ledger.currency if getattr(row, "ledger_id", None) else "AED"
+    is_fx_row = row.currency != ledger_currency
     use_annotations = (
         exclude_invoice_ids is None
         and hasattr(row, "ann_applied_tx")
@@ -660,6 +662,7 @@ def _prepayment_balances(row, *, exclude_invoice_ids=None):
         and hasattr(row, "ann_refunded_tx")
         and hasattr(row, "ann_refunded_base")
         and hasattr(row, "ann_reserved_tx")
+        and hasattr(row, "ann_reserved_base")
     )
     if use_annotations:
         applied_tx = row.ann_applied_tx or ZERO
@@ -667,7 +670,7 @@ def _prepayment_balances(row, *, exclude_invoice_ids=None):
         refunded_tx = row.ann_refunded_tx or ZERO
         refunded_base = row.ann_refunded_base or ZERO
         reserved_tx = row.ann_reserved_tx or ZERO
-        reserved_base = convert_to_base(reserved_tx, row.exchange_rate) if row.currency != "AED" else reserved_tx
+        reserved_base = (row.ann_reserved_base or ZERO) if is_fx_row else reserved_tx
     else:
         applied_tx = row.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
         applied_base = row.applications.aggregate(v=Sum("amount"))["v"] or ZERO
@@ -685,7 +688,9 @@ def _prepayment_balances(row, *, exclude_invoice_ids=None):
             if rem_res_tx <= ZERO:
                 continue
             reserved_tx += rem_res_tx
-            if alloc_consumed == ZERO:
+            if not is_fx_row:
+                reserved_base += rem_res_tx
+            elif alloc_consumed == ZERO:
                 reserved_base += alloc_base
             else:
                 reserved_base += convert_to_base(rem_res_tx, alloc_rate)
@@ -792,6 +797,9 @@ def prepayments(request):
             .annotate(total=Sum("amount"))
             .values("total")
         )
+        from django.db.models import Case, When
+        from django.db.models.functions import Round
+
         reserved_tx_sq = (
             SupplierPrepaymentAllocation.objects.filter(
                 prepayment=OuterRef("pk"),
@@ -801,6 +809,26 @@ def prepayments(request):
             .annotate(total=Sum(F("transaction_amount") - F("consumed_transaction_amount")))
             .values("total")
         )
+        reserved_base_sq = (
+            SupplierPrepaymentAllocation.objects.filter(
+                prepayment=OuterRef("pk"),
+                status=SupplierPrepaymentAllocation.Status.RESERVED,
+            )
+            .values("prepayment")
+            .annotate(
+                total=Sum(
+                    Case(
+                        When(consumed_transaction_amount=ZERO, then=F("base_amount")),
+                        default=Round(
+                            (F("transaction_amount") - F("consumed_transaction_amount")) * F("exchange_rate"),
+                            2,
+                        ),
+                        output_field=dec_field,
+                    )
+                )
+            )
+            .values("total")
+        )
         qs = visible(
             SupplierPrepayment.objects.select_related("supplier", "entry", "purchase_order").annotate(
                 ann_applied_tx=Coalesce(Subquery(applied_tx_sq, output_field=dec_field), zero_val),
@@ -808,6 +836,7 @@ def prepayments(request):
                 ann_refunded_tx=Coalesce(Subquery(refunded_tx_sq, output_field=dec_field), zero_val),
                 ann_refunded_base=Coalesce(Subquery(refunded_base_sq, output_field=dec_field), zero_val),
                 ann_reserved_tx=Coalesce(Subquery(reserved_tx_sq, output_field=dec_field), zero_val),
+                ann_reserved_base=Coalesce(Subquery(reserved_base_sq, output_field=dec_field), zero_val),
                 settled_tx=(
                     Coalesce(Subquery(applied_tx_sq, output_field=dec_field), zero_val)
                     + Coalesce(Subquery(refunded_tx_sq, output_field=dec_field), zero_val)
