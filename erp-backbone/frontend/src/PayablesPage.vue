@@ -23,7 +23,7 @@ type Templates = {items: Match[]; matched: boolean; total: string; issues: strin
 type Aging = {as_of: string; items: (Invoice & {paid: string; credited: string; tx_balance?: string; bucket: string})[]; total: string;
   buckets: Record<string, string>; currency_totals?: Record<string, string>}
 type Order = {id: number; number: string; supplier: string; supplier_id?: number; site_id: number; currency?: string; exchange_rate?: string}
-type SupplierPrepayment = {id: number; number: string; supplier_id: number; supplier: string; site_id: number; purchase_order_id?: number | null; purchase_order_number?: string | null; reference: string; reason: string; status: 'open' | 'applied' | 'reversed'; currency: string; exchange_rate: string; transaction_amount: string; amount: string; remaining_transaction_amount: string; remaining_amount: string; posting_date: string | null; entry_id: number | null; reversed_entry_id?: number | null}
+type SupplierPrepayment = {id: number; number: string; supplier_id: number; supplier: string; site_id: number; purchase_order_id?: number | null; purchase_order_number?: string | null; reference: string; reason: string; status: 'open' | 'applied' | 'reversed'; currency: string; exchange_rate: string; transaction_amount: string; amount: string; remaining_transaction_amount: string; remaining_amount: string; reserved_transaction_amount?: string; available_transaction_amount?: string; posting_date: string | null; entry_id: number | null; reversed_entry_id?: number | null}
 
 const {workspace} = defineProps<{workspace: Workspace}>()
 const route = useRoute()
@@ -101,6 +101,7 @@ const issueLabels: Record<string, string> = {
   ap_prepayment_already_reversed: 'This prepayment has already been reversed.',
   ap_order_mismatch: 'Purchase order does not match the selected supplier or site.',
   ap_currency_mismatch: 'Currency does not match the selected purchase order.',
+  ap_prepayment_reserved_for_invoice: 'This prepayment balance is reserved for an open invoice and cannot be refunded.',
 }
 const prepayCandidateOrders = computed(() => orders.value.filter(o =>
   !prepayForm.value.supplier_id || !o.supplier_id || Number(o.supplier_id) === Number(prepayForm.value.supplier_id)
@@ -420,7 +421,7 @@ async function startRefundPrepayment(item: SupplierPrepayment) {
     posting_date: today(),
     bank_account_id: defaultBank?.id,
     exchange_rate: item.exchange_rate || '1.00000000',
-    amount: item.remaining_transaction_amount,
+    amount: item.available_transaction_amount ?? item.remaining_transaction_amount,
     reference: `REFUND-${item.number}`,
     reason: '',
   }
@@ -530,11 +531,11 @@ import DateInput from './DateInput.vue'
         <tbody><tr v-for="item in prepayments" :key="item.id">
           <td>{{ item.number }}</td><td>{{ item.purchase_order_number || '—' }}</td><td>{{ item.reference }}</td><td>{{ item.supplier }}</td><td>{{ siteName(item.site_id) }}</td>
           <td><span class="badge">{{ t(item.status) }}</span></td>
-          <td>{{ item.currency }}</td><td>{{ item.transaction_amount }}</td><td>{{ item.remaining_transaction_amount }}</td><td>{{ item.remaining_amount }} {{ baseCurrency }}</td>
+          <td>{{ item.currency }}</td><td>{{ item.transaction_amount }}</td><td><div>{{ item.remaining_transaction_amount }}</div><small v-if="Number(item.reserved_transaction_amount || 0) > 0" class="muted">{{ t('Reserved') }}: {{ item.reserved_transaction_amount }} · {{ t('Available to refund') }}: {{ item.available_transaction_amount ?? '0.00' }}</small></td><td>{{ item.remaining_amount }} {{ baseCurrency }}</td>
           <td>
             <div class="table-actions-inline">
               <button v-if="permits('pay', item.site_id) && item.status === 'open' && Number(item.remaining_transaction_amount) > 0" class="primary" :disabled="busy" @click="run(() => startApplyPrepayment(item))">{{ t('Apply') }}</button>
-              <button v-if="permits('pay', item.site_id) && item.status === 'open' && Number(item.remaining_transaction_amount) > 0" class="secondary" :disabled="busy" @click="startRefundPrepayment(item)">{{ t('Refund') }}</button>
+              <button v-if="permits('pay', item.site_id) && item.status === 'open' && Number(item.available_transaction_amount ?? item.remaining_transaction_amount) > 0" class="secondary" :disabled="busy" @click="startRefundPrepayment(item)">{{ t('Refund') }}</button>
               <button v-if="permits('pay', item.site_id) && item.status === 'open' && Number(item.remaining_transaction_amount) === Number(item.transaction_amount)" class="secondary" :disabled="busy" @click="startEditPrepayment(item)">{{ t('Edit') }}</button>
               <button v-if="permits('pay', item.site_id) && item.status === 'open' && Number(item.remaining_transaction_amount) === Number(item.transaction_amount)" class="secondary" :disabled="busy" @click="reversePrepayment(item)">{{ t('Void') }}</button>
             </div>
@@ -568,7 +569,8 @@ import DateInput from './DateInput.vue'
     </form>
 
     <form v-else-if="prepayView === 'refund' && refundTarget" v-validated-form class="panel record-form" @submit.prevent="submitRefundPrepayment">
-      <h2>{{ t('Refund prepayment') }} · {{ refundTarget.number }} ({{ refundTarget.remaining_transaction_amount }} {{ refundTarget.currency }})</h2>
+      <h2>{{ t('Refund prepayment') }} · {{ refundTarget.number }} ({{ refundTarget.available_transaction_amount ?? refundTarget.remaining_transaction_amount }} {{ refundTarget.currency }})</h2>
+      <p v-if="Number(refundTarget.reserved_transaction_amount || 0) > 0" class="alert">{{ t('Reserved for open invoices') }}: {{ refundTarget.reserved_transaction_amount }} {{ refundTarget.currency }} · {{ t('Available to refund') }}: {{ refundTarget.available_transaction_amount ?? '0.00' }} {{ refundTarget.currency }}</p>
       <p class="muted">{{ refundTarget.supplier }} · {{ siteName(refundTarget.site_id) }}</p>
       <DateInput data-field="posting_date" :label="t('Posting date')" v-model="refundForm.posting_date" type="date" required />
       <div v-if="bankAccounts.length" class="field-wrap">

@@ -112,6 +112,7 @@ def _consume_customer_prepayment_tranches(ledger, doc, requested_fc):
             defaults={
                 "exchange_rate": dep_rate,
                 "transaction_amount": take_fc,
+                "consumed_transaction_amount": ZERO,
                 "base_amount": take_base,
                 "status": CustomerPrepaymentAllocation.Status.RESERVED,
             },
@@ -210,7 +211,7 @@ def sales_lines(ledger, doc):
 
     if doc.kind == "prepay_apply":
         # IAS 21.16 & IFRIC 22: Settle non-monetary prepayment at historical rate and clear AR carrying base cleanly.
-        from django.db.models import Sum
+        from django.db.models import F, Sum
         from .models import CustomerPrepaymentAllocation, Document
 
         prepay_acct = control(ledger, "SALES-PREPAY", "liability")
@@ -222,7 +223,7 @@ def sales_lines(ledger, doc):
                 status=CustomerPrepaymentAllocation.Status.RESERVED,
             )
             .exclude(invoice_id__in=target_inv_ids)
-            .aggregate(v=Sum("transaction_amount"))["v"]
+            .aggregate(v=Sum(F("transaction_amount") - F("consumed_transaction_amount")))["v"]
             or ZERO
         )
         prior_applied = ZERO
@@ -270,13 +271,25 @@ def sales_lines(ledger, doc):
         if updated_lines != doc.lines:
             doc.lines = updated_lines
             doc.save(update_fields=["lines"])
-        CustomerPrepaymentAllocation.objects.filter(
-            prepayment=deposit,
-            invoice_id__in=target_inv_ids,
-        ).update(
-            status=CustomerPrepaymentAllocation.Status.APPLIED,
-            apply_document=doc,
-        )
+        applied_by_inv = {}
+        for ln in updated_lines:
+            inv_pk = int(ln["invoice_id"])
+            applied_by_inv[inv_pk] = applied_by_inv.get(inv_pk, ZERO) + Decimal(str(ln["amount"]))
+        for inv_pk, apply_tx in applied_by_inv.items():
+            alloc_row = (
+                CustomerPrepaymentAllocation.objects.select_for_update()
+                .filter(prepayment=deposit, invoice_id=inv_pk)
+                .first()
+            )
+            if alloc_row is not None:
+                rem_res = max(ZERO, alloc_row.transaction_amount - alloc_row.consumed_transaction_amount)
+                alloc_row.consumed_transaction_amount += min(rem_res, apply_tx)
+                alloc_row.apply_document = doc
+                if alloc_row.consumed_transaction_amount >= alloc_row.transaction_amount:
+                    alloc_row.status = CustomerPrepaymentAllocation.Status.APPLIED
+                else:
+                    alloc_row.status = CustomerPrepaymentAllocation.Status.RESERVED
+                alloc_row.save(update_fields=["consumed_transaction_amount", "apply_document", "status"])
         lines.insert(0, (prepay_acct, total_dep_base, total_applied_tx))
         if total_fx_diff:
             fx_realized = control(ledger, "FX-REALIZED", "expense")

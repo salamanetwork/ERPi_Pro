@@ -2141,5 +2141,8 @@
   "Simple": "بسيط",
   "Medium": "متوسط",
   "Large": "كبير",
-  "Advanced": "متقدم"
+  "Advanced": "متقدم",
+  "Available to refund": "المتاح للرد",
+  "Reserved for open invoices": "محجوز لفواتير مفتوحة",
+  "This prepayment balance is reserved for an open invoice and cannot be refunded.": "رصيد هذه الدفعة المقدمة محجوز لفاتورة مفتوحة ولا يمكن استرداده نقداً."
 }

@@ -576,3 +576,78 @@ class SalesTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(ar_c, Decimal("3670.00"))
         self.assertEqual(CustomerPrepaymentAllocation.objects.filter(prepayment_id=dep_c_id, invoice_id=inv_c["id"]).count(), 1)
         self.assertEqual(CustomerPrepaymentAllocation.objects.filter(prepayment_id=dep_c_id, invoice_id=inv_d["id"]).count(), 0)
+    def test_v2202_customer_partial_apply_preserves_remaining_reservation(self):
+        """v2.20.2: Partially applying a reserved customer prepayment keeps the unapplied remainder reserved for Invoice A."""
+        from accounting.models import Account, Currency, ExchangeRate, Ledger
+        from sales.models import CustomerPrepaymentAllocation, Document
+
+        Currency.objects.update_or_create(code="USD", defaults={"name": "US Dollar", "active": True})
+        ledger = Ledger.objects.first()
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=self.today, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.70000000")},
+        )
+        Account.objects.get_or_create(
+            ledger=ledger, code="FX-REALIZED",
+            defaults={"name": "Realized FX Gain/Loss", "kind": "expense", "active": True, "detail": True, "control": True},
+        )
+
+        def _make_inv(tag, qty, price="100"):
+            q = self.make(
+                "quote", f"ar-v2202-q-{tag}", site_id=self.east.pk, customer_id=self.customer,
+                currency="USD", expires=(self.today + timedelta(days=10)).isoformat(),
+                lines=[{"item_id": self.item.pk, "quantity": qty, "price": price}],
+            )
+            acc = self.action(self.action(q.json(), "send"), "accept")
+            ord_doc = self.action(self.make("order", f"ar-v2202-o-{tag}", source_id=acc["id"], currency="USD").json(), "confirm")
+            deliv = self.dispatch(ord_doc, qty, f"ar-v2202-d-{tag}").json()
+            return self.child("invoice", deliv, qty, f"ar-v2202-inv-{tag}")
+
+        dep_res = self.make(
+            "prepayment", "ar-v2202-dep", site_id=self.east.pk, customer_id=self.customer,
+            currency="USD", exchange_rate="3.67000000", amount="1000.00",
+            reason="General customer advance $1000",
+        )
+        self.assertEqual(dep_res.status_code, 201, dep_res.content)
+        dep_id = dep_res.json()["id"]
+
+        # Invoice A for $600 -> reserves $600 of the $1000 deposit
+        inv_a = _make_inv("a", "2", "300")
+        alloc = CustomerPrepaymentAllocation.objects.get(prepayment_id=dep_id, invoice_id=inv_a["id"])
+        self.assertEqual(alloc.transaction_amount, Decimal("600.00"))
+        self.assertEqual(alloc.status, CustomerPrepaymentAllocation.Status.RESERVED)
+
+        # Partially apply $100 to Invoice A -> $500 must remain reserved for Invoice A
+        app_a = self.make(
+            "prepay_apply", "ar-v2202-app-a1", site_id=self.east.pk, customer_id=self.customer,
+            source_id=dep_id, currency="USD",
+            lines=[{"invoice_id": inv_a["id"], "amount": "100.00"}],
+        )
+        self.assertEqual(app_a.status_code, 201, app_a.content)
+        alloc.refresh_from_db()
+        self.assertEqual(alloc.status, CustomerPrepaymentAllocation.Status.RESERVED)
+        self.assertEqual(alloc.consumed_transaction_amount, Decimal("100.00"))
+        self.assertEqual(alloc.remaining_reserved_transaction_amount, Decimal("500.00"))
+
+        # Invoice B for $450 (created without reservation)
+        Document.objects.filter(pk=dep_id).update(order_id=inv_a["order_id"])
+        inv_b = _make_inv("b", "2", "225")
+
+        # Attempting to apply $450 to Invoice B must fail posting (sales_prepayment_insufficient) because $500 is still reserved for A
+        app_b_fail = self.make(
+            "prepay_apply", "ar-v2202-app-b-fail", site_id=self.east.pk, customer_id=self.customer,
+            source_id=dep_id, currency="USD",
+            lines=[{"invoice_id": inv_b["id"], "amount": "450.00"}],
+        )
+        self.assertEqual(app_b_fail.status_code, 201, app_b_fail.content)
+        self.assertEqual(app_b_fail.json()["posting"]["error"], "sales_prepayment_insufficient")
+        # Applying $400 (exact free unreserved balance) to Invoice C posts cleanly
+        inv_c = _make_inv("c", "2", "200")
+        app_b_ok = self.make(
+            "prepay_apply", "ar-v2202-app-c-ok", site_id=self.east.pk, customer_id=self.customer,
+            source_id=dep_id, currency="USD",
+            lines=[{"invoice_id": inv_c["id"], "amount": "400.00"}],
+        )
+        self.assertEqual(app_b_ok.status_code, 201, app_b_ok.content)
+        self.assertEqual(app_b_ok.json()["posting"]["state"], "posted")

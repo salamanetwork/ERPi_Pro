@@ -1952,5 +1952,8 @@
   "The refund or allocation amount exceeds the remaining unapplied prepayment balance.": "مبلغ الاسترداد أو التسوية يتجاوز الرصيد المتبقي غير المستخدم من الدفعة المقدمة.",
   "A refund with this reference already exists for this prepayment.": "يوجد عملية استرداد بنفس المرجع لهذه الدفعة المقدمة مسبقاً.",
   "Amount must be greater than zero.": "يجب أن يكون المبلغ أكبر من صفر.",
-  "No active bank or cash account is available for posting.": "لا يوجد حساب بنكي أو نقدي نشط متاح للترحيل."
+  "No active bank or cash account is available for posting.": "لا يوجد حساب بنكي أو نقدي نشط متاح للترحيل.",
+  "Available to refund": "المتاح للرد",
+  "Reserved for open invoices": "محجوز لفواتير مفتوحة",
+  "This prepayment balance is reserved for an open invoice and cannot be refunded.": "رصيد هذه الدفعة المقدمة محجوز لفاتورة مفتوحة ولا يمكن استرداده نقداً."
 }
