@@ -1,5 +1,18 @@
 # AI Handoff — ERPi_Pro (`salamanetwork/ERPi_Pro`)
 
+## حالة الإصدار الحالي: `v2.20.7` (معتمد ومغلق — 2026-12-04)
+
+- **المرجع في Git:** الوسم `v2.20.7` (`commit 2f93add` فوق `6eb2aea`).
+- **وثيقة القبول:** `ACCEPTANCE_V2_20_7_AR.md`
+- **أبرز التغييرات المعتمدة:**
+  1. عزل `prepayment_carrying_amount` في `SupplierPrepaymentApplication` (`accounting.0026`) ومنع انحرافات `AP-PREPAY` عند اختلاف أسعار الصرف بين التطبيق والرد.
+  2. ترقية `audit_orphan_fx` للمطابقة الثلاثية (`three_way_gl_drift` و `counterpart_fx_drift`) واحتساب قيود `fx_adjustment` الموثقة.
+  3. تشديد عزل المواقع في `prepayment_audit.py` و `audit_prepayment_allocations.py` مع إلزام `--all-sites` للإصلاح الشامل.
+  4. إغلاق التسوية التاريخية للدفعة `VP-000001` (`Entry#194`) واجتياز `audit_orphan_fx --strict --fail-on-orphan` بحالة `CLEAN` وجميع اختبارات `accounting` (`47/47`).
+
+---
+
+
 - **Last Updated:** 2026-12-04
 - **Repository:** `[https://github.com/salamanetwork/ERPi_Pro.git](https://github.com/salamanetwork/ERPi_Pro.git)`
 - **Active Branch:** `master` (synced with `origin/master`)
