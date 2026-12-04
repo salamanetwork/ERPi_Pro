@@ -1178,3 +1178,204 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
         prep_net_tx = sum((ln.transaction_amount for ln in Line.objects.filter(entry__in=[e_prep, app_entry], account=prepay_acct)), Decimal("0.00"))
         self.assertEqual(prep_net_base, Decimal("0.00"))
         self.assertEqual(prep_net_tx, Decimal("0.00"))
+
+    def test_v2201_ap_prepayment_refund_blocks_reserved_and_allows_free(self):
+        """v2.20.1: Refunding reserved prepayment tranches is blocked (409), while unreserved free balance can be refunded."""
+        self.approve()
+        from accounting.models import (
+            Account, Accrual, Currency, ExchangeRate, Ledger, Period,
+            SupplierInvoice, SupplierPrepayment, SupplierPrepaymentAllocation,
+        )
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Requisition, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        site = self.east
+        user = self.admin
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        day = date(2026, 12, 10)
+        p_dec = Period.objects.get(pk=self.next_period)
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=day, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.70000000")},
+        )
+        supplier = Supplier.objects.create(code="SUP-REF-RES", name="Refund Reservation Vendor")
+        grni_acct = Account.objects.filter(ledger=ledger, code="AP-GRNI").first() or Account.objects.filter(ledger=ledger, control=True).first()
+        inv_acct = Account.objects.filter(ledger=ledger, kind="asset", detail=True, active=True).first()
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+
+        pr = Requisition.objects.create(title="PO-REF-RES", site=site, currency="USD", lines=[], total=Decimal("600.00"), status="approved")
+        po = PurchaseOrder.objects.create(
+            source_pr=pr, title="PO-REF-RES", supplier=supplier, site=site, number="PO-REF-RES", currency="USD",
+            status="issued", lines=[], total=Decimal("600.00"), snapshot={"supplier": {"name": supplier.name}},
+        )
+        from inventory.models import Receipt
+        rec = Receipt.objects.create(
+            number="REC-REF-RES", site=site, order=po, warehouse=self.location.warehouse,
+            lines=[], status="confirmed", confirmed_at=timezone.now(), confirmed_by=user.username,
+        )
+        mov = Movement.objects.create(
+            site=site, item=self.item, location=self.location, receipt=rec,
+            actor=user.username, actor_id=user.pk, occurred_at=timezone.now(),
+            business_date=day, quantity=Decimal("1"), value=Decimal("2220.00"), kind="receipt",
+            facts={"po_line_id": 1, "purchase_unit_id": self.unit.pk, "purchase_quantity": "1", "issued_unit_price": "600.00", "transaction_amount": "600.00"},
+        )
+        acc = Accrual.objects.create(ledger=ledger, receipt_movement=mov, account=grni_acct, inventory_account=inv_acct, remaining=Decimal("2220.00"))
+        inv = SupplierInvoice.objects.create(
+            order=po, supplier=supplier, site=site, supplier_number="SINV-REF-RES", supplier_number_key="sinv-ref-res",
+            invoice_date=day, due_date=day, currency="USD", exchange_rate=Decimal("3.70000000"),
+            draft_lines=[{"movement_id": mov.pk, "quantity": "1", "unit_price": "600.00"}],
+            declared_total=Decimal("600.00"), transaction_total=Decimal("600.00"), total=Decimal("2220.00"),
+            status="draft", created_by=user,
+        )
+
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Advance $1000 @ 3.67", "ap_prepay",
+            [(prepay_acct, Decimal("3670.00"), site.pk, None, Decimal("1000.00")),
+             (bank_acct, Decimal("-3670.00"), site.pk, None, Decimal("-1000.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po,
+            reference="ADV-REF-RES", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("1000.00"), amount=Decimal("3670.00"), entry=prep_entry,
+        )
+
+        # Post invoice for $600 -> reserves $600 of the $1000 prepayment
+        r_post = self.post(
+            f"/api/ap/invoices/{inv.pk}/post",
+            {"revision": inv.revision, "posting_date": day.isoformat(), "exchange_rate": "3.70000000",
+             "lines": [{"accrual_id": acc.pk, "quantity": "1", "transaction_amount": "600.00", "base_amount": "2220.00"}]},
+        )
+        self.assertIn(r_post.status_code, (200, 201), r_post.content)
+        self.assertEqual(SupplierPrepaymentAllocation.objects.filter(prepayment=dep, invoice=inv, status="reserved").count(), 1)
+
+        # Attempting to refund $600 (reserved) must be blocked with 409
+        r_bad = self.post(
+            f"/api/ap/prepayments/{dep.pk}/refund",
+            {"posting_date": day.isoformat(), "reference": "REF-BLOCKED-600", "amount": "600.00", "exchange_rate": "3.67000000"},
+            self.poster,
+        )
+        self.assertEqual(r_bad.status_code, 409, r_bad.content)
+        self.assertIn(b"ap_prepayment_reserved_for_invoice", r_bad.content)
+
+        # Refunding $400 (free unreserved balance) must succeed
+        r_ok = self.post(
+            f"/api/ap/prepayments/{dep.pk}/refund",
+            {"posting_date": day.isoformat(), "reference": "REF-FREE-400", "amount": "400.00", "exchange_rate": "3.67000000"},
+            self.poster,
+        )
+        self.assertIn(r_ok.status_code, (200, 201), r_ok.content)
+        body_ok = r_ok.json()
+        self.assertEqual(Decimal(body_ok["reserved_transaction_amount"]), Decimal("600.00"))
+        self.assertEqual(Decimal(body_ok["refunded_transaction_amount"]), Decimal("400.00"))
+        self.assertEqual(Decimal(body_ok["available_transaction_amount"]), Decimal("0.00"))
+        self.assertEqual(Decimal(body_ok["remaining_transaction_amount"]), Decimal("600.00"))
+
+    def test_v2201_ap_prepayment_list_multi_apps_and_refunds_consistency(self):
+        """v2.20.1: Multiple applications and refunds never multiply via Cartesian join in list filter."""
+        self.approve()
+        from accounting.models import (
+            Account, Accrual, Currency, ExchangeRate, Ledger, Period,
+            SupplierInvoice, SupplierPrepayment,
+        )
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Requisition, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        site = self.east
+        user = self.admin
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        day = date(2026, 12, 10)
+        p_dec = Period.objects.get(pk=self.next_period)
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=day, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.67000000")},
+        )
+        supplier = Supplier.objects.create(code="SUP-CART", name="Cartesian Guard Vendor")
+        grni_acct = Account.objects.filter(ledger=ledger, code="AP-GRNI").first() or Account.objects.filter(ledger=ledger, control=True).first()
+        inv_acct = Account.objects.filter(ledger=ledger, kind="asset", detail=True, active=True).first()
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Advance $1000 Cartesian", "ap_prepay",
+            [(prepay_acct, Decimal("3670.00"), site.pk, None, Decimal("1000.00")),
+             (bank_acct, Decimal("-3670.00"), site.pk, None, Decimal("-1000.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site,
+            reference="ADV-CART-1000", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("1000.00"), amount=Decimal("3670.00"), entry=prep_entry,
+        )
+
+        # Create & post two invoices ($200 and $150) and apply prepayment twice
+        for idx, amt in enumerate((Decimal("200.00"), Decimal("150.00")), start=1):
+            base_amt = (amt * Decimal("3.67")).quantize(Decimal("0.01"))
+            pr = Requisition.objects.create(title=f"PO-CART-{idx}", site=site, currency="USD", lines=[], total=amt, status="approved")
+            po = PurchaseOrder.objects.create(
+                source_pr=pr, title=f"PO-CART-{idx}", supplier=supplier, site=site, number=f"PO-CART-{idx}", currency="USD",
+                status="issued", lines=[], total=amt, snapshot={"supplier": {"name": supplier.name}},
+            )
+            from inventory.models import Receipt
+            rec = Receipt.objects.create(
+                number=f"REC-CART-{idx}", site=site, order=po, warehouse=self.location.warehouse,
+                lines=[], status="confirmed", confirmed_at=timezone.now(), confirmed_by=user.username,
+            )
+            mov = Movement.objects.create(
+                site=site, item=self.item, location=self.location, receipt=rec,
+                actor=user.username, actor_id=user.pk, occurred_at=timezone.now(),
+                business_date=day, quantity=Decimal("1"), value=base_amt, kind="receipt",
+                facts={"po_line_id": 1, "purchase_unit_id": self.unit.pk, "purchase_quantity": "1", "issued_unit_price": str(amt), "transaction_amount": str(amt)},
+            )
+            acc = Accrual.objects.create(ledger=ledger, receipt_movement=mov, account=grni_acct, inventory_account=inv_acct, remaining=base_amt)
+            inv = SupplierInvoice.objects.create(
+                order=po, supplier=supplier, site=site, supplier_number=f"SINV-CART-{idx}", supplier_number_key=f"sinv-cart-{idx}",
+                invoice_date=day, due_date=day, currency="USD", exchange_rate=Decimal("3.67000000"),
+                draft_lines=[{"movement_id": mov.pk, "quantity": "1", "unit_price": str(amt)}],
+                declared_total=amt, transaction_total=amt, total=base_amt,
+                status="draft", created_by=user,
+            )
+            r_p = self.post(
+                f"/api/ap/invoices/{inv.pk}/post",
+                {"revision": inv.revision, "posting_date": day.isoformat(), "exchange_rate": "3.67000000",
+                 "lines": [{"accrual_id": acc.pk, "quantity": "1", "transaction_amount": str(amt), "base_amount": str(base_amt)}]},
+            )
+            self.assertIn(r_p.status_code, (200, 201), r_p.content)
+            r_app = self.post(
+                f"/api/ap/prepayments/{dep.pk}/apply",
+                {"posting_date": day.isoformat(), "reference": f"APP-CART-{idx}",
+                 "allocations": [{"invoice_id": inv.pk, "amount": str(amt)}]},
+                self.poster,
+            )
+            self.assertIn(r_app.status_code, (200, 201), r_app.content)
+
+        # Create two refunds ($100 and $50)
+        for idx, ref_amt in enumerate((Decimal("100.00"), Decimal("50.00")), start=1):
+            r_ref = self.post(
+                f"/api/ap/prepayments/{dep.pk}/refund",
+                {"posting_date": day.isoformat(), "reference": f"REF-CART-{idx}", "amount": str(ref_amt), "exchange_rate": "3.67000000"},
+                self.poster,
+            )
+            self.assertIn(r_ref.status_code, (200, 201), r_ref.content)
+
+        # Query list with status=open -> must still appear with exact 350 applied, 150 refunded, 500 remaining
+        self.client.force_login(self.admin)
+        res_open = self.client.get("/api/ap/prepayments?status=open&q=ADV-CART-1000")
+        self.assertEqual(res_open.status_code, 200, res_open.content)
+        items = res_open.json()["items"]
+        self.assertEqual(len(items), 1)
+        row = items[0]
+        self.assertEqual(row["status"], "open")
+        self.assertEqual(Decimal(row["applied_transaction_amount"]), Decimal("350.00"))
+        self.assertEqual(Decimal(row["refunded_transaction_amount"]), Decimal("150.00"))
+        self.assertEqual(Decimal(row["remaining_transaction_amount"]), Decimal("500.00"))
+        self.assertEqual(Decimal(row["available_transaction_amount"]), Decimal("500.00"))

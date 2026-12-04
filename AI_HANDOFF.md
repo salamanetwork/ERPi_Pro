@@ -1,9 +1,9 @@
 # AI Handoff — ERPi_Pro (`salamanetwork/ERPi_Pro`)
 
-- **Last Updated:** 2026-12-03
+- **Last Updated:** 2026-12-04
 - **Repository:** `https://github.com/salamanetwork/ERPi_Pro.git`
 - **Active Branch:** `master` (synced with `origin/master`)
-- **Latest Release Checkpoint:** `v2.20.0` (`509413c`, see `CHECKPOINT_V2_20_0.md`)
+- **Latest Release Checkpoint:** `v2.20.1` (see `CHECKPOINT_V2_20_1.md`; prior: `v2.20.0` `509413c`)
 - **Latest Code Commits:**
   - `509413c` — `chore(modules,frontend): pass all 32 module SOP contracts and rebuild 14-locale dist`
   - `5ba2e03` — `docs: add ACCEPTANCE_V2_20_0_AR.md Arabic QA & accounting acceptance guide`
