@@ -3,7 +3,7 @@
 - **Last Updated:** 2026-12-04
 - **Repository:** `[https://github.com/salamanetwork/ERPi_Pro.git](https://github.com/salamanetwork/ERPi_Pro.git)`
 - **Active Branch:** `master` (synced with `origin/master`)
-- **Latest Release Checkpoint:** `v2.20.6` (see `CHECKPOINT_V2_20_6.md` and `RELEASE_V2_20_6.md`; prior: `v2.20.5`, `v2.20.4`, `v2.20.3`, `v2.20.2`, `v2.20.0`)
+- **Latest Release Checkpoint:** `v2.20.6` (see `CHECKPOINT_V2_20_6.md`, `RELEASE_V2_20_6.md`, and `ACCEPTANCE_V2_20_6_AR.md`; prior: `v2.20.5`, `v2.20.4`, `v2.20.3`, `v2.20.2`, `v2.20.0`)
 - **Latest Code Commits:**
   - `8fcc753` — `feat(accounting): add --site, --domain, and --batch-size support to prepayment audit (v2.20.6)`
   - `41b08be` / `23820a8` — `fix(accounting): v2.20.5 prepayment refund carrying amount and unified available balance`
