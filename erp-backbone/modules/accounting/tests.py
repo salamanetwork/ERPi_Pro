@@ -1878,6 +1878,287 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(list_row["available_amount"], detail_row["available_amount"])
 
 
+    def test_v2204_refund_journal_lines_fx_gain_and_loss(self):
+        """
+        v2.20.4: Verifies exact journal line accounts, debit/credit signs, and amounts
+        for AP prepayment cash refunds under both FX gain (3.70) and FX loss (3.65).
+        """
+        from accounting.models import (
+            Account,
+            ExchangeRate,
+            Ledger,
+            Line,
+            Period,
+            SupplierPrepayment,
+            SupplierPrepaymentRefund,
+        )
+        from purchasing.models import Supplier
+
+        self.approve()
+        ledger = Ledger.objects.get(pk=1)
+        Period.objects.get_or_create(ledger=ledger, start=date(2026, 12, 1), defaults={"end": date(2026, 12, 31)})
+        day = date(2026, 12, 10)
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED", effective_date=day, rate_type="spot",
+            defaults={"rate": Decimal("3.67000000"), "source": "manual"},
+        )
+        sup = Supplier.objects.create(code="SUP-JRN-2204", name="Journal Sign Supplier")
+
+        r_dep = self.post(
+            "/api/ap/prepayments",
+            {
+                "supplier_id": sup.pk,
+                "site_id": self.east.pk,
+                "posting_date": day.isoformat(),
+                "reference": "DEP-JRN-2204",
+                "reason": "FX gain and loss refund journal sign verification",
+                "currency": "USD",
+                "exchange_rate": "3.67000000",
+                "amount": "1000.00",
+            },
+        )
+        self.assertEqual(r_dep.status_code, 201, r_dep.content)
+        dep = SupplierPrepayment.objects.get(pk=r_dep.json()["id"])
+
+        prepay_acct = Account.objects.get(ledger=ledger, code="AP-PREPAY")
+        fx_acct = Account.objects.get(ledger=ledger, code="FX-REALIZED")
+
+        # Case 1: Refund 400.00 USD at 3.70 (FX Gain = 12.00 AED)
+        r_gain = self.post(
+            f"/api/ap/prepayments/{dep.pk}/refund",
+            {
+                "posting_date": day.isoformat(),
+                "reference": "REF-GAIN-2204",
+                "amount": "400.00",
+                "exchange_rate": "3.70000000",
+            },
+        )
+        self.assertEqual(r_gain.status_code, 201, r_gain.content)
+        ref_gain = SupplierPrepaymentRefund.objects.get(reference="REF-GAIN-2204")
+        gain_lines = {ln.account.code: ln.amount for ln in Line.objects.filter(entry=ref_gain.entry)}
+        self.assertEqual(gain_lines[prepay_acct.code], Decimal("-1468.00"))
+        self.assertEqual(gain_lines[fx_acct.code], Decimal("-12.00"))
+        bank_gain = [amt for code, amt in gain_lines.items() if code not in (prepay_acct.code, fx_acct.code)]
+        self.assertEqual(bank_gain, [Decimal("1480.00")])
+
+        # Case 2: Refund 400.00 USD at 3.65 (FX Loss = 8.00 AED)
+        r_loss = self.post(
+            f"/api/ap/prepayments/{dep.pk}/refund",
+            {
+                "posting_date": day.isoformat(),
+                "reference": "REF-LOSS-2204",
+                "amount": "400.00",
+                "exchange_rate": "3.65000000",
+            },
+        )
+        self.assertEqual(r_loss.status_code, 201, r_loss.content)
+        ref_loss = SupplierPrepaymentRefund.objects.get(reference="REF-LOSS-2204")
+        loss_lines = {ln.account.code: ln.amount for ln in Line.objects.filter(entry=ref_loss.entry)}
+        self.assertEqual(loss_lines[prepay_acct.code], Decimal("-1468.00"))
+        self.assertEqual(loss_lines[fx_acct.code], Decimal("8.00"))
+        bank_loss = [amt for code, amt in loss_lines.items() if code not in (prepay_acct.code, fx_acct.code)]
+        self.assertEqual(bank_loss, [Decimal("1460.00")])
+
+    def test_v2204_non_aed_ledger_usd_with_aed_prepayment(self):
+        """
+        v2.20.4: Verifies a USD-base ledger with an AED prepayment and two reserved tranches
+        (one partially applied) converts reserved_amount into USD (ledger.currency) identically
+        across both list and detail endpoints instead of falling back to AED.
+        """
+        from accounting.models import (
+            Entry,
+            Ledger,
+            Period,
+            SupplierInvoice,
+            SupplierPrepayment,
+            SupplierPrepaymentAllocation,
+        )
+        from accounting.payable_views import serialize_prepayment
+        from purchasing.models import Supplier
+
+        self.approve()
+        ledger = Ledger.objects.get(pk=1)
+        ledger.currency = "USD"
+        ledger.save(update_fields=["currency"])
+        p_dec, _ = Period.objects.get_or_create(
+            ledger=ledger, start=date(2026, 12, 1), defaults={"end": date(2026, 12, 31)}
+        )
+        day = date(2026, 12, 10)
+        sup = Supplier.objects.create(code="SUP-USD-2204", name="USD Ledger Supplier")
+
+        # 1835.00 AED @ 0.27247956 = 500.00 USD base
+        dep_entry = Entry.objects.create(ledger=ledger, period=p_dec, date=day)
+        dep = SupplierPrepayment.objects.create(
+            supplier=sup,
+            site=self.east,
+            entry=dep_entry,
+            reference="DEP-USD-LEDGER",
+            currency="AED",
+            exchange_rate=Decimal("0.27247956"),
+            transaction_amount=Decimal("1835.00"),
+            amount=Decimal("500.00"),
+        )
+        from purchasing.models import PurchaseOrder
+        PRModel = PurchaseOrder._meta.get_field("source_pr").related_model
+        pr_kwargs = {"site": self.east}
+        for f in PRModel._meta.concrete_fields:
+            if f.primary_key or f.has_default() or f.null or f.name in pr_kwargs:
+                continue
+            if f.name == "number":
+                pr_kwargs[f.name] = "PR-2204-1"
+            elif f.name in ("requester", "created_by", "user"):
+                pr_kwargs[f.name] = self.buyer
+            elif f.get_internal_type() in ("CharField", "TextField"):
+                pr_kwargs[f.name] = "PR"
+            elif f.get_internal_type() == "JSONField":
+                pr_kwargs[f.name] = []
+            elif f.get_internal_type() == "DecimalField":
+                pr_kwargs[f.name] = Decimal("0.00")
+        pr1 = PRModel.objects.create(**pr_kwargs)
+        po1 = PurchaseOrder.objects.create(
+            number="PO-USD-2204", source_pr=pr1, supplier=sup, site=self.east, status="approved",
+            currency="AED", lines=[], total=Decimal("1835.00"), snapshot={"currency": "AED"},
+        )
+        inv1 = SupplierInvoice.objects.create(
+            order=po1, supplier=sup, site=self.east,
+            supplier_number="SINV-USD-1", supplier_number_key="sinv-usd-1",
+            invoice_date=day, due_date=day, created_by=__import__('django.contrib.auth').contrib.auth.get_user_model().objects.first(), status="posted",
+            currency="AED", exchange_rate=Decimal("0.27247956"),
+            draft_lines=[], declared_total=Decimal("367.00"),
+            transaction_total=Decimal("367.00"), total=Decimal("100.00"),
+        )
+        inv2 = SupplierInvoice.objects.create(
+            order=po1, supplier=sup, site=self.east,
+            supplier_number="SINV-USD-2", supplier_number_key="sinv-usd-2",
+            invoice_date=day, due_date=day, created_by=__import__('django.contrib.auth').contrib.auth.get_user_model().objects.first(), status="posted",
+            currency="AED", exchange_rate=Decimal("0.27247956"),
+            draft_lines=[], declared_total=Decimal("734.00"),
+            transaction_total=Decimal("734.00"), total=Decimal("200.00"),
+        )
+        # Tranche 1: 734.00 AED allocated, 367.00 AED consumed -> 367.00 AED remaining reserved (= 100.00 USD)
+        SupplierPrepaymentAllocation.objects.create(
+            prepayment=dep, invoice=inv1,
+            transaction_amount=Decimal("734.00"),
+            consumed_transaction_amount=Decimal("367.00"),
+            exchange_rate=Decimal("0.27247956"),
+            base_amount=Decimal("200.00"),
+            status=SupplierPrepaymentAllocation.Status.RESERVED,
+        )
+        # Tranche 2: 734.00 AED allocated, 0 consumed -> 734.00 AED remaining reserved (= 200.00 USD)
+        SupplierPrepaymentAllocation.objects.create(
+            prepayment=dep, invoice=inv2,
+            transaction_amount=Decimal("734.00"),
+            consumed_transaction_amount=Decimal("0.00"),
+            exchange_rate=Decimal("0.27247956"),
+            base_amount=Decimal("200.00"),
+            status=SupplierPrepaymentAllocation.Status.RESERVED,
+        )
+
+        detail_ser = serialize_prepayment(SupplierPrepayment.objects.get(pk=dep.pk))
+        self.assertEqual(detail_ser["reserved_transaction_amount"], "1101.00")
+        self.assertEqual(detail_ser["reserved_amount"], "300.00")
+
+        self.client.force_login(self.admin)
+        list_resp = self.client.get("/api/ap/prepayments?q=DEP-USD-LEDGER")
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertEqual(list_resp.status_code, 200, list_resp.content)
+        payload = list_resp.json()
+        rows = payload if isinstance(payload, list) else payload.get("items", payload.get("results", []))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["reserved_transaction_amount"], "1101.00")
+        self.assertEqual(rows[0]["reserved_amount"], "300.00")
+
+    def test_v2204_manual_review_not_mutated_on_repair(self):
+        """
+        v2.20.4: Ensures allocations belonging to a prepayment with subsequent refunds
+        are routed to `manual_review` and left completely untouched during `repair=True`.
+        """
+        from accounting.models import (
+            ExchangeRate,
+            Ledger,
+            Period,
+            SupplierInvoice,
+            SupplierPrepayment,
+            SupplierPrepaymentAllocation,
+        )
+        from accounting.prepayment_audit import audit_and_repair_prepayments
+        from purchasing.models import Supplier
+
+        self.approve()
+        ledger = Ledger.objects.get(pk=1)
+        Period.objects.get_or_create(ledger=ledger, start=date(2026, 12, 1), defaults={"end": date(2026, 12, 31)})
+        day = date(2026, 12, 10)
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED", effective_date=day, rate_type="spot",
+            defaults={"rate": Decimal("3.67000000"), "source": "manual"},
+        )
+        sup = Supplier.objects.create(code="SUP-MAN-2204", name="Manual Review Supplier")
+        r_dep = self.post(
+            "/api/ap/prepayments",
+            {
+                "supplier_id": sup.pk,
+                "site_id": self.east.pk,
+                "posting_date": day.isoformat(),
+                "reference": "DEP-MAN-2204",
+                "reason": "Manual review isolation test",
+                "currency": "USD",
+                "exchange_rate": "3.67000000",
+                "amount": "1000.00",
+            },
+        )
+        dep = SupplierPrepayment.objects.get(pk=r_dep.json()["id"])
+        from purchasing.models import PurchaseOrder
+        PRModel = PurchaseOrder._meta.get_field("source_pr").related_model
+        pr_kwargs = {"site": self.east}
+        for f in PRModel._meta.concrete_fields:
+            if f.primary_key or f.has_default() or f.null or f.name in pr_kwargs:
+                continue
+            if f.name == "number":
+                pr_kwargs[f.name] = "PR-2204-2"
+            elif f.name in ("requester", "created_by", "user"):
+                pr_kwargs[f.name] = self.buyer
+            elif f.get_internal_type() in ("CharField", "TextField"):
+                pr_kwargs[f.name] = "PR"
+            elif f.get_internal_type() == "JSONField":
+                pr_kwargs[f.name] = []
+            elif f.get_internal_type() == "DecimalField":
+                pr_kwargs[f.name] = Decimal("0.00")
+        pr2 = PRModel.objects.create(**pr_kwargs)
+        po2 = PurchaseOrder.objects.create(
+            number="PO-MAN-2204", source_pr=pr2, supplier=sup, site=self.east, status="approved",
+            currency="USD", lines=[], total=Decimal("1000.00"), snapshot={"currency": "USD"},
+        )
+        inv = SupplierInvoice.objects.create(
+            order=po2, supplier=sup, site=self.east,
+            supplier_number="SINV-MAN-1", supplier_number_key="sinv-man-1",
+            invoice_date=day, due_date=day, created_by=__import__('django.contrib.auth').contrib.auth.get_user_model().objects.first(), status="posted",
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+            draft_lines=[], declared_total=Decimal("600.00"),
+            transaction_total=Decimal("600.00"), total=Decimal("2202.00"),
+        )
+        alloc = SupplierPrepaymentAllocation.objects.create(
+            prepayment=dep, invoice=inv,
+            transaction_amount=Decimal("600.00"),
+            consumed_transaction_amount=Decimal("600.00"),
+            exchange_rate=Decimal("3.67000000"),
+            base_amount=Decimal("2202.00"),
+            status=SupplierPrepaymentAllocation.Status.APPLIED,
+        )
+        r_ref = self.post(
+            f"/api/ap/prepayments/{dep.pk}/refund",
+            {"posting_date": day.isoformat(), "reference": "REF-MAN-1", "amount": "100.00", "exchange_rate": "3.67000000"},
+        )
+        self.assertEqual(r_ref.status_code, 201)
+
+        rep = audit_and_repair_prepayments(repair=True)
+        self.assertEqual(rep["ap"]["repaired"], 0)
+        self.assertEqual(len(rep["ap"]["manual_review"]), 1)
+        self.assertEqual(rep["ap"]["manual_review"][0]["reason"], "subsequent_refund_exists_requires_finance_review")
+
+        alloc.refresh_from_db()
+        self.assertEqual(alloc.consumed_transaction_amount, Decimal("600.00"))
+        self.assertEqual(alloc.status, SupplierPrepaymentAllocation.Status.APPLIED)
+
 class PrepaymentConcurrencyRaceTests(PurchaseOrderFixture, TransactionTestCase):
     """
     True multi-connection PostgreSQL race test using ThreadPoolExecutor:
