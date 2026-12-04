@@ -1,0 +1,38 @@
+# ERPi Pro — Release Notes
+
+## `v2.20.6` (2026-12-04) — Site-Scoped & Batched Prepayment Audit Tooling
+- **Site Filtering (`--site`):** Added support for filtering prepayment audits and repairs by numeric site ID or exact site name (`prepayment_audit.py`, `audit_prepayment_allocations.py`), raising `CommandError` on unknown sites.
+- **Domain Isolation (`--domain`):** Added `all` / `ap` / `ar` domain selector to isolate Accounts Payable and Accounts Receivable audit runs.
+- **Batched Locking (`--batch-size`):** Processed parent prepayments in deterministic chunks (default `200`) with short-lived `select_for_update()` transactions to avoid lock contention.
+- **Tests (`PrepaymentAuditBatchAndSiteTests`):** Verified site-level isolation, `batch_size=1` chunking, and invalid site validation (**57/57** `accounting` + `sales` tests passing; **32/32** module contracts passing).
+- **Details:** See `RELEASE_V2_20_6.md` and `CHECKPOINT_V2_20_6.md`.
+
+---
+
+## `v2.20.5` (2026-12-04) — Prepayment Refund Carrying Amount & Unified Available Balance
+- **Carrying Amount Persistence (`accounting.0025`):** Added `carrying_amount` to `SupplierPrepaymentRefund` (`0025_supplierprepaymentrefund_carrying_amount.py`) to preserve exact historical functional carrying value on AP prepayment refunds.
+- **Unified Balance Calculation (`payable_views.py`):** Unified available prepayment balance calculations across AP views and refund endpoints.
+- **Acceptance Tests (`PrepaymentV2205AcceptanceTests`):** Verified multi-invoice partial applications, refund carrying amount FX gain/loss, and remaining balance accuracy.
+
+---
+
+## `v2.20.4` (2026-12-04) — Audit Concurrency Locks, Dynamic Ledger Currency & Parity Verification
+- **TOCTOU Lock Hardening (`prepayment_audit.py`):** Locked parent prepayment rows (`select_for_update()`) prior to reading active applications/refunds and recalculating allocation balances.
+- **Dynamic Ledger Currency (`payable_views.py`):** Resolved ledger currency dynamically via `entry.ledger.currency` instead of hardcoded `"AED"`.
+- **Migration Visibility (`accounting.0024`, `sales.0009`):** Emitted structured JSON warnings when historical allocations require `manual_review`.
+- **Full Stack Parity (`CHECKPOINT_V2_20_4.md`):** Verified 2,146 paired keys across 14 locales, clean `vue-tsc` + `vite build`, and 429 resolved Django URLs.
+
+---
+
+## `v2.20.3` (2026-12-04) — Historical Prepayment Migration Repair & Concurrency Race Tests
+- Added data migrations (`accounting.0024`, `sales.0009`) to repair historical prepayment consumption discrepancies with `manual_review` protection, unified rounding parity, and PostgreSQL multi-thread concurrency tests.
+
+---
+
+## `v2.20.2` (2026-12-04) — Partial Prepayment Reservation Hardening & IFRIC 22 Refund Protection
+- Hardened partial prepayment reservations, eliminated N+1 balance subqueries, and enforced IFRIC 22 refund guards.
+
+---
+
+## `v2.20.0` (2026-12-03) — IFRIC 22 Prepayment Allocations & FX Audit Hardening
+- Introduced `SupplierPrepaymentAllocation` and `CustomerPrepaymentAllocation` with FIFO tranche consumption, `audit_orphan_fx` cutoff hardening, and 14-locale frontend build.
