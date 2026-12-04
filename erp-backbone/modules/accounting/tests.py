@@ -2496,3 +2496,170 @@ class PrepaymentV2205AcceptanceTests(PurchaseOrderFixture, TestCase):
         alloc.consumed_transaction_amount = Decimal("200.00")
         alloc.save(update_fields=["consumed_transaction_amount"])
         self.assertEqual(_prepayment_balances(dep, exclude_invoice_ids=[inv_c.pk])["avail_tx"], Decimal("200.00"))
+
+
+class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
+    def setUp(self):
+        super().setUp()
+        for module in ("inventory", "accounting", "supplier_invoices"):
+            ModuleState.objects.update_or_create(module_id=module, defaults={"enabled": True})
+        with connections["default"].schema_editor() as editor:
+            import_module("accounting.migrations.0002_default_ledger").seed(apps, editor)
+            import_module("accounting.migrations.0006_payable_accounts").seed(apps, editor)
+            import_module("accounting.migrations.0014_multi_currency_core").backfill_multi_currency(apps, editor)
+            import_module("accounting.migrations.0015_multi_currency_ap").seed_ap_fx(apps, editor)
+            import_module("accounting.migrations.0016_seed_fx_accounts").seed_fx_accounts(apps, editor)
+        self.cut = date(2026, 11, 1)
+        self.period = self.post("/api/accounting/periods", {"start": self.cut.isoformat()}, HTTP_IDEMPOTENCY_KEY=uuid4().hex).json()["id"]
+        self.next_period = self.post("/api/accounting/periods", {"start": "2026-12-01"}, HTTP_IDEMPOTENCY_KEY=uuid4().hex).json()["id"]
+        preview = self.post("/api/accounting/cutover", {"cutoff": self.cut.isoformat()}, HTTP_IDEMPOTENCY_KEY=uuid4().hex).json()
+        self.post("/api/accounting/cutover", {"cutoff": self.cut.isoformat(), "token": preview["token"]}, HTTP_IDEMPOTENCY_KEY=uuid4().hex)
+
+    def test_audit_site_filter_batch_size_and_domain_isolation(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from accounting.models import (
+            Account,
+            Ledger,
+            Period,
+            SupplierInvoice,
+            SupplierPrepayment,
+            SupplierPrepaymentAllocation,
+            SupplierPrepaymentApplication,
+        )
+        from accounting.prepayment_audit import audit_and_repair_prepayments
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        p_dec = Period.objects.get(pk=self.next_period)
+        day = date(2026, 12, 4)
+        user = self.admin
+
+        site_east = self.east
+        site_west = self.west
+        supplier = Supplier.objects.create(code="SUP-AUDIT-BATCH", name="Audit Batch Vendor")
+
+        PRModel = PurchaseOrder._meta.get_field("source_pr").related_model
+        base_pr = getattr(self, "pr", None) or PRModel.objects.first()
+        if base_pr is None:
+            base_pr = PRModel.objects.create(number="PR-AUDIT-BATCH", site=site_east, status="approved", lines=[])
+        po = PurchaseOrder.objects.create(
+            number="PO-AUDIT-BATCH",
+            source_pr=base_pr,
+            supplier=supplier,
+            site=site_east,
+            status="issued",
+            currency="AED",
+            lines=[],
+            total=Decimal("1500.00"),
+            snapshot={"currency": "AED", "supplier": supplier.name},
+        )
+
+        ap_acct = Account.objects.filter(ledger=ledger, code="AP-CONTROL").first()
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+
+        def _make_stale_prepay(site, ref_suffix):
+            dep_entry = posted_entry(
+                ledger, p_dec, day, user.username, f"Prepay {ref_suffix}", "ap_prepay",
+                [(prepay_acct, Decimal("1000.00"), site.pk, None, Decimal("1000.00")),
+                 (bank_acct, Decimal("-1000.00"), site.pk, None, Decimal("-1000.00"))],
+                currency="AED", exchange_rate=Decimal("1.00000000"),
+            )
+            dep = SupplierPrepayment.objects.create(
+                supplier=supplier,
+                site=site,
+                reference=f"DEP-{ref_suffix}",
+                currency="AED",
+                exchange_rate=Decimal("1.00000000"),
+                transaction_amount=Decimal("1000.00"),
+                amount=Decimal("1000.00"),
+                entry=dep_entry,
+            )
+            inv = SupplierInvoice.objects.create(
+                supplier_number=f"INV-{ref_suffix}",
+                supplier_number_key=f"INV-{ref_suffix}",
+                draft_lines=[],
+                created_by=user,
+                supplier=supplier,
+                site=site,
+                order=po,
+                currency="AED",
+                exchange_rate=Decimal("1.00000000"),
+                invoice_date=day,
+                due_date=day,
+                status="posted",
+                transaction_total=Decimal("500.00"),
+                total=Decimal("500.00"),
+                declared_total=Decimal("500.00"),
+            )
+            app_entry = posted_entry(
+                ledger, p_dec, day, user.username, f"Apply {ref_suffix}", "ap_prepay_apply",
+                [(ap_acct, Decimal("500.00"), site.pk, None, Decimal("500.00")),
+                 (prepay_acct, Decimal("-500.00"), site.pk, None, Decimal("-500.00"))],
+                currency="AED", exchange_rate=Decimal("1.00000000"),
+            )
+            SupplierPrepaymentApplication.objects.create(
+                prepayment=dep,
+                invoice=inv,
+                transaction_amount=Decimal("500.00"),
+                amount=Decimal("500.00"),
+                entry=app_entry,
+            )
+            alloc = SupplierPrepaymentAllocation.objects.create(
+                prepayment=dep,
+                invoice=inv,
+                status=SupplierPrepaymentAllocation.Status.RESERVED,
+                exchange_rate=Decimal("1.00000000"),
+                transaction_amount=Decimal("500.00"),
+                consumed_transaction_amount=Decimal("0.00"),
+                base_amount=Decimal("500.00"),
+            )
+            return dep, alloc
+
+        _, alloc_east_1 = _make_stale_prepay(site_east, "EAST-1")
+        _, alloc_east_2 = _make_stale_prepay(site_east, "EAST-2")
+        _, alloc_west_1 = _make_stale_prepay(site_west, "WEST-1")
+
+        # 1) Repair restricted to site_east by name with batch_size=1 leaves site_west untouched
+        rep_east = audit_and_repair_prepayments(
+            repair=True, site=site_east.name, domain="ap", batch_size=1
+        )
+        self.assertEqual(rep_east["meta"]["site_id"], site_east.pk)
+        self.assertEqual(rep_east["meta"]["batch_size"], 1)
+        self.assertEqual(rep_east["ap"]["checked"], 2)
+        self.assertEqual(rep_east["ap"]["repaired"], 2)
+        self.assertEqual(rep_east["ar"]["checked"], 0)
+
+        alloc_east_1.refresh_from_db()
+        alloc_east_2.refresh_from_db()
+        alloc_west_1.refresh_from_db()
+        self.assertEqual(alloc_east_1.consumed_transaction_amount, Decimal("500.00"))
+        self.assertEqual(alloc_east_1.status, SupplierPrepaymentAllocation.Status.APPLIED)
+        self.assertEqual(alloc_east_2.consumed_transaction_amount, Decimal("500.00"))
+        self.assertEqual(alloc_west_1.consumed_transaction_amount, Decimal("0.00"))
+        self.assertEqual(alloc_west_1.status, SupplierPrepaymentAllocation.Status.RESERVED)
+
+        # 2) Repair remaining site_west by numeric site ID via management command
+        out = StringIO()
+        call_command(
+            "audit_prepayment_allocations",
+            "--repair",
+            "--site",
+            str(site_west.pk),
+            "--domain",
+            "ap",
+            "--batch-size",
+            "1",
+            "--json",
+            stdout=out,
+        )
+        alloc_west_1.refresh_from_db()
+        self.assertEqual(alloc_west_1.consumed_transaction_amount, Decimal("500.00"))
+        self.assertEqual(alloc_west_1.status, SupplierPrepaymentAllocation.Status.APPLIED)
+
+        # 3) Unknown site raises CommandError
+        with self.assertRaises(CommandError):
+            call_command("audit_prepayment_allocations", "--site", "NON-EXISTENT-SITE")

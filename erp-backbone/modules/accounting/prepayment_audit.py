@@ -1,34 +1,110 @@
 from decimal import Decimal
 from django.apps import apps as django_apps
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 
 ZERO = Decimal("0.00")
+DEFAULT_BATCH_SIZE = 200
 
 
-def _reconcile_ap(registry, *, repair: bool, report: dict):
+def _chunked(seq, size: int):
+    step = max(1, int(size))
+    for i in range(0, len(seq), step):
+        yield seq[i : i + step]
+
+
+def _resolve_site_filter(registry, site):
+    if site is None or str(site).strip() == "":
+        return None
+    Site = registry.get_model("backbone", "Site")
+    raw = str(site).strip()
+    if raw.isdigit():
+        return Site.objects.filter(Q(id=int(raw)) | Q(name__iexact=raw)).values_list("id", flat=True).first()
+    return Site.objects.filter(name__iexact=raw).values_list("id", flat=True).first()
+
+
+def _reconcile_ap(registry, *, repair: bool, report: dict, site_id=None, batch_size: int = DEFAULT_BATCH_SIZE):
     SupplierPrepayment = registry.get_model("accounting", "SupplierPrepayment")
     SupplierPrepaymentAllocation = registry.get_model("accounting", "SupplierPrepaymentAllocation")
     SupplierPrepaymentApplication = registry.get_model("accounting", "SupplierPrepaymentApplication")
     SupplierPrepaymentRefund = registry.get_model("accounting", "SupplierPrepaymentRefund")
 
+    prepay_qs = SupplierPrepayment.objects.order_by("id")
+    if site_id is not None:
+        prepay_qs = prepay_qs.filter(site_id=site_id)
+
+    prepay_ids = list(prepay_qs.values_list("id", flat=True))
+    if not prepay_ids:
+        return
+
+    for batch_ids in _chunked(prepay_ids, batch_size):
+        if repair:
+            with transaction.atomic():
+                _process_ap_batch(
+                    batch_ids,
+                    repair=True,
+                    report=report,
+                    SupplierPrepayment=SupplierPrepayment,
+                    SupplierPrepaymentAllocation=SupplierPrepaymentAllocation,
+                    SupplierPrepaymentApplication=SupplierPrepaymentApplication,
+                    SupplierPrepaymentRefund=SupplierPrepaymentRefund,
+                )
+        else:
+            _process_ap_batch(
+                batch_ids,
+                repair=False,
+                report=report,
+                SupplierPrepayment=SupplierPrepayment,
+                SupplierPrepaymentAllocation=SupplierPrepaymentAllocation,
+                SupplierPrepaymentApplication=SupplierPrepaymentApplication,
+                SupplierPrepaymentRefund=SupplierPrepaymentRefund,
+            )
+
+
+def _process_ap_batch(
+    batch_ids,
+    *,
+    repair: bool,
+    report: dict,
+    SupplierPrepayment,
+    SupplierPrepaymentAllocation,
+    SupplierPrepaymentApplication,
+    SupplierPrepaymentRefund,
+):
     if repair:
         # Lock parent prepayments first, then allocations in deterministic ID order
         # to match operational lock ordering and prevent TOCTOU stale writes.
-        list(SupplierPrepayment.objects.order_by("id").select_for_update().values_list("id", flat=True))
-        allocs = list(SupplierPrepaymentAllocation.objects.order_by("id").select_for_update())
+        list(
+            SupplierPrepayment.objects.filter(id__in=batch_ids)
+            .order_by("id")
+            .select_for_update()
+            .values_list("id", flat=True)
+        )
+        allocs = list(
+            SupplierPrepaymentAllocation.objects.filter(prepayment_id__in=batch_ids)
+            .order_by("id")
+            .select_for_update()
+        )
     else:
-        allocs = list(SupplierPrepaymentAllocation.objects.order_by("id"))
+        allocs = list(
+            SupplierPrepaymentAllocation.objects.filter(prepayment_id__in=batch_ids).order_by("id")
+        )
+
+    if not allocs:
+        return
 
     ap_actual_map = {}
     for row in (
-        SupplierPrepaymentApplication.objects.values("prepayment_id", "invoice_id")
+        SupplierPrepaymentApplication.objects.filter(prepayment_id__in=batch_ids)
+        .values("prepayment_id", "invoice_id")
         .annotate(total_tx=Sum("transaction_amount"))
     ):
         ap_actual_map[(row["prepayment_id"], row["invoice_id"])] = row["total_tx"] or ZERO
 
     ap_refunded_prepays = set(
-        SupplierPrepaymentRefund.objects.values_list("prepayment_id", flat=True).distinct()
+        SupplierPrepaymentRefund.objects.filter(prepayment_id__in=batch_ids)
+        .values_list("prepayment_id", flat=True)
+        .distinct()
     )
 
     for alloc in allocs:
@@ -81,24 +157,70 @@ def _reconcile_ap(registry, *, repair: bool, report: dict):
             report["ap"]["repaired"] += 1
 
 
-def _reconcile_ar(registry, *, repair: bool, report: dict):
+def _reconcile_ar(registry, *, repair: bool, report: dict, site_id=None, batch_size: int = DEFAULT_BATCH_SIZE):
     CustomerPrepaymentAllocation = registry.get_model("sales", "CustomerPrepaymentAllocation")
     Document = registry.get_model("sales", "Document")
 
+    prepay_qs = Document.objects.filter(kind="prepayment").order_by("id")
+    if site_id is not None:
+        prepay_qs = prepay_qs.filter(site_id=site_id)
+
+    prepay_ids = list(prepay_qs.values_list("id", flat=True))
+    if not prepay_ids:
+        return
+
+    for batch_ids in _chunked(prepay_ids, batch_size):
+        if repair:
+            with transaction.atomic():
+                _process_ar_batch(
+                    batch_ids,
+                    repair=True,
+                    report=report,
+                    CustomerPrepaymentAllocation=CustomerPrepaymentAllocation,
+                    Document=Document,
+                )
+        else:
+            _process_ar_batch(
+                batch_ids,
+                repair=False,
+                report=report,
+                CustomerPrepaymentAllocation=CustomerPrepaymentAllocation,
+                Document=Document,
+            )
+
+
+def _process_ar_batch(
+    batch_ids,
+    *,
+    repair: bool,
+    report: dict,
+    CustomerPrepaymentAllocation,
+    Document,
+):
     if repair:
         list(
-            Document.objects.filter(kind="prepayment")
+            Document.objects.filter(kind="prepayment", id__in=batch_ids)
             .order_by("id")
             .select_for_update()
             .values_list("id", flat=True)
         )
-        allocs = list(CustomerPrepaymentAllocation.objects.order_by("id").select_for_update())
+        allocs = list(
+            CustomerPrepaymentAllocation.objects.filter(prepayment_id__in=batch_ids)
+            .order_by("id")
+            .select_for_update()
+        )
     else:
-        allocs = list(CustomerPrepaymentAllocation.objects.order_by("id"))
+        allocs = list(
+            CustomerPrepaymentAllocation.objects.filter(prepayment_id__in=batch_ids).order_by("id")
+        )
+
+    if not allocs:
+        return
 
     ar_actual_map = {}
     posted_applies = Document.objects.filter(
         kind="prepay_apply",
+        source_id__in=batch_ids,
         postingevent__posting__state="posted",
     ).distinct()
     for doc in posted_applies:
@@ -114,9 +236,11 @@ def _reconcile_ar(registry, *, repair: bool, report: dict):
     ar_refunded_prepays = set(
         Document.objects.filter(
             kind__in=("prepay_refund", "refund"),
-            source_id__isnull=False,
+            source_id__in=batch_ids,
             postingevent__posting__state="posted",
-        ).values_list("source_id", flat=True).distinct()
+        )
+        .values_list("source_id", flat=True)
+        .distinct()
     )
 
     for alloc in allocs:
@@ -169,28 +293,45 @@ def _reconcile_ar(registry, *, repair: bool, report: dict):
             report["ar"]["repaired"] += 1
 
 
-def audit_and_repair_prepayments(*, repair=False, apps_registry=None):
+def audit_and_repair_prepayments(
+    *,
+    repair=False,
+    apps_registry=None,
+    site=None,
+    domain: str = "all",
+    batch_size: int = DEFAULT_BATCH_SIZE,
+):
     """
     Reconciles SupplierPrepaymentAllocation (AP) and CustomerPrepaymentAllocation (AR)
     against actual posted prepayment applications per (prepayment_id, invoice_id).
 
-    When `repair=True`, parent prepayments and allocation rows are locked via
-    `select_for_update()` BEFORE reading applications and refunds so concurrent
-    postings cannot be overwritten by stale pre-lock snapshots.
+    Processes prepayments in deterministic ID chunks (`batch_size`) so each batch
+    holds `select_for_update()` locks only for a short atomic transaction.
     """
     registry = apps_registry if apps_registry is not None else django_apps
+    normalized_domain = (domain or "all").strip().lower()
+    if normalized_domain not in ("all", "ap", "ar"):
+        raise ValueError(f"Unsupported domain '{domain}'. Expected one of: all, ap, ar.")
+
+    site_id = None
+    if site is not None and str(site).strip() != "":
+        site_id = _resolve_site_filter(registry, site)
+        if site_id is None:
+            raise ValueError(f"Site '{site}' not found.")
+
     report = {
         "ap": {"checked": 0, "discrepancies": [], "repaired": 0, "manual_review": []},
         "ar": {"checked": 0, "discrepancies": [], "repaired": 0, "manual_review": []},
+        "meta": {
+            "site_id": site_id,
+            "domain": normalized_domain,
+            "batch_size": max(1, int(batch_size)),
+        },
     }
 
-    if repair:
-        with transaction.atomic():
-            _reconcile_ap(registry, repair=True, report=report)
-        with transaction.atomic():
-            _reconcile_ar(registry, repair=True, report=report)
-    else:
-        _reconcile_ap(registry, repair=False, report=report)
-        _reconcile_ar(registry, repair=False, report=report)
+    if normalized_domain in ("all", "ap"):
+        _reconcile_ap(registry, repair=bool(repair), report=report, site_id=site_id, batch_size=batch_size)
+    if normalized_domain in ("all", "ar"):
+        _reconcile_ar(registry, repair=bool(repair), report=report, site_id=site_id, batch_size=batch_size)
 
     return report

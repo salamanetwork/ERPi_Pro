@@ -1,6 +1,6 @@
 import json
-from django.core.management.base import BaseCommand
-from accounting.prepayment_audit import audit_and_repair_prepayments
+from django.core.management.base import BaseCommand, CommandError
+from accounting.prepayment_audit import DEFAULT_BATCH_SIZE, audit_and_repair_prepayments
 
 
 class Command(BaseCommand):
@@ -13,6 +13,25 @@ class Command(BaseCommand):
             help="Safely repair historical discrepancies where no subsequent cash refund exists.",
         )
         parser.add_argument(
+            "--site",
+            type=str,
+            default=None,
+            help="Filter audit/repair to a single Site (by numeric ID or exact name).",
+        )
+        parser.add_argument(
+            "--domain",
+            type=str,
+            choices=("all", "ap", "ar"),
+            default="all",
+            help="Restrict audit/repair to 'ap', 'ar', or 'all' (default: all).",
+        )
+        parser.add_argument(
+            "--batch-size",
+            type=int,
+            default=DEFAULT_BATCH_SIZE,
+            help=f"Number of parent prepayments locked per atomic batch (default: {DEFAULT_BATCH_SIZE}).",
+        )
+        parser.add_argument(
             "--json",
             action="store_true",
             dest="as_json",
@@ -21,15 +40,26 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         repair = bool(options["repair"])
-        report = audit_and_repair_prepayments(repair=repair)
+        try:
+            report = audit_and_repair_prepayments(
+                repair=repair,
+                site=options["site"],
+                domain=options["domain"],
+                batch_size=options["batch_size"],
+            )
+        except ValueError as exc:
+            raise CommandError(str(exc)) from exc
 
         if options["as_json"]:
             self.stdout.write(json.dumps(report, indent=2, ensure_ascii=False))
             return
 
         mode = "REPAIR" if repair else "READ-ONLY AUDIT"
-        self.stdout.write(self.style.NOTICE(f"=== Prepayment Allocation Audit ({mode}) ==="))
-        for domain in ("ap", "ar"):
+        meta = report["meta"]
+        scope = f"site={meta['site_id'] or 'ALL'} domain={meta['domain']} batch_size={meta['batch_size']}"
+        self.stdout.write(self.style.NOTICE(f"=== Prepayment Allocation Audit ({mode} | {scope}) ==="))
+        domains = ("ap", "ar") if meta["domain"] == "all" else (meta["domain"],)
+        for domain in domains:
             sec = report[domain]
             self.stdout.write(
                 f"[{domain.upper()}] checked={sec['checked']} "
