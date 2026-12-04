@@ -653,7 +653,11 @@ def aging(request):
 
 def _prepayment_balances(row, *, exclude_invoice_ids=None):
     from django.db.models import F, Sum
-    ledger_currency = row.ledger.currency if getattr(row, "ledger_id", None) else "AED"
+    ledger_currency = (
+        row.entry.ledger.currency
+        if getattr(row, "entry_id", None) and getattr(row.entry, "ledger_id", None)
+        else "AED"
+    )
     is_fx_row = row.currency != ledger_currency
     use_annotations = (
         exclude_invoice_ids is None
@@ -830,7 +834,7 @@ def prepayments(request):
             .values("total")
         )
         qs = visible(
-            SupplierPrepayment.objects.select_related("supplier", "entry", "purchase_order").annotate(
+            SupplierPrepayment.objects.select_related("supplier", "entry", "entry__ledger", "purchase_order").annotate(
                 ann_applied_tx=Coalesce(Subquery(applied_tx_sq, output_field=dec_field), zero_val),
                 ann_applied_base=Coalesce(Subquery(applied_base_sq, output_field=dec_field), zero_val),
                 ann_refunded_tx=Coalesce(Subquery(refunded_tx_sq, output_field=dec_field), zero_val),
