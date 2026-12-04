@@ -1633,3 +1633,352 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(r2.status_code, 409)
         alloc = SupplierPrepaymentAllocation.objects.get(prepayment=dep, invoice=inv)
         self.assertEqual(alloc.remaining_reserved_transaction_amount, Decimal("500.00"))
+
+
+    def test_v2203_historical_v2201_upgrade_1000_600_100_ap_and_ar(self):
+        """
+        Regression test for v2.20.1 -> v2.20.3 upgrade flaw:
+        A 1,000 USD prepayment with 600 USD reserved for an invoice and 100 USD applied
+        in v2.20.1 inherited status='applied' and consumed=600.00.
+        Running audit_and_repair_prepayments(repair=True) must restore:
+        remaining=900.00, reserved=500.00, available_to_refund=400.00, and block a 401.00 refund.
+        """
+        self.approve()
+        from accounting.models import (
+            Account, Accrual, Currency, ExchangeRate, Ledger, Period,
+            SupplierInvoice, SupplierPrepayment, SupplierPrepaymentAllocation,
+        )
+        from accounting.payable_views import serialize_prepayment
+        from accounting.prepayment_audit import audit_and_repair_prepayments
+        from accounting.services import posted_entry
+        from inventory.models import Receipt
+        from purchasing.models import PurchaseOrder, Requisition, Supplier
+        from sales.models import CustomerPrepaymentAllocation, Document as SalesDocument
+
+        ledger = Ledger.objects.get(pk=1)
+        site = self.east
+        user = self.admin
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        day = date(2026, 12, 10)
+        p_dec = Period.objects.get(pk=self.next_period)
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=day, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.67000000")},
+        )
+        supplier = Supplier.objects.create(code="SUP-UPG-2203", name="Legacy Upgrade Vendor")
+        grni_acct = Account.objects.filter(ledger=ledger, code="AP-GRNI").first() or Account.objects.filter(ledger=ledger, control=True).first()
+        inv_acct = Account.objects.filter(ledger=ledger, kind="asset", detail=True, active=True).first()
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+
+        pr = Requisition.objects.create(title="PO-UPG-2203", site=site, currency="USD", lines=[], total=Decimal("600.00"), status="approved")
+        po = PurchaseOrder.objects.create(
+            source_pr=pr, title="PO-UPG-2203", supplier=supplier, site=site, number="PO-UPG-2203", currency="USD",
+            status="issued", lines=[], total=Decimal("600.00"), snapshot={"supplier": {"name": supplier.name}},
+        )
+        rec = Receipt.objects.create(
+            number="REC-UPG-2203", site=site, order=po, warehouse=self.location.warehouse,
+            lines=[], status="confirmed", confirmed_at=timezone.now(), confirmed_by=user.username,
+        )
+        mov = Movement.objects.create(
+            site=site, item=self.item, location=self.location, receipt=rec,
+            actor=user.username, actor_id=user.pk, occurred_at=timezone.now(),
+            business_date=day, quantity=Decimal("1"), value=Decimal("2202.00"), kind="receipt",
+            facts={"po_line_id": 1, "purchase_unit_id": self.unit.pk, "purchase_quantity": "1", "issued_unit_price": "600.00", "transaction_amount": "600.00"},
+        )
+        acc = Accrual.objects.create(ledger=ledger, receipt_movement=mov, account=grni_acct, inventory_account=inv_acct, remaining=Decimal("2202.00"))
+        inv = SupplierInvoice.objects.create(
+            order=po, supplier=supplier, site=site, supplier_number="SINV-UPG-2203", supplier_number_key="sinv-upg-2203",
+            invoice_date=day, due_date=day, currency="USD", exchange_rate=Decimal("3.67000000"),
+            draft_lines=[{"movement_id": mov.pk, "quantity": "1", "unit_price": "600.00"}],
+            declared_total=Decimal("600.00"), transaction_total=Decimal("600.00"), total=Decimal("2202.00"),
+            status="draft", created_by=user,
+        )
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Legacy $1000", "ap_prepay",
+            [(prepay_acct, Decimal("3670.00"), site.pk, None, Decimal("1000.00")),
+             (bank_acct, Decimal("-3670.00"), site.pk, None, Decimal("-1000.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po,
+            reference="ADV-UPG-2203", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("1000.00"), amount=Decimal("3670.00"), entry=prep_entry,
+        )
+        r_post = self.post(
+            f"/api/ap/invoices/{inv.pk}/post",
+            {"revision": inv.revision, "posting_date": day.isoformat(), "exchange_rate": "3.67000000",
+             "lines": [{"accrual_id": acc.pk, "quantity": "1", "transaction_amount": "600.00", "base_amount": "2202.00"}]},
+        )
+        self.assertIn(r_post.status_code, (200, 201), r_post.content)
+
+        # Apply 100.00 USD
+        r_app = self.post(
+            f"/api/ap/prepayments/{dep.pk}/apply",
+            {"posting_date": day.isoformat(), "reference": "APP-UPG-100", "allocations": [{"invoice_id": inv.pk, "amount": "100.00"}]},
+        )
+        self.assertIn(r_app.status_code, (200, 201))
+
+        # Corrupt the allocation row to simulate the exact v2.20.1 -> v2.20.2 migration bug
+        alloc = SupplierPrepaymentAllocation.objects.get(prepayment=dep, invoice=inv)
+        alloc.consumed_transaction_amount = Decimal("600.00")
+        alloc.status = SupplierPrepaymentAllocation.Status.APPLIED
+        alloc.save(update_fields=["consumed_transaction_amount", "status"])
+
+        # Confirm bug state before repair: 900 / 0 / 900
+        broken_ser = serialize_prepayment(SupplierPrepayment.objects.get(pk=dep.pk))
+        self.assertEqual(broken_ser["remaining_transaction_amount"], "900.00")
+        self.assertEqual(broken_ser["reserved_transaction_amount"], "0.00")
+        self.assertEqual(broken_ser["available_transaction_amount"], "900.00")
+
+        # Run read-only audit first
+        dry_report = audit_and_repair_prepayments(repair=False)
+        self.assertEqual(len(dry_report["ap"]["discrepancies"]), 1)
+        self.assertEqual(dry_report["ap"]["repaired"], 0)
+
+        # Run repair
+        rep_report = audit_and_repair_prepayments(repair=True)
+        self.assertEqual(rep_report["ap"]["repaired"], 1)
+
+        # Verify repaired state: 900 / 500 / 400
+        fixed_ser = serialize_prepayment(SupplierPrepayment.objects.get(pk=dep.pk))
+        self.assertEqual(fixed_ser["remaining_transaction_amount"], "900.00")
+        self.assertEqual(fixed_ser["reserved_transaction_amount"], "500.00")
+        self.assertEqual(fixed_ser["available_transaction_amount"], "400.00")
+
+        # Attempt to refund 401.00 USD must now fail with 409
+        r_ref = self.post(
+            f"/api/ap/prepayments/{dep.pk}/refund",
+            {"posting_date": day.isoformat(), "reference": "REF-UPG-401", "amount": "401.00", "exchange_rate": "3.67000000"},
+        )
+        self.assertEqual(r_ref.status_code, 409)
+
+        # Also test AR historical repair
+        from accounting.models import Posting
+        from sales.models import Customer
+        PostingEvent = SalesDocument._meta.get_field("postingevent").related_model
+        pe_fk = SalesDocument._meta.get_field("postingevent").field.name
+        cust = Customer.objects.create(code="CUST-UPG-2203", name="Legacy AR Customer")
+        ar_dep = SalesDocument.objects.create(
+            site=site, kind="prepayment", customer=cust, currency="USD", exchange_rate=Decimal("3.67000000"),
+            amount=Decimal("1000.00"), date=day,
+        )
+        ar_inv = SalesDocument.objects.create(
+            site=site, kind="invoice", customer=cust, currency="USD", exchange_rate=Decimal("3.67000000"),
+            amount=Decimal("600.00"), date=day,
+        )
+        ar_apply = SalesDocument.objects.create(
+            site=site, kind="prepay_apply", customer=cust, source=ar_dep, currency="USD", exchange_rate=Decimal("3.67000000"),
+            amount=Decimal("100.00"), date=day,
+            lines=[{"invoice_id": ar_inv.pk, "amount": "100.00"}],
+        )
+        pe_obj = PostingEvent.objects.create(**{pe_fk: ar_apply})
+        Posting.objects.create(ledger=ledger, sale=pe_obj, state="posted")
+
+        ar_alloc = CustomerPrepaymentAllocation.objects.create(
+            prepayment=ar_dep, invoice=ar_inv,
+            transaction_amount=Decimal("600.00"),
+            consumed_transaction_amount=Decimal("600.00"),
+            exchange_rate=Decimal("3.67000000"),
+            base_amount=Decimal("2202.00"),
+            status=CustomerPrepaymentAllocation.Status.APPLIED,
+        )
+        ar_rep = audit_and_repair_prepayments(repair=True)
+        self.assertEqual(ar_rep["ar"]["repaired"], 1)
+        ar_alloc.refresh_from_db()
+        self.assertEqual(ar_alloc.consumed_transaction_amount, Decimal("100.00"))
+        self.assertEqual(ar_alloc.status, CustomerPrepaymentAllocation.Status.RESERVED)
+
+    def test_v2203_list_and_detail_base_amount_consistency_multi_tranche(self):
+        """
+        Ensures reserved_amount and available_amount in base currency match identically
+        between the list endpoint (subqueries) and detail serializer across multiple small tranches.
+        """
+        self.approve()
+        from accounting.models import (
+            Account, Currency, ExchangeRate, Ledger, Period,
+            SupplierInvoice, SupplierPrepayment, SupplierPrepaymentAllocation,
+        )
+        from accounting.payable_views import serialize_prepayment
+        from accounting.services import posted_entry
+        from purchasing.models import Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        site = self.east
+        user = self.admin
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        day = date(2026, 12, 10)
+        p_dec = Period.objects.get(pk=self.next_period)
+        rate = Decimal("3.67250000")
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=day, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": rate},
+        )
+        supplier = Supplier.objects.create(code="SUP-RND-2203", name="Rounding Parity Vendor")
+        from purchasing.models import PurchaseOrder, Requisition
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+        pr = Requisition.objects.create(title="PO-RND-2203", site=site, currency="USD", lines=[], total=Decimal("100.00"), status="approved")
+        po = PurchaseOrder.objects.create(
+            source_pr=pr, title="PO-RND-2203", supplier=supplier, site=site, number="PO-RND-2203", currency="USD",
+            status="issued", lines=[], total=Decimal("100.00"), snapshot={"supplier": {"name": supplier.name}},
+        )
+
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Multi-tranche rounding", "ap_prepay",
+            [(prepay_acct, Decimal("734.50"), site.pk, None, Decimal("200.00")),
+             (bank_acct, Decimal("-734.50"), site.pk, None, Decimal("-200.00"))],
+            currency="USD", exchange_rate=rate,
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site,
+            reference="ADV-RND-2203", currency="USD", exchange_rate=rate,
+            transaction_amount=Decimal("200.00"), amount=Decimal("734.50"), entry=prep_entry,
+        )
+        tranches = [
+            (Decimal("33.33"), Decimal("10.00")),
+            (Decimal("33.33"), Decimal("0.00")),
+            (Decimal("33.34"), Decimal("13.34")),
+        ]
+        for idx, (tx_amt, cons_amt) in enumerate(tranches, start=1):
+            inv = SupplierInvoice.objects.create(
+                order=po, supplier=supplier, site=site,
+                supplier_number=f"SINV-RND-{idx}", supplier_number_key=f"sinv-rnd-{idx}",
+                invoice_date=day, due_date=day, currency="USD", exchange_rate=rate,
+                draft_lines=[], declared_total=tx_amt, transaction_total=tx_amt,
+                total=(tx_amt * rate).quantize(Decimal("0.01")),
+                status="posted", created_by=user,
+            )
+            SupplierPrepaymentAllocation.objects.create(
+                prepayment=dep, invoice=inv,
+                transaction_amount=tx_amt,
+                consumed_transaction_amount=cons_amt,
+                exchange_rate=rate,
+                base_amount=(tx_amt * rate).quantize(Decimal("0.01")),
+                status=SupplierPrepaymentAllocation.Status.RESERVED,
+            )
+
+        with self.assertNumQueries(6):
+            resp = self.client.get("/api/ap/prepayments?q=ADV-RND-2203")
+        self.assertEqual(resp.status_code, 200)
+        list_items = resp.json()["items"]
+        self.assertEqual(len(list_items), 1)
+        list_row = list_items[0]
+
+        detail_row = serialize_prepayment(SupplierPrepayment.objects.get(pk=dep.pk))
+        self.assertEqual(list_row["reserved_transaction_amount"], detail_row["reserved_transaction_amount"])
+        self.assertEqual(list_row["reserved_amount"], detail_row["reserved_amount"])
+        self.assertEqual(list_row["available_transaction_amount"], detail_row["available_transaction_amount"])
+        self.assertEqual(list_row["available_amount"], detail_row["available_amount"])
+
+
+class PrepaymentConcurrencyRaceTests(PurchaseOrderFixture, TransactionTestCase):
+    """
+    True multi-connection PostgreSQL race test using ThreadPoolExecutor:
+    Two concurrent refund requests of 300 USD each against a 400 USD free balance
+    must result in exactly ONE 201 Created, ONE 409 Conflict, ONE posted refund entry,
+    and 100.00 USD remaining available.
+    """
+
+    def setUp(self):
+        super().setUp()
+        for module in ("inventory", "accounting", "supplier_invoices"):
+            ModuleState.objects.update_or_create(module_id=module, defaults={"enabled": True})
+        with connections["default"].schema_editor() as editor:
+            import_module("accounting.migrations.0002_default_ledger").seed(apps, editor)
+            import_module("accounting.migrations.0006_payable_accounts").seed(apps, editor)
+            import_module("accounting.migrations.0014_multi_currency_core").backfill_multi_currency(apps, editor)
+            import_module("accounting.migrations.0015_multi_currency_ap").seed_ap_fx(apps, editor)
+            import_module("accounting.migrations.0016_seed_fx_accounts").seed_fx_accounts(apps, editor)
+        self.cut = date(2026, 11, 1)
+        self.period = self.post("/api/accounting/periods", {"start": self.cut.isoformat()}, HTTP_IDEMPOTENCY_KEY=uuid4().hex).json()["id"]
+        self.next_period = self.post("/api/accounting/periods", {"start": "2026-12-01"}, HTTP_IDEMPOTENCY_KEY=uuid4().hex).json()["id"]
+        preview = self.post("/api/accounting/cutover", {"cutoff": self.cut.isoformat()}, HTTP_IDEMPOTENCY_KEY=uuid4().hex).json()
+        self.post("/api/accounting/cutover", {"cutoff": self.cut.isoformat(), "token": preview["token"]}, HTTP_IDEMPOTENCY_KEY=uuid4().hex)
+
+    def test_parallel_refund_race_select_for_update_postgres(self):
+        import json
+        from django.db import connection
+        if connection.vendor != "postgresql":
+            self.skipTest("PostgreSQL-only parallel race test")
+
+        from accounting.models import (
+            Account, Currency, ExchangeRate, Ledger, Period,
+            SupplierPrepayment, SupplierPrepaymentRefund,
+        )
+        from accounting.payable_views import serialize_prepayment
+        from accounting.services import posted_entry
+        from purchasing.models import Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        site = self.east
+        user = self.admin
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        day = date(2026, 12, 10)
+        p_dec = Period.objects.get(pk=self.next_period)
+        ExchangeRate.objects.update_or_create(
+            ledger=ledger, from_currency="USD", to_currency="AED",
+            effective_date=day, rate_type=ExchangeRate.RateType.SPOT,
+            defaults={"rate": Decimal("3.67000000")},
+        )
+        supplier = Supplier.objects.create(code="SUP-RACE-2203", name="Race Supplier")
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Race $400", "ap_prepay",
+            [(prepay_acct, Decimal("1468.00"), site.pk, None, Decimal("400.00")),
+             (bank_acct, Decimal("-1468.00"), site.pk, None, Decimal("-400.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site,
+            reference="ADV-RACE-400", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("400.00"), amount=Decimal("1468.00"), entry=prep_entry,
+        )
+
+        from django.conf import settings
+        session_cookie_name = settings.SESSION_COOKIE_NAME
+        session_key = self.client.cookies[session_cookie_name].value
+
+        barrier = Barrier(2)
+
+        def attempt_refund(idx):
+            connections.close_all()
+            try:
+                c = Client()
+                c.cookies[session_cookie_name] = session_key
+                barrier.wait(timeout=5)
+                resp = c.post(
+                    f"/api/ap/prepayments/{dep.pk}/refund",
+                    data=json.dumps({
+                        "posting_date": day.isoformat(),
+                        "reference": f"REF-RACE-{idx}",
+                        "amount": "300.00",
+                        "exchange_rate": "3.67000000",
+                    }),
+                    content_type="application/json",
+                    HTTP_IDEMPOTENCY_KEY=uuid4().hex,
+                )
+                return resp.status_code, resp.content.decode("utf-8", errors="ignore")
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(attempt_refund, 1)
+            f2 = pool.submit(attempt_refund, 2)
+            results = [f1.result(), f2.result()]
+
+        statuses = sorted(r[0] for r in results)
+        self.assertEqual(statuses, [201, 409], f"Unexpected concurrent statuses: {results}")
+        self.assertEqual(SupplierPrepaymentRefund.objects.filter(prepayment=dep).count(), 1)
+        final_ser = serialize_prepayment(SupplierPrepayment.objects.get(pk=dep.pk))
+        self.assertEqual(final_ser["available_transaction_amount"], "100.00")
