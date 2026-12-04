@@ -2,7 +2,6 @@ import json
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
-from backbone.validation import Problem
 from planner.models import PlannerBoard, PlannerCard
 
 User = get_user_model()
@@ -69,9 +68,8 @@ class PlannerModuleTests(TestCase):
         self.assertEqual(boot.status_code, 200)
 
         # Validation: title is required
-        with self.assertRaises(Problem) as ctx:
-            self._post_json("/api/planner/boards", {"visibility": "personal"})
-        self.assertEqual(ctx.exception.status, 400)
+        bad_res = self._post_json("/api/planner/boards", {"visibility": "personal"})
+        self.assertEqual(bad_res.status_code, 400, bad_res.content)
 
         # Create personal board (creates 4 default buckets)
         res = self._post_json(
@@ -161,9 +159,8 @@ class PlannerModuleTests(TestCase):
         # Uninvited user cannot view shared board
         other_client = Client()
         other_client.force_login(self.member)
-        with self.assertRaises(Problem) as ctx:
-            other_client.get(f"/api/planner/boards/{board_id}")
-        self.assertIn(ctx.exception.status, (403, 404))
+        denied_res = other_client.get(f"/api/planner/boards/{board_id}")
+        self.assertIn(denied_res.status_code, (403, 404), denied_res.content)
 
         # Invite member with member role
         add_mem = self._post_json(
