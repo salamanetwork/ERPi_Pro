@@ -472,6 +472,7 @@ class SupplierPrepaymentRefund(models.Model):
     exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, default=Decimal("1.00000000"))
     transaction_amount = models.DecimalField(max_digits=26, decimal_places=2)
     amount = models.DecimalField(max_digits=26, decimal_places=2)
+    prepayment_carrying_amount = models.DecimalField(max_digits=26, decimal_places=2, default=0)
     entry = models.OneToOneField(Entry, on_delete=models.PROTECT, related_name="supplier_prepayment_refund")
 
     class Meta:

@@ -285,14 +285,7 @@ def post_invoice(request, pk):
             for dep in open_prepayments:
                 if remaining_to_cover <= ZERO:
                     break
-                applied_tx = dep.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-                reserved_tx = (
-                    dep.rate_allocations.exclude(invoice_id=current.pk).aggregate(v=Sum("transaction_amount"))["v"]
-                    or ZERO
-                )
-                refunded_tx = dep.refunds.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-                consumed_tx = max(applied_tx, reserved_tx) + refunded_tx
-                avail_tx = dep.transaction_amount - consumed_tx
+                avail_tx = _prepayment_balances(dep, exclude_invoice_ids=[current.pk])["avail_tx"]
                 if avail_tx <= ZERO:
                     continue
                 take_tx = min(remaining_to_cover, avail_tx)
@@ -679,7 +672,7 @@ def _prepayment_balances(row, *, exclude_invoice_ids=None):
         applied_tx = row.applications.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
         applied_base = row.applications.aggregate(v=Sum("amount"))["v"] or ZERO
         refunded_tx = row.refunds.aggregate(v=Sum("transaction_amount"))["v"] or ZERO
-        refunded_base = row.refunds.aggregate(v=Sum("amount"))["v"] or ZERO
+        refunded_base = row.refunds.aggregate(v=Sum("prepayment_carrying_amount"))["v"] or ZERO
         res_qs = row.rate_allocations.filter(status=SupplierPrepaymentAllocation.Status.RESERVED)
         if exclude_invoice_ids:
             res_qs = res_qs.exclude(invoice_id__in=list(exclude_invoice_ids))
@@ -798,7 +791,7 @@ def prepayments(request):
         refunded_base_sq = (
             SupplierPrepaymentRefund.objects.filter(prepayment=OuterRef("pk"))
             .values("prepayment")
-            .annotate(total=Sum("amount"))
+            .annotate(total=Sum("prepayment_carrying_amount"))
             .values("total")
         )
         from django.db.models import Case, When
@@ -1147,6 +1140,7 @@ def refund_prepayment(request, pk):
                     exchange_rate=refund_rate,
                     transaction_amount=tx_refund,
                     amount=bank_base,
+                    prepayment_carrying_amount=prepay_base,
                     entry=rev_entry,
                 )
         except IntegrityError as failure:
