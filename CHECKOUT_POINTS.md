@@ -31,3 +31,9 @@ Last updated: 2026-12-05 12:17 UTC
 | `v2.14.0-beta.2` | `5921244` | `2026-11-30T20:01:03+04:00` | ERPi Pro v2.14.0-beta.2: Multi-currency subscriptions billing, deferred revenue schedule, and FX settlement | `git checkout v2.14.0-beta.2` |
 
 - **`v2.20.16` (2026-12-05):** Priority 5 — Period-End FX Revaluation Wizard integrated into Period Close Readiness drawer with inline preview/post, auto-refresh of readiness status, 14-locale i18n sync (`2,212` keys), and `test_period_readiness_fx_revaluation_wizard_flow` (`58` accounting tests, `94` backbone tests, `32` contracts passing).
+
+## v2.20.17 — Priority 6: Period Close Roll-Forward & Provenance Drill-Down (2026-12-05)
+- **Branch:** `master` | **Tag:** `v2.20.17`
+- **Frontend (`AccountingPage.vue`):** Auto-advance readiness audit to next open period on close, inline `Open next period` CTA when closed with no subsequent open period, inline `Open` journal drill-down & period-scoped `Export exceptions CSV` in `provenance_exceptions` table, and clean FX wizard reset on period switch.
+- **i18n:** `2,216` paired keys across all 14 locales.
+- **Tests:** `153` tests passing (`accounting` + `backbone`), including `test_period_close_roll_forward_and_provenance_drilldown`.
