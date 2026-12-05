@@ -115,3 +115,5 @@
 - **Frontend (`AccountingPage.vue`):** Auto-advance readiness audit to next open period on close, inline `Open next period` CTA when closed with no subsequent open period, inline `Open` journal drill-down & period-scoped `Export exceptions CSV` in `provenance_exceptions` table, and clean FX wizard reset on period switch.
 - **i18n:** `2,216` paired keys across all 14 locales.
 - **Tests:** `153` tests passing (`accounting` + `backbone`), including `test_period_close_roll_forward_and_provenance_drilldown`.
+
+- **Architecture Checkout Map:** Saved in `PROJECT_ARCHITECTURE_CHECKOUT.md` (verified at `v2.20.17` on `master`).

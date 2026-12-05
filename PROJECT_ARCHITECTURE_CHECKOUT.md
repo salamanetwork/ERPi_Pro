@@ -1,0 +1,82 @@
+# ERPi_Pro — Project Architecture Map & Checkout Reference (v2.20.17)
+
+**Default Git Branch:** `master`  
+**Current Verified Tag:** `v2.20.17`  
+**Snapshot Scope:** 765 source files across Core Backbone, Business Modules, and Vue 3 TypeScript Frontend.
+
+---
+
+## 1. Repository Tree & Module Responsibilities
+
+```text
+ERPi_Pro/
+├── AI_HANDOFF.md                         # سجل التسليم المستمر وحالة الإصدارات
+├── CHECKOUT_POINTS.md                    # نقاط المراجعة المرجعية لكل إصدار
+├── PROJECT_ARCHITECTURE_CHECKOUT.md      # الخريطة الشجرية والمعمارية المعتمدة (هذا الملف)
+├── ARCHITECTURE_GUIDE.md / DEPLOYMENT_GUIDE_AR.md / MODULE_CONTRACT_AR.md
+├── ACCEPTANCE_V2_20_*_AR.md / RELEASE_NOTES_V2_20_*.md
+└── erp-backbone/
+    ├── manage.py & docker-compose.yml & locales.json
+    ├── backbone/                         # النواة المركزية للمنصة (Core Platform & Kernel)
+    │   ├── models.py / settings.py / urls.py / views.py / http.py / gateway.py
+    │   ├── iam.py / access.py / delegations.py / mfa.py / security_health.py / deletion.py
+    │   ├── module_contract.py / test_module_contract.py   # عقود الموديولات والامتثال المعماري
+    │   ├── registry.py / navigation.py / menu_api.py / dashboard_studio.py / company_profile.py
+    │   ├── services/                     # Outbox, Inbox, Reports, Printing, CSV, Numbering, Saved Views
+    │   └── management/commands/          # audit_modules, erp_preflight, seed_demo, erp_backup
+    │
+    ├── modules/                          # وحدات الأعمال المستقلة (Plug-in Business Modules)
+    │   ├── accounting/                   # المحاسبة العامة، العملات المتعددة، المقدمات، وإقفال الفترات
+    │   │   ├── models.py                 # Ledger, Account, Period, PeriodCloseAuditLog, Entry, Posting, FX, Prepayments
+    │   │   ├── views.py                  # نقاط نهاية الفترات، الجاهزية، التدقيق (audit-log)، القيود، وإعادة تقييم FX
+    │   │   ├── services.py               # محرك القيود والترحيل وقفل الفترات (close / reopen)
+    │   │   ├── prepayment_audit.py       # فحص أصل القيمة الدفترية للمقدمات + تقييم جاهزية إقفال الفترة
+    │   │   ├── revaluation.py            # محرك إعادة تقييم العملات غير المحققة والعكس التلقائي (IAS 21)
+    │   │   ├── payables.py / payable_views.py / budgeting.py / centers.py / chart.py
+    │   │   └── tests.py / test_budgeting.py / test_payables.py
+    │   │
+    │   ├── assets/                       # الأصول الثابتة والإهلاك والتكلفة التاريخية بالعملات
+    │   ├── bank_reconciliation/          # التسوية البنكية (Engine + OFX Parser + UI)
+    │   ├── billing_core/                 # الفوترة الأساسية والإشعارات الدائنة
+    │   ├── crm/                          # إدارة علاقات العملاء والفرص وعروض الأسعار
+    │   ├── expenses/                     # مصروفات الموظفين والعُهد
+    │   ├── helpdesk/                     # الدعم الفني واتفاقيات مستوى الخدمة (SLA)
+    │   ├── hr/                           # الموارد البشرية، الحضور والانصراف، والرواتب متعددة العملات
+    │   ├── internal_messaging/           # المراسلات الداخلية
+    │   ├── inventory/                    # المخزون والمستودعات والحركات المخزنية
+    │   ├── manufacturing/                # التصنيع وقوائم المواد (BOM) وأوامر الإنتاج
+    │   └── marketing/                    # التسويق والقوالب
+    │
+    └── frontend/                         # واجهة Vue 3 + TypeScript + Vite
+        ├── scripts/check-i18n.mjs        # أداة التحقق من تزامن مفاتيح الترجمة الـ 14 (2,216 مفتاح)
+        └── src/
+            ├── AccountingPage.vue        # الواجهة المحاسبية الكاملة (القيود، التقارير، FX، المقدمات، الإقفال)
+            ├── App.vue / SidebarNavigation.vue / CommandPalette.vue / WorkspacePage.vue
+            ├── api.ts / i18n.ts / formValidation.ts / useUnifiedNotice.ts
+            └── locales/ (ar, en, de, es, fa, fr, hi, ja, pl, ru, tr, ur, zh-Hans, zh-Hant)
+```
+
+---
+
+## 2. Accounting Domain Reference (`v2.20.17` Baseline)
+
+* **Models (`erp-backbone/modules/accounting/models.py`):**
+  * `Ledger`, `Account`, `Period`, `PeriodCloseAuditLog` (migration `0028`), `Entry`, `EntryLine`, `Posting`, `FxRate`, `FxRevaluationRun`, `SupplierPrepayment`, `SupplierPrepaymentAllocation`, `SupplierPrepaymentApplication`, `SupplierPrepaymentRefund`.
+* **Endpoints (`erp-backbone/modules/accounting/views.py`):**
+  * `GET /api/accounting/periods/<pk>/readiness` -> `evaluate_period_close_readiness`
+  * `POST /api/accounting/periods/<pk>/close` & `POST /api/accounting/periods/<pk>/reopen`
+  * `GET /api/accounting/periods/<pk>/audit-log` (`?export=csv`)
+  * `GET /api/accounting/prepayment-provenance` (`?period_id=...&exceptions_only=1&export=csv`)
+  * `POST /api/accounting/fx/revalue` & `GET /api/accounting/fx/revaluations`
+* **Frontend (`erp-backbone/frontend/src/AccountingPage.vue`):**
+  * Period-close readiness drawer with inline FX revaluation wizard (`v2.20.16`), one-click period close, automatic roll-forward to next open period, inline `Open next period` CTA, and inline provenance drill-down + CSV export (`v2.20.17`).
+
+---
+
+## 3. Verification Commands
+
+```bash
+npm --prefix erp-backbone/frontend run build
+.venv/bin/python erp-backbone/manage.py test accounting backbone --verbosity=1
+.venv/bin/python erp-backbone/manage.py test backbone.test_module_contract --verbosity=1
+```
