@@ -13,8 +13,11 @@ ERPi_Pro/
 ├── AI_HANDOFF.md                         # سجل التسليم المستمر وحالة الإصدارات
 ├── CHECKOUT_POINTS.md                    # نقاط المراجعة المرجعية لكل إصدار
 ├── PROJECT_ARCHITECTURE_CHECKOUT.md      # الخريطة الشجرية والمعمارية المعتمدة (هذا الملف)
-├── ARCHITECTURE_GUIDE.md / DEPLOYMENT_GUIDE_AR.md / MODULE_CONTRACT_AR.md
-├── ACCEPTANCE_V2_20_*_AR.md / RELEASE_NOTES_V2_20_*.md
+├── docs/                                 # مجلد التوثيق التطويري (يُستبعد في الإنتاج)
+│   ├── acceptance/                       # تقارير القبول (ACCEPTANCE_*.md)
+│   ├── checkpoints/                      # نقاط الفحص التفصيلية (CHECKPOINT_*.md)
+│   ├── releases/                         # ملاحظات الإصدارات (RELEASE_NOTES_*.md)
+│   └── guides/                           # الأدلة المعمارية والتشغيلية والعقود
 └── erp-backbone/
     ├── manage.py & docker-compose.yml & locales.json
     ├── backbone/                         # النواة المركزية للمنصة (Core Platform & Kernel)

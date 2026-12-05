@@ -6,7 +6,8 @@
 
 - **المرجع في Git:** الوسم `v2.20.17` (`commit 5c6160a`) على فرع `master` (متزامن مع `origin/master`).
 - **الخريطة المعمارية المعتمدة:** `PROJECT_ARCHITECTURE_CHECKOUT.md` (765 ملف مصدري عبر النواة والموديولات وواجهة Vue 3).
-- **وثيقة القبول:** `ACCEPTANCE_V2_20_17_AR.md` | **ملاحظات الإصدار:** `RELEASE_NOTES_V2_20_17.md`
+- **وثيقة القبول:** `docs/acceptance/ACCEPTANCE_V2_20_17_AR.md` | **ملاحظات الإصدار:** `docs/releases/RELEASE_NOTES_V2_20_17.md` (إن وُجد)
+- **تنظيم التوثيق (`docs/`):** تم نقل كافة تقارير القبول (`docs/acceptance/`)، ونقاط الفحص التفصيلية (`docs/checkpoints/`)، وملاحظات الإصدار (`docs/releases/`)، والأدلة المعمارية والتشغيلية (`docs/guides/`) من الجذر إلى مجلد `docs/` لإبقاء جذر المستودع نظيفاً وجاهزاً للنشر الإنتاجي (حيث يمكن استبعاد `docs/` بالكامل في بيئة الإنتاج).
 - **بنية المشروع المعتمدة عند `v2.20.17`:**
   - **Core Backbone (`erp-backbone/backbone/`):** الهوية والصلاحيات (`iam.py`, `access.py`, `mfa.py`, `delegations.py`), عقود الوحدات (`module_contract.py`), التقارير والطباعة والاستيراد/التصدير (`services/`).
   - **Accounting Domain (`erp-backbone/modules/accounting/`):**
@@ -24,11 +25,11 @@
 ## سجل الإصدارات السابقة (LIFO — من الأحدث إلى الأقدم)
 
 ### `v2.20.16` — Priority 5: معالج إعادة تقييم العملات في درج جاهزية الإقفال (2026-12-05)
-- **المرجع في Git:** الوسم `v2.20.16` (`commit 3fb0e71`) | **القبول:** `ACCEPTANCE_V2_20_16_AR.md`
+- **المرجع في Git:** الوسم `v2.20.16` (`commit 3fb0e71`) | **القبول:** `docs/acceptance/ACCEPTANCE_V2_20_16_AR.md`
 - **الملخص:** دمج معالج إعادة تقييم العملات بنهاية الفترة (`Preview & Post FX Revaluation`) مباشرة داخل درج جاهزية إقفال الفترة مع تحديث تلقائي لحالة الجاهزية ومزامنة 14 لغة (`2,212` مفتاح) و`58` اختبار محاسبة.
 
 ### `v2.20.15` — Priority 4: حوكمة القفل المتسلسل للفترات وضوابط إعادة تقييم العملات (2026-12-05)
-- **المرجع في Git:** الوسم `v2.20.15` (`commit e6ceec5`) | **القبول:** `ACCEPTANCE_V2_20_15_AR.md`
+- **المرجع في Git:** الوسم `v2.20.15` (`commit e6ceec5`) | **القبول:** `docs/acceptance/ACCEPTANCE_V2_20_15_AR.md`
 - **الملخص:** فرض التسلسل الزمني لإقفال وإعادة فتح الفترات (`PeriodCloseAuditLog` migration `0028`) ومنع تجاوز أخطاء الإقفال الحرجة مع سجل تدقيق وتصدير CSV.
 
 ### `v2.20.12` — تصدير CSV وPDF لأصل القيمة الدفترية وروابط تسويات العملات (2026-12-05)
@@ -36,11 +37,11 @@
 - **الملخص:** إضافة تصدير CSV وPDF لتقارير `prepayment-provenance` و`fx-adjustment-links` مع فلاتر الفترة والنطاق الزمني (`v2.20.11`) والانتقال المباشر من شاشة إعادة التقييم (`v2.20.10`) ولوحة مراقبة التدقيق (`v2.20.9`).
 
 ### `v2.20.8` — دقة التدقيق وربط قيود تسوية العملات الصريح (2026-12-05)
-- **المرجع في Git:** الوسم `v2.20.8` (`commit d70a28f`) | **القبول:** `ACCEPTANCE_V2_20_8_AR.md`
+- **المرجع في Git:** الوسم `v2.20.8` (`commit d70a28f`) | **القبول:** `docs/acceptance/ACCEPTANCE_V2_20_8_AR.md`
 - **الملخص:** ربط قيود تسوية فروق العملة صراحةً بالمستندات وإضافة أمر `audit_carrying_amount_sources` واجتياز 52 اختباراً محاسبياً.
 
 ### `v2.20.7` — عزل القيمة الدفترية للتطبيقات والمطابقة الثلاثية (2026-12-04)
-- **المرجع في Git:** الوسم `v2.20.7` (`commit cb30da5`) | **القبول:** `ACCEPTANCE_V2_20_7_AR.md`
+- **المرجع في Git:** الوسم `v2.20.7` (`commit cb30da5`) | **القبول:** `docs/acceptance/ACCEPTANCE_V2_20_7_AR.md`
 - **الملخص:** عزل `prepayment_carrying_amount` في `SupplierPrepaymentApplication` (`accounting.0026`) وترقية `audit_orphan_fx` للمطابقة الثلاثية وإغلاق التسوية التاريخية (`47/47` اختباراً).
 
 ---
@@ -104,7 +105,7 @@
   - Added `FxAdjustmentLink` (`0027_fxadjustmentlink`) with automatic backfill for legacy adjustments (`Entry#194`), decoupling audit pairing from journal entry descriptions.
   - Added streaming `audit_carrying_amount_sources` command classifying provenance (`direct_gl_line`, `proportional_allocation`, `ambiguous_gl_lines`, `recomputed_fallback`).
   - Unified site resolution (`_resolve_site_filter`) across `--site` and `--site-name`.
-- **Verification:** `52/52` accounting tests passing (`OK`); live `audit_orphan_fx`, `audit_carrying_amount_sources`, and `audit_prepayment_allocations` all `CLEAN`. See `ACCEPTANCE_V2_20_8_AR.md`.
+- **Verification:** `52/52` accounting tests passing (`OK`); live `audit_orphan_fx`, `audit_carrying_amount_sources`, and `audit_prepayment_allocations` all `CLEAN`. See `docs/acceptance/ACCEPTANCE_V2_20_8_AR.md`.
 
 ## Release v2.20.11 (2026-12-05)
 - **Prepayment Provenance & FX Adjustment Links Filtering:** Added `period_id`, `date_from`, and `date_to` filtering (`entry__date`) with strict validation (`400 Bad Request` on invalid/reversed dates) in `prepayment_audit.py` and `views.py`.
