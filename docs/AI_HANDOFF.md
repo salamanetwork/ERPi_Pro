@@ -11,3 +11,11 @@
   - Added `Prepayment provenance & FX links` report under Accounting → Reports with 4 provenance summary cards, filterable provenance table, FX adjustment links table, and direct `openEntry` drill-down.
   - Synced `2,161` paired translations across all 14 locales and rebuilt frontend bundle.
 - **Verification:** `147/147` tests passing (`accounting` + `backbone`), live audits `CLEAN`, documented in `docs/ACCEPTANCE_V2_20_9_AR.md`.
+
+
+---
+
+## Release v2.20.10 — Direct Provenance Navigation from FX Revaluation (2026-12-05)
+- **Frontend Navigation (`AccountingPage.vue`):**
+  - Added `openProvenanceFromRevaluation()` and a direct shortcut button (`Prepayment provenance & FX links`) inside the `FX revaluation` setup tab (`Accounting setup -> FX revaluation`) that switches to `Reports`, selects `prepayment_provenance`, resets filters, and triggers `loadReport()` immediately.
+- **Build & Static Assets:** Rebuilt frontend bundle (`npm run build`) and updated collected static files (`collectstatic`).

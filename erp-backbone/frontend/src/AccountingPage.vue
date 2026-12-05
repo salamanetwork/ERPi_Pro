@@ -363,6 +363,13 @@ function loadReport() {
     report.value = await api<Report>('/accounting/reports/' + statement.value + '?' + query)
   })
 }
+function openProvenanceFromRevaluation() {
+  statement.value = 'prepayment_provenance'
+  provenanceSourceFilter.value = ''
+  provenanceExceptionsOnly.value = false
+  navigate('reports')
+  loadReport()
+}
 function openRevaluationFromExposure(asOfDate: string) {
   fxRevalDate.value = asOfDate
   setupForm.value = 'revaluation'; void loadFxRevalRuns()
