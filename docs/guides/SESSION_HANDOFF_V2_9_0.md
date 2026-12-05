@@ -95,3 +95,12 @@ All modules reside under `erp-backbone/modules/` and follow the strict module co
    - Cross-module analytics & `DashboardStudio` custom widget enhancements.
    - Automated PDF/print template refinements (`Noto Arabic` RTL rendering verification across invoices, payslips, and POs).
    - Extended Playwright E2E coverage for `UI Zoom` persistence and `Lightbox` interactions across all 19 modules.
+
+## `v2.20.18` — Priority 7: Period Close Governance & Override KPI Dashboard (2026-12-05)
+- **Release Tag:** `v2.20.18` (`e9bed36`) | **Head Commit:** `5328943`
+- **Status:** Verified & Released (`295/295` Django tests, `32/32` module contracts, `2,233` i18n keys across 14 locales, `vue-tsc` + `vite build` clean).
+- **Delivered:** `GET /api/accounting/periods/governance-summary` (KPIs, top actors, filters, `UTF-8-SIG` CSV export) + `AccountingPage.vue` governance dashboard (6 KPI cards, filter bar, actors breakdown, audit table).
+- **Artifacts:**
+  - `docs/checkpoints/CHECKPOINT_V2_20_18.md`
+  - `docs/acceptance/ACCEPTANCE_V2_20_18_AR.md`
+  - `docs/releases/RELEASE_NOTES_V2_20_18.md`

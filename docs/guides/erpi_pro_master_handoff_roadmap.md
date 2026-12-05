@@ -117,3 +117,12 @@ In development the scheduler and Celery worker use the existing notifications qu
   - **`v2.19.0`:** `IAS 21.16` non-monetary customer & supplier prepayments (`AR-PREPAY`, `AP-PREPAY`, migration `accounting.0019_prepayments_ias21`), historical-rate invoice application with zero FX gain/loss, credit note realized FX netting (`IAS 21.28`), and partial-receipt base clamping.
 - **Quality & Verification Gates:** **444 / 444** backend tests passing, **29 / 29** module contracts passing, and **2,047** synchronized i18n keys across 9 locales.
 - **Canonical Reference Docs:** `AI_HANDOFF.md`, `CHECKPOINT_V2_19_0.md`, `FX_IAS21_COMPLETE_GUIDE.md`, and `ACCEPTANCE_V2_19_0_AR.md`.
+
+## `v2.20.18` — Priority 7: Period Close Governance & Override KPI Dashboard (2026-12-05)
+- **Release Tag:** `v2.20.18` (`e9bed36`) | **Head Commit:** `5328943`
+- **Status:** Verified & Released (`295/295` Django tests, `32/32` module contracts, `2,233` i18n keys across 14 locales, `vue-tsc` + `vite build` clean).
+- **Delivered:** `GET /api/accounting/periods/governance-summary` (KPIs, top actors, filters, `UTF-8-SIG` CSV export) + `AccountingPage.vue` governance dashboard (6 KPI cards, filter bar, actors breakdown, audit table).
+- **Artifacts:**
+  - `docs/checkpoints/CHECKPOINT_V2_20_18.md`
+  - `docs/acceptance/ACCEPTANCE_V2_20_18_AR.md`
+  - `docs/releases/RELEASE_NOTES_V2_20_18.md`

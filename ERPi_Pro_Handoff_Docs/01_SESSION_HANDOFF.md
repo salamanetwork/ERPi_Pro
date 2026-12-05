@@ -20,3 +20,12 @@ You are inspecting **ERPi Pro (`v2.11.0`)**, a full-stack multi-tenant Enterpris
 1. **Logic & Domain Audit:** Perform a cross-module business logic review (Accounting double-entry invariants, Inventory stock valuation/movements, POS-01 checkout & receipt printing, Procurement-to-Pay, Order-to-Cash, HR/Payroll).
 2. **Knowledge Graph / Tree Mapping:** Map relationships between Django models, REST API endpoints, and Vue page components.
 3. **Edge-Case & Security Hardening:** Audit multi-site data isolation, permission checks (`may(...)`), and state machine transitions (`draft` -> `issued`/`posted` -> `voided`/`reopened`).
+
+## `v2.20.18` — Priority 7: Period Close Governance & Override KPI Dashboard (2026-12-05)
+- **Release Tag:** `v2.20.18` (`e9bed36`) | **Head Commit:** `5328943`
+- **Status:** Verified & Released (`295/295` Django tests, `32/32` module contracts, `2,233` i18n keys across 14 locales, `vue-tsc` + `vite build` clean).
+- **Delivered:** `GET /api/accounting/periods/governance-summary` (KPIs, top actors, filters, `UTF-8-SIG` CSV export) + `AccountingPage.vue` governance dashboard (6 KPI cards, filter bar, actors breakdown, audit table).
+- **Artifacts:**
+  - `docs/checkpoints/CHECKPOINT_V2_20_18.md`
+  - `docs/acceptance/ACCEPTANCE_V2_20_18_AR.md`
+  - `docs/releases/RELEASE_NOTES_V2_20_18.md`
