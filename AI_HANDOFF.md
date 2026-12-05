@@ -1,28 +1,47 @@
 # AI Handoff — ERPi_Pro (`salamanetwork/ERPi_Pro`)
 
-## حالة الإصدار الحالي: `v2.20.12` (معتمد ومغلق — 2026-12-05)
+> **LIFO Policy (الأحدث أولاً):** هذا الملف مرتّب تنازلياً من أحدث إصدار (`v2.20.17`) في الأعلى إلى الإصدارات الأقدم.
 
-- **المرجع في Git:** الوسم `v2.20.7` (`commit 2f93add` فوق `6eb2aea`).
-- **وثيقة القبول:** `ACCEPTANCE_V2_20_7_AR.md`
-- **أبرز التغييرات المعتمدة:**
-  1. عزل `prepayment_carrying_amount` في `SupplierPrepaymentApplication` (`accounting.0026`) ومنع انحرافات `AP-PREPAY` عند اختلاف أسعار الصرف بين التطبيق والرد.
-  2. ترقية `audit_orphan_fx` للمطابقة الثلاثية (`three_way_gl_drift` و `counterpart_fx_drift`) واحتساب قيود `fx_adjustment` الموثقة.
-  3. تشديد عزل المواقع في `prepayment_audit.py` و `audit_prepayment_allocations.py` مع إلزام `--all-sites` للإصلاح الشامل.
-  4. إغلاق التسوية التاريخية للدفعة `VP-000001` (`Entry#194`) واجتياز `audit_orphan_fx --strict --fail-on-orphan` بحالة `CLEAN` وجميع اختبارات `accounting` (`47/47`).
+## حالة الإصدار الحالي: `v2.20.17` (معتمد ومغلق — 2026-12-05)
+
+- **المرجع في Git:** الوسم `v2.20.17` (`commit 5c6160a`) على فرع `master` (متزامن مع `origin/master`).
+- **الخريطة المعمارية المعتمدة:** `PROJECT_ARCHITECTURE_CHECKOUT.md` (765 ملف مصدري عبر النواة والموديولات وواجهة Vue 3).
+- **وثيقة القبول:** `ACCEPTANCE_V2_20_17_AR.md` | **ملاحظات الإصدار:** `RELEASE_NOTES_V2_20_17.md`
+- **بنية المشروع المعتمدة عند `v2.20.17`:**
+  - **Core Backbone (`erp-backbone/backbone/`):** الهوية والصلاحيات (`iam.py`, `access.py`, `mfa.py`, `delegations.py`), عقود الوحدات (`module_contract.py`), التقارير والطباعة والاستيراد/التصدير (`services/`).
+  - **Accounting Domain (`erp-backbone/modules/accounting/`):**
+    - `models.py`: `Ledger`, `Account`, `Period`, `PeriodCloseAuditLog` (migration `0028`), `Entry`, `EntryLine`, `Posting`, `FxRate`, `FxRevaluationRun`, `SupplierPrepayment*`.
+    - `views.py` & `services.py`: إقفال وإعادة فتح الفترات (`close`/`reopen`)، الجاهزية (`readiness`)، سجل التدقيق (`audit-log` + CSV)، أصل القيمة الدفترية (`prepayment-provenance` + CSV)، وإعادة تقييم العملات (`fx/revalue`).
+    - `prepayment_audit.py` & `revaluation.py`: فحص سلامة المقدمات، تقييم جاهزية إقفال الفترة، ومحرك إعادة تقييم العملات غير المحققة (IAS 21).
+  - **Frontend (`erp-backbone/frontend/src/`):** `AccountingPage.vue` + 14 لغة متزامنة في `locales/*.json` (`2,216` مفتاح مزدوج معتمد عبر `check-i18n.mjs`).
+- **أبرز ما أُنجز في `v2.20.17` (Priority 6):**
+  1. إقفال الفترة بنقرة واحدة مع الترحيل التلقائي (`Roll-Forward`) إلى الفترة المفتوحة التالية وزر `Open next period` المباشر.
+  2. فحص تفصيلي مباشر (`Inline Provenance Exception Drill-Down`) لأصل القيمة الدفترية للمقدمات داخل درج جاهزية الإقفال مع تصدير `CSV` فوري (`GET /api/accounting/prepayment-provenance?period_id=...&exceptions_only=1&export=csv`).
+  3. اجتياز `153` اختباراً (`59` في `accounting` + `94` في `backbone`) و`32` عقد موديول وبناء الواجهة بـ 14 لغة (`2,216` مفتاح).
 
 ---
 
+## سجل الإصدارات السابقة (LIFO — من الأحدث إلى الأقدم)
 
-- **Last Updated:** 2026-12-04
-- **Repository:** `[https://github.com/salamanetwork/ERPi_Pro.git](https://github.com/salamanetwork/ERPi_Pro.git)`
-- **Active Branch:** `master` (synced with `origin/master`)
-- **Latest Release Checkpoint:** `v2.20.6` (see `CHECKPOINT_V2_20_6.md`, `RELEASE_V2_20_6.md`, and `ACCEPTANCE_V2_20_6_AR.md`; prior: `v2.20.5`, `v2.20.4`, `v2.20.3`, `v2.20.2`, `v2.20.0`)
-- **Latest Code Commits:**
-  - `8fcc753` — `feat(accounting): add --site, --domain, and --batch-size support to prepayment audit (v2.20.6)`
-  - `41b08be` / `23820a8` — `fix(accounting): v2.20.5 prepayment refund carrying amount and unified available balance`
-  - `1437b74` / `676d288` — `docs(checkpoint): record v2.20.4 frontend, i18n, and API parity verification`
-  - `509413c` — `chore(modules,frontend): pass all 32 module SOP contracts and rebuild 14-locale dist`
-  - `16ab3cd` — `feat(accounting,sales): v2.20.0 IFRIC 22 prepayment allocations & FX audit hardening`
+### `v2.20.16` — Priority 5: معالج إعادة تقييم العملات في درج جاهزية الإقفال (2026-12-05)
+- **المرجع في Git:** الوسم `v2.20.16` (`commit 3fb0e71`) | **القبول:** `ACCEPTANCE_V2_20_16_AR.md`
+- **الملخص:** دمج معالج إعادة تقييم العملات بنهاية الفترة (`Preview & Post FX Revaluation`) مباشرة داخل درج جاهزية إقفال الفترة مع تحديث تلقائي لحالة الجاهزية ومزامنة 14 لغة (`2,212` مفتاح) و`58` اختبار محاسبة.
+
+### `v2.20.15` — Priority 4: حوكمة القفل المتسلسل للفترات وضوابط إعادة تقييم العملات (2026-12-05)
+- **المرجع في Git:** الوسم `v2.20.15` (`commit e6ceec5`) | **القبول:** `ACCEPTANCE_V2_20_15_AR.md`
+- **الملخص:** فرض التسلسل الزمني لإقفال وإعادة فتح الفترات (`PeriodCloseAuditLog` migration `0028`) ومنع تجاوز أخطاء الإقفال الحرجة مع سجل تدقيق وتصدير CSV.
+
+### `v2.20.12` — تصدير CSV وPDF لأصل القيمة الدفترية وروابط تسويات العملات (2026-12-05)
+- **المرجع في Git:** الوسم `v2.20.12` (`commit d750c5a`)
+- **الملخص:** إضافة تصدير CSV وPDF لتقارير `prepayment-provenance` و`fx-adjustment-links` مع فلاتر الفترة والنطاق الزمني (`v2.20.11`) والانتقال المباشر من شاشة إعادة التقييم (`v2.20.10`) ولوحة مراقبة التدقيق (`v2.20.9`).
+
+### `v2.20.8` — دقة التدقيق وربط قيود تسوية العملات الصريح (2026-12-05)
+- **المرجع في Git:** الوسم `v2.20.8` (`commit d70a28f`) | **القبول:** `ACCEPTANCE_V2_20_8_AR.md`
+- **الملخص:** ربط قيود تسوية فروق العملة صراحةً بالمستندات وإضافة أمر `audit_carrying_amount_sources` واجتياز 52 اختباراً محاسبياً.
+
+### `v2.20.7` — عزل القيمة الدفترية للتطبيقات والمطابقة الثلاثية (2026-12-04)
+- **المرجع في Git:** الوسم `v2.20.7` (`commit cb30da5`) | **القبول:** `ACCEPTANCE_V2_20_7_AR.md`
+- **الملخص:** عزل `prepayment_carrying_amount` في `SupplierPrepaymentApplication` (`accounting.0026`) وترقية `audit_orphan_fx` للمطابقة الثلاثية وإغلاق التسوية التاريخية (`47/47` اختباراً).
 
 ---
 
@@ -103,17 +122,3 @@
 - Enforced chronological period close lock (`409 finance_prior_period_open`) and `prior_open_periods` readiness blocker.
 - Added period-end FX revaluation guardrails (`unposted_fx_revaluation` blocker and `missing_fx_revaluation` warning).
 - Synced 2,203 i18n keys across 14 locales and verified 57/57 `accounting` unit tests.
-
-## v2.20.16 — Priority 5: Period-End FX Revaluation Wizard & Inline Readiness Integration (2026-12-05)
-- **Completed:** Added `openInlineFxWizardForReadiness` and inline `showInlineFxWizard` preview/post panel inside the Period Close Readiness drawer in `erp-backbone/frontend/src/AccountingPage.vue`.
-- **Auto-Refresh:** Posting an FX revaluation run automatically refreshes `periodReadiness`, clearing `missing_fx_revaluation` warnings (`WARN` -> `PASS`).
-- **i18n & Build:** Synchronized 2,212 paired translation keys across all 14 locales; `npm run build` (`check:i18n`, `vue-tsc --noEmit`, `vite build`) clean.
-- **Verification:** `58` accounting tests (`test_period_readiness_fx_revaluation_wizard_flow`), `94` backbone tests, and `32` module contracts passing.
-
-## v2.20.17 — Priority 6: Period Close Roll-Forward & Provenance Drill-Down (2026-12-05)
-- **Branch:** `master` | **Tag:** `v2.20.17`
-- **Frontend (`AccountingPage.vue`):** Auto-advance readiness audit to next open period on close, inline `Open next period` CTA when closed with no subsequent open period, inline `Open` journal drill-down & period-scoped `Export exceptions CSV` in `provenance_exceptions` table, and clean FX wizard reset on period switch.
-- **i18n:** `2,216` paired keys across all 14 locales.
-- **Tests:** `153` tests passing (`accounting` + `backbone`), including `test_period_close_roll_forward_and_provenance_drilldown`.
-
-- **Architecture Checkout Map:** Saved in `PROJECT_ARCHITECTURE_CHECKOUT.md` (verified at `v2.20.17` on `master`).
