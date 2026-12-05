@@ -103,3 +103,9 @@
 - Enforced chronological period close lock (`409 finance_prior_period_open`) and `prior_open_periods` readiness blocker.
 - Added period-end FX revaluation guardrails (`unposted_fx_revaluation` blocker and `missing_fx_revaluation` warning).
 - Synced 2,203 i18n keys across 14 locales and verified 57/57 `accounting` unit tests.
+
+## v2.20.16 — Priority 5: Period-End FX Revaluation Wizard & Inline Readiness Integration (2026-12-05)
+- **Completed:** Added `openInlineFxWizardForReadiness` and inline `showInlineFxWizard` preview/post panel inside the Period Close Readiness drawer in `erp-backbone/frontend/src/AccountingPage.vue`.
+- **Auto-Refresh:** Posting an FX revaluation run automatically refreshes `periodReadiness`, clearing `missing_fx_revaluation` warnings (`WARN` -> `PASS`).
+- **i18n & Build:** Synchronized 2,212 paired translation keys across all 14 locales; `npm run build` (`check:i18n`, `vue-tsc --noEmit`, `vite build`) clean.
+- **Verification:** `58` accounting tests (`test_period_readiness_fx_revaluation_wizard_flow`), `94` backbone tests, and `32` module contracts passing.

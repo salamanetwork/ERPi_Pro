@@ -29,3 +29,5 @@ Last updated: 2026-12-05 12:17 UTC
 | `v2.15.0` | `e15ea86` | `2026-11-30T23:08:49+04:00` | ERPi Pro v2.15.0 GA | `git checkout v2.15.0` |
 | `v2.14.0` | `65045b4` | `2026-11-30T22:19:30+04:00` | ERPi Pro v2.14.0 GA: Multi-currency subscriptions, bank reconciliation, FX revaluation & exposure reporting | `git checkout v2.14.0` |
 | `v2.14.0-beta.2` | `5921244` | `2026-11-30T20:01:03+04:00` | ERPi Pro v2.14.0-beta.2: Multi-currency subscriptions billing, deferred revenue schedule, and FX settlement | `git checkout v2.14.0-beta.2` |
+
+- **`v2.20.16` (2026-12-05):** Priority 5 — Period-End FX Revaluation Wizard integrated into Period Close Readiness drawer with inline preview/post, auto-refresh of readiness status, 14-locale i18n sync (`2,212` keys), and `test_period_readiness_fx_revaluation_wizard_flow` (`58` accounting tests, `94` backbone tests, `32` contracts passing).

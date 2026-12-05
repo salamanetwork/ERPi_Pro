@@ -2201,5 +2201,14 @@
   "Reopen newer closed financial periods first before reopening this period.": "يرجى إعادة فتح الفترات المالية اللاحقة المغلقة أولاً قبل إعادة فتح هذه الفترة.",
   "Sequential period order": "التسلسل الزمني للفترات المالية",
   "Unposted FX revaluation runs": "تشغيلات إعادة تقييم العملات غير المرحّلة",
-  "Period-end FX revaluation coverage": "تغطية إعادة تقييم العملات في نهاية الفترة"
+  "Period-end FX revaluation coverage": "تغطية إعادة تقييم العملات في نهاية الفترة",
+  "Preview FX revaluation": "معاينة إعادة تقييم العملات",
+  "Period-end FX revaluation wizard": "معالج إعادة تقييم العملات في نهاية الفترة",
+  "Valuation date": "تاريخ التقييم",
+  "Optional period-end FX memo": "مذكرة اختيارية لإعادة تقييم نهاية الفترة",
+  "Refresh preview": "تحديث المعاينة",
+  "No open foreign-currency balances require revaluation as of this date.": "لا توجد أرصدة مفتوحة بعملة أجنبية تتطلب إعادة تقييم في هذا التاريخ.",
+  "Carrying base": "القيمة الدفترية الأساسية",
+  "Revalued base": "القيمة المعاد تقييمها",
+  "Unrealized delta": "الفرق غير المحقق"
 }

@@ -1995,5 +1995,19 @@
   "Reopen newer closed financial periods first before reopening this period.": "يرجى إعادة فتح الفترات المالية اللاحقة المغلقة أولاً قبل إعادة فتح هذه الفترة.",
   "Sequential period order": "التسلسل الزمني للفترات المالية",
   "Unposted FX revaluation runs": "تشغيلات إعادة تقييم العملات غير المرحّلة",
-  "Period-end FX revaluation coverage": "تغطية إعادة تقييم العملات في نهاية الفترة"
+  "Period-end FX revaluation coverage": "تغطية إعادة تقييم العملات في نهاية الفترة",
+  "Preview FX revaluation": "معاينة إعادة تقييم العملات",
+  "Period-end FX revaluation wizard": "معالج إعادة تقييم العملات في نهاية الفترة",
+  "Valuation date": "تاريخ التقييم",
+  "Optional period-end FX memo": "مذكرة اختيارية لإعادة تقييم نهاية الفترة",
+  "Auto-reverse on first day of next period": "عكس تلقائي في أول يوم من الفترة التالية",
+  "Refresh preview": "تحديث المعاينة",
+  "Unrealized gain": "مكاسب غير محققة",
+  "Unrealized loss": "خسائر غير محققة",
+  "Net delta": "صافي الفرق",
+  "No open foreign-currency balances require revaluation as of this date.": "لا توجد أرصدة مفتوحة بعملة أجنبية تتطلب إعادة تقييم في هذا التاريخ.",
+  "Foreign balance": "الرصيد بالعملة الأجنبية",
+  "Carrying base": "القيمة الدفترية الأساسية",
+  "Revalued base": "القيمة المعاد تقييمها",
+  "Unrealized delta": "الفرق غير المحقق"
 }

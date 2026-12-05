@@ -1997,5 +1997,19 @@
   "Reopen newer closed financial periods first before reopening this period.": "Reopen newer closed financial periods first before reopening this period.",
   "Sequential period order": "Sequential period order",
   "Unposted FX revaluation runs": "Unposted FX revaluation runs",
-  "Period-end FX revaluation coverage": "Period-end FX revaluation coverage"
+  "Period-end FX revaluation coverage": "Period-end FX revaluation coverage",
+  "Preview FX revaluation": "Preview FX revaluation",
+  "Period-end FX revaluation wizard": "Period-end FX revaluation wizard",
+  "Valuation date": "Valuation date",
+  "Optional period-end FX memo": "Optional period-end FX memo",
+  "Auto-reverse on first day of next period": "Auto-reverse on first day of next period",
+  "Refresh preview": "Refresh preview",
+  "Unrealized gain": "Unrealized gain",
+  "Unrealized loss": "Unrealized loss",
+  "Net delta": "Net delta",
+  "No open foreign-currency balances require revaluation as of this date.": "No open foreign-currency balances require revaluation as of this date.",
+  "Foreign balance": "Foreign balance",
+  "Carrying base": "Carrying base",
+  "Revalued base": "Revalued base",
+  "Unrealized delta": "Unrealized delta"
 }

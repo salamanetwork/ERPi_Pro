@@ -229,6 +229,15 @@ async function loadFxRevalRuns() {
     fxRevalRuns.value = []
   }
 }
+const showInlineFxWizard = ref(false)
+function openInlineFxWizardForReadiness() {
+  if (periodReadiness.value?.period?.end) {
+    fxRevalDate.value = periodReadiness.value.period.end
+  }
+  fxRevalResult.value = null
+  showInlineFxWizard.value = true
+  runFxRevaluation(true)
+}
 function runFxRevaluation(dryRun: boolean) {
   void run(async () => {
     const res = await api<FxRevalResult>('/accounting/revalue-fx', 'POST', {
@@ -242,6 +251,9 @@ function runFxRevaluation(dryRun: boolean) {
       const parts = [res.run_number, res.entry_number ? `${t('Journal entry')} · ${res.entry_number}` : '', res.reversal_entry_number ? `${t('Auto-reversal entry')} · ${res.reversal_entry_number}` : ''].filter(Boolean)
       notice.value = parts.length ? parts.join(' · ') : 'Changes saved.'
       await loadFxRevalRuns()
+      if (typeof readinessPeriodId.value === 'number') {
+        await loadPeriodReadiness(readinessPeriodId.value)
+      }
     }
   })
 }
@@ -1194,11 +1206,94 @@ import DateInput from './DateInput.vue'
             <div v-if="chk.key === 'orphan_fx' && chk.count > 0" style="font-size: 0.85rem; opacity: 0.85;">
               {{ t('Critical FX errors') }}: {{ chk.critical_count ?? 0 }} · {{ t('Review warnings') }}: {{ chk.warning_count ?? 0 }}
             </div>
-            <div v-if="chk.count > 0">
+            <div v-if="chk.count > 0" style="display: flex; flex-wrap: wrap; gap: 6px;">
+              <button
+                v-if="chk.key === 'missing_fx_revaluation'"
+                type="button"
+                class="primary"
+                style="font-size: 0.82rem; padding: 4px 10px;"
+                @click="openInlineFxWizardForReadiness()"
+              >
+                {{ t('Preview FX revaluation') }}
+              </button>
               <button type="button" class="secondary" style="font-size: 0.82rem; padding: 4px 10px;" @click="navigateToAuditTarget(chk.target_section)">
                 {{ t('Inspect & resolve') }}
               </button>
             </div>
+          </div>
+        </div>
+
+        <div
+          v-if="showInlineFxWizard"
+          style="margin-block-start: 14px; border: 1px solid var(--border, #cbd5e1); border-radius: 10px; padding: 14px; background: var(--surface-alt, #f8fafc);"
+        >
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-block-end: 10px;">
+            <h4 style="margin: 0;">{{ t('Period-end FX revaluation wizard') }}</h4>
+            <button type="button" class="secondary" style="font-size: 0.82rem; padding: 4px 10px;" @click="showInlineFxWizard = false">
+              {{ t('Close') }}
+            </button>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-block-end: 10px;">
+            <label style="display: flex; flex-direction: column; gap: 4px;">
+              <span>{{ t('Valuation date') }}</span>
+              <input v-model="fxRevalDate" type="date" />
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 4px; min-width: 220px;">
+              <span>{{ t('Notes') }}</span>
+              <input v-model="fxRevalNotes" type="text" :placeholder="t('Optional period-end FX memo')" />
+            </label>
+            <label style="display: inline-flex; align-items: center; gap: 6px; padding-block-end: 6px;">
+              <input v-model="fxRevalAutoReverse" type="checkbox" />
+              <span>{{ t('Auto-reverse on first day of next period') }}</span>
+            </label>
+            <button type="button" class="secondary" :disabled="busy || !fxRevalDate" @click="runFxRevaluation(true)">
+              {{ t('Refresh preview') }}
+            </button>
+            <button
+              v-if="permissions('manual')"
+              type="button"
+              class="primary"
+              :disabled="busy || !fxRevalDate || !fxRevalResult || !fxRevalResult.items.length || !!fxRevalResult.run_id"
+              @click="runFxRevaluation(false)"
+            >
+              {{ t('Post revaluation') }}
+            </button>
+          </div>
+          <div v-if="fxRevalResult">
+            <div style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.9rem; margin-block-end: 8px;">
+              <span>{{ t('Unrealized gain') }}: <strong>{{ fxRevalResult.total_unrealized_gain }}</strong></span>
+              <span>{{ t('Unrealized loss') }}: <strong>{{ fxRevalResult.total_unrealized_loss }}</strong></span>
+              <span>{{ t('Net delta') }}: <strong>{{ fxRevalResult.net_unrealized_delta }}</strong></span>
+            </div>
+            <p v-if="!fxRevalResult.items.length" style="margin: 0; opacity: 0.8;">
+              {{ t('No open foreign-currency balances require revaluation as of this date.') }}
+            </p>
+            <table v-else>
+              <thead>
+                <tr>
+                  <th>{{ t('Reference') }}</th>
+                  <th>{{ t('Type') }}</th>
+                  <th>{{ t('Currency') }}</th>
+                  <th>{{ t('Foreign balance') }}</th>
+                  <th>{{ t('Carrying base') }}</th>
+                  <th>{{ t('Closing rate') }}</th>
+                  <th>{{ t('Revalued base') }}</th>
+                  <th>{{ t('Unrealized delta') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(item, idx) in fxRevalResult.items" :key="idx">
+                  <td>{{ item.number }}</td>
+                  <td>{{ item.kind || '-' }}</td>
+                  <td>{{ item.currency }}</td>
+                  <td>{{ item.open_tx_amount }}</td>
+                  <td>{{ item.carrying_base_amount }}</td>
+                  <td>{{ item.closing_rate }}</td>
+                  <td>{{ item.revalued_base_amount }}</td>
+                  <td>{{ item.unrealized_fx_diff }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
 

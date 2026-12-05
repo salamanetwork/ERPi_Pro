@@ -3796,3 +3796,102 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
             content_type="application/json",
         )
         self.assertEqual(res_feb_ok.status_code, 200)
+
+
+    def test_period_readiness_fx_revaluation_wizard_flow(self):
+        from datetime import date
+        from decimal import Decimal
+        from django.utils import timezone
+        from accounting.models import Account, Currency, Entry, ExchangeRate, Ledger, Line, Period
+        from backbone.models import Site
+
+        ledger = Ledger.objects.first()
+        Currency.objects.get_or_create(code="USD", defaults={"name": "US Dollar", "active": True})
+        site = Site.objects.first() or Site.objects.create(code="DXB", name="Dubai")
+        p_fx = Period.objects.create(
+            ledger=ledger,
+            start=date(2034, 1, 1),
+            end=date(2034, 1, 31),
+        )
+        Period.objects.filter(ledger=ledger, start__lt=p_fx.start, closed_at__isnull=True).update(closed_at=timezone.now())
+
+        from bank_reconciliation.models import BankProfile
+
+        # Create a foreign-currency bank/cash account + BankProfile with an open USD balance in p_fx
+        acct_usd_bank = Account.objects.create(
+            ledger=ledger,
+            code="101999",
+            name="USD Treasury Account",
+            kind="asset",
+            detail=True,
+            active=True,
+        )
+        acct_rev = Account.objects.filter(ledger=ledger, detail=True, active=True).exclude(pk=acct_usd_bank.pk).first()
+        BankProfile.objects.create(
+            site=site,
+            account=acct_usd_bank,
+            charges=acct_rev,
+            interest=acct_rev,
+            name="USD Operating Bank",
+            last_four="9988",
+            currency="USD",
+        )
+        entry = Entry.objects.create(
+            ledger=ledger,
+            period=p_fx,
+            date=date(2034, 1, 15),
+            description="USD receipt prior to period-end FX revaluation",
+            kind="manual",
+            created_by="tester",
+            posted_at=timezone.now(),
+        )
+        Line.objects.create(
+            entry=entry,
+            account=acct_usd_bank,
+            site=site,
+            amount=Decimal("367.00"),
+            transaction_amount=Decimal("100.00"),
+        )
+        Line.objects.create(
+            entry=entry,
+            account=acct_rev,
+            site=site,
+            amount=Decimal("-367.00"),
+        )
+
+        # 1. Readiness reports missing_fx_revaluation as WARN
+        rep_before = self.client.get(f"/api/accounting/periods/{p_fx.pk}/readiness").json()
+        miss_chk = next(c for c in rep_before["checks"] if c["key"] == "missing_fx_revaluation")
+        self.assertEqual(miss_chk["status"], "WARN")
+        self.assertEqual(miss_chk["count"], 1)
+
+        # 2. Preview & post period-end FX revaluation for p_fx.end
+        ExchangeRate.objects.get_or_create(
+            ledger=ledger,
+            from_currency="USD",
+            to_currency="AED",
+            effective_date=date(2034, 1, 31),
+            rate_type="closing",
+            defaults={"rate": Decimal("3.6725"), "source": "manual"},
+        )
+        res_preview = self.client.post(
+            "/api/accounting/revalue-fx",
+            data='{"as_of_date": "2034-01-31", "dry_run": true, "auto_reverse_next_period": true}',
+            content_type="application/json",
+        )
+        self.assertEqual(res_preview.status_code, 200)
+        self.assertGreaterEqual(len(res_preview.json()["items"]), 1)
+
+        res_post = self.client.post(
+            "/api/accounting/revalue-fx",
+            data='{"as_of_date": "2034-01-31", "dry_run": false, "auto_reverse_next_period": true}',
+            content_type="application/json",
+        )
+        self.assertEqual(res_post.status_code, 200)
+        self.assertIsNotNone(res_post.json().get("run_id"))
+
+        # 3. Readiness now clears missing_fx_revaluation -> PASS
+        rep_after = self.client.get(f"/api/accounting/periods/{p_fx.pk}/readiness").json()
+        miss_chk_after = next(c for c in rep_after["checks"] if c["key"] == "missing_fx_revaluation")
+        self.assertEqual(miss_chk_after["status"], "PASS")
+        self.assertEqual(miss_chk_after["count"], 0)
