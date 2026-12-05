@@ -381,6 +381,47 @@ def audit_and_repair_prepayments(
     return report
 
 
+def _resolve_audit_date_bounds(apps_registry, *, period_id=None, date_from=None, date_to=None):
+    from datetime import date
+    from django.utils.dateparse import parse_date
+
+    def _to_date(val, label):
+        if not val:
+            return None
+        if isinstance(val, date):
+            return val
+        parsed = parse_date(str(val))
+        if parsed is None:
+            raise ValueError(f"Invalid {label}: {val}")
+        return parsed
+
+    resolved_from = _to_date(date_from, "date_from")
+    resolved_to = _to_date(date_to, "date_to")
+    period_meta = None
+
+    if period_id not in (None, ""):
+        try:
+            pid = int(period_id)
+        except (TypeError, ValueError):
+            raise ValueError(f"Invalid period_id: {period_id}")
+        Period = apps_registry.get_model("accounting", "Period")
+        period = Period.objects.filter(pk=pid).first()
+        if period is None:
+            raise ValueError(f"Unknown period_id: {pid}")
+        period_meta = {
+            "id": period.id,
+            "start": period.start.isoformat(),
+            "end": period.end.isoformat(),
+        }
+        resolved_from = max(resolved_from, period.start) if resolved_from else period.start
+        resolved_to = min(resolved_to, period.end) if resolved_to else period.end
+
+    if resolved_from and resolved_to and resolved_from > resolved_to:
+        raise ValueError("date_from cannot exceed date_to")
+
+    return resolved_from, resolved_to, period_meta
+
+
 def build_carrying_provenance_report(
     apps_registry,
     *,
@@ -389,6 +430,9 @@ def build_carrying_provenance_report(
     site_name=None,
     source_filter=None,
     exceptions_only=False,
+    period_id=None,
+    date_from=None,
+    date_to=None,
     limit=None,
     offset=0,
 ):
@@ -423,8 +467,18 @@ def build_carrying_provenance_report(
         SupplierPrepaymentApplication.objects.select_related("prepayment", "invoice", "entry")
         .order_by("entry_id", "id")
     )
+    resolved_from, resolved_to, period_meta = _resolve_audit_date_bounds(
+        apps_registry,
+        period_id=period_id,
+        date_from=date_from,
+        date_to=date_to,
+    )
     if resolved_site_id is not None:
         qs = qs.filter(prepayment__site_id=resolved_site_id)
+    if resolved_from is not None:
+        qs = qs.filter(entry__date__gte=resolved_from)
+    if resolved_to is not None:
+        qs = qs.filter(entry__date__lte=resolved_to)
 
     counts = {
         "direct_gl_line": 0,
@@ -528,6 +582,11 @@ def build_carrying_provenance_report(
     return {
         "status": status,
         "site_id": resolved_site_id,
+        "filters": {
+            "period": period_meta,
+            "date_from": resolved_from.isoformat() if resolved_from else None,
+            "date_to": resolved_to.isoformat() if resolved_to else None,
+        },
         "total_applications": total_applications,
         "filtered_total": matched_total,
         "summary": counts,
@@ -537,7 +596,9 @@ def build_carrying_provenance_report(
     }
 
 
-def list_fx_adjustment_links(apps_registry, *, site_id=None, prepayment_id=None, limit=200):
+def list_fx_adjustment_links(
+    apps_registry, *, site_id=None, prepayment_id=None, period_id=None, date_from=None, date_to=None, limit=200
+):
     """
     Return explicit FX adjustment links (FxAdjustmentLink) for audit UI and API reporting.
     """
@@ -564,12 +625,22 @@ def list_fx_adjustment_links(apps_registry, *, site_id=None, prepayment_id=None,
             | Q(supplier_prepayment_application__prepayment__site_id=site_id)
             | Q(supplier_prepayment_refund__prepayment__site_id=site_id)
         )
+    resolved_from, resolved_to, _ = _resolve_audit_date_bounds(
+        apps_registry,
+        period_id=period_id,
+        date_from=date_from,
+        date_to=date_to,
+    )
     if prepayment_id is not None:
         qs = qs.filter(
             Q(supplier_prepayment_id=prepayment_id)
             | Q(supplier_prepayment_application__prepayment_id=prepayment_id)
             | Q(supplier_prepayment_refund__prepayment_id=prepayment_id)
         )
+    if resolved_from is not None:
+        qs = qs.filter(entry__date__gte=resolved_from)
+    if resolved_to is not None:
+        qs = qs.filter(entry__date__lte=resolved_to)
 
     items = []
     for link in qs[:limit]:

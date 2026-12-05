@@ -86,3 +86,8 @@
   - Added streaming `audit_carrying_amount_sources` command classifying provenance (`direct_gl_line`, `proportional_allocation`, `ambiguous_gl_lines`, `recomputed_fallback`).
   - Unified site resolution (`_resolve_site_filter`) across `--site` and `--site-name`.
 - **Verification:** `52/52` accounting tests passing (`OK`); live `audit_orphan_fx`, `audit_carrying_amount_sources`, and `audit_prepayment_allocations` all `CLEAN`. See `ACCEPTANCE_V2_20_8_AR.md`.
+
+## Release v2.20.11 (2026-12-05)
+- **Prepayment Provenance & FX Adjustment Links Filtering:** Added `period_id`, `date_from`, and `date_to` filtering (`entry__date`) with strict validation (`400 Bad Request` on invalid/reversed dates) in `prepayment_audit.py` and `views.py`.
+- **UI & i18n:** Added Financial Period selector, From/To date filters, Reset action, and auto-population from FX Revaluation in `AccountingPage.vue`; synchronized `'Financial period'` across all 14 locales (`2,162` paired keys).
+- **Verification:** `148 / 148` tests passing (`accounting` + `backbone`), `audit_orphan_fx` `CLEAN` (`0` errors), `audit_carrying_amount_sources` `CLEAN` (`0` exceptions).

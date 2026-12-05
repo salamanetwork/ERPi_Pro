@@ -61,6 +61,9 @@ const provenanceReport = ref<ProvenanceReport>()
 const fxAdjLinks = ref<FxAdjustmentLinkRow[]>([])
 const provenanceSourceFilter = ref('')
 const provenanceExceptionsOnly = ref(false)
+const provenancePeriodId = ref<number | ''>('')
+const provenanceDateFrom = ref('')
+const provenanceDateTo = ref('')
 const dateFrom = ref('')
 const dateTo = ref('')
 const accountId = ref<number>()
@@ -347,6 +350,18 @@ function loadReport() {
       }
       if (provenanceSourceFilter.value) pQuery.set('source', provenanceSourceFilter.value)
       if (provenanceExceptionsOnly.value) pQuery.set('exceptions_only', '1')
+      if (provenancePeriodId.value) {
+        pQuery.set('period_id', String(provenancePeriodId.value))
+        lQuery.set('period_id', String(provenancePeriodId.value))
+      }
+      if (provenanceDateFrom.value) {
+        pQuery.set('date_from', provenanceDateFrom.value)
+        lQuery.set('date_from', provenanceDateFrom.value)
+      }
+      if (provenanceDateTo.value) {
+        pQuery.set('date_to', provenanceDateTo.value)
+        lQuery.set('date_to', provenanceDateTo.value)
+      }
       const [provRes, linksRes] = await Promise.all([
         api<ProvenanceReport>('/accounting/prepayment-provenance?' + pQuery),
         api<{count: number; links: FxAdjustmentLinkRow[]}>('/accounting/fx-adjustment-links?' + lQuery),
@@ -363,10 +378,39 @@ function loadReport() {
     report.value = await api<Report>('/accounting/reports/' + statement.value + '?' + query)
   })
 }
+function onProvenancePeriodChange() {
+  if (!provenancePeriodId.value) return
+  const period = config.value?.periods.find(p => p.id === provenancePeriodId.value)
+  if (period) {
+    provenanceDateFrom.value = period.start
+    provenanceDateTo.value = period.end
+  }
+}
+function resetProvenanceFilters() {
+  reportSiteId.value = ''
+  provenancePeriodId.value = ''
+  provenanceDateFrom.value = ''
+  provenanceDateTo.value = ''
+  provenanceSourceFilter.value = ''
+  provenanceExceptionsOnly.value = false
+  loadReport()
+}
 function openProvenanceFromRevaluation() {
   statement.value = 'prepayment_provenance'
   provenanceSourceFilter.value = ''
   provenanceExceptionsOnly.value = false
+  provenancePeriodId.value = ''
+  provenanceDateFrom.value = ''
+  provenanceDateTo.value = fxRevalDate.value || ''
+  if (fxRevalDate.value && config.value?.periods) {
+    const matchingPeriod = config.value.periods.find(
+      p => p.start <= fxRevalDate.value && fxRevalDate.value <= p.end
+    )
+    if (matchingPeriod) {
+      provenancePeriodId.value = matchingPeriod.id
+      provenanceDateFrom.value = matchingPeriod.start
+    }
+  }
   navigate('reports')
   loadReport()
 }
@@ -499,6 +543,12 @@ import DateInput from './DateInput.vue'
           <option value="">{{ t('All sites') }}</option>
           <option v-for="s in workspace.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select></label><FieldHint :label="t('Site')" /></div>
+        <div class="field-wrap"><label>{{ t('Financial period') }}<select v-model="provenancePeriodId" @change="onProvenancePeriodChange">
+          <option value="">{{ t('All') }}</option>
+          <option v-for="p in (config?.periods ?? [])" :key="p.id" :value="p.id">{{ p.start }} → {{ p.end }}</option>
+        </select></label></div>
+        <DateInput data-field="provenanceDateFrom" :label="t('From date')" v-model="provenanceDateFrom" type="date" @update:modelValue="provenancePeriodId = ''" />
+        <DateInput data-field="provenanceDateTo" :label="t('To date')" v-model="provenanceDateTo" type="date" @update:modelValue="provenancePeriodId = ''" />
         <div class="field-wrap"><label>{{ t('Provenance source') }}<select v-model="provenanceSourceFilter">
           <option value="">{{ t('All sources') }}</option>
           <option value="direct_gl_line">{{ t('Direct GL line') }}</option>
@@ -510,6 +560,7 @@ import DateInput from './DateInput.vue'
           <input type="checkbox" v-model="provenanceExceptionsOnly" />
           <span>{{ t('Exceptions only') }}</span>
         </label>
+        <button type="button" class="secondary" :disabled="busy" @click="resetProvenanceFilters">{{ t('Reset') }}</button>
       </template>
       <template v-else-if="statement !== 'grni'">
         <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" required />

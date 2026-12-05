@@ -839,6 +839,9 @@ def prepayment_provenance(request):
     site_name = request.GET.get("site_name") or None
     source_filter = request.GET.get("source") or None
     exceptions_only = str(request.GET.get("exceptions_only", "")).lower() in ("1", "true", "yes")
+    period_id = request.GET.get("period_id") or None
+    date_from = request.GET.get("date_from") or None
+    date_to = request.GET.get("date_to") or None
     try:
         limit = max(1, min(int(request.GET.get("limit") or 100), 500))
     except ValueError:
@@ -856,30 +859,46 @@ def prepayment_provenance(request):
             site_name=site_name,
             source_filter=source_filter,
             exceptions_only=exceptions_only,
+            period_id=period_id,
+            date_from=date_from,
+            date_to=date_to,
             limit=limit,
             offset=offset,
         )
     except Exception as exc:
-        raise Problem("invalid_audit_filter", 400, detail=str(exc))
+        raise Problem(str(exc), 400)
 
 
 @endpoint("GET", module=MODULE)
 def fx_adjustment_links(request):
     from django.apps import apps
+    from django.http import JsonResponse
     from .prepayment_audit import list_fx_adjustment_links
 
     require(request.user, MODULE + ".view")
-    site_id = int(request.GET["site_id"]) if request.GET.get("site_id") else None
-    prepayment_id = int(request.GET["prepayment_id"]) if request.GET.get("prepayment_id") else None
+    try:
+        site_id = int(request.GET["site_id"]) if request.GET.get("site_id") else None
+        prepayment_id = int(request.GET["prepayment_id"]) if request.GET.get("prepayment_id") else None
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    period_id = request.GET.get("period_id") or None
+    date_from = request.GET.get("date_from") or None
+    date_to = request.GET.get("date_to") or None
     try:
         limit = max(1, min(int(request.GET.get("limit") or 200), 500))
     except ValueError:
         limit = 200
 
-    links = list_fx_adjustment_links(
-        apps,
-        site_id=site_id,
-        prepayment_id=prepayment_id,
-        limit=limit,
-    )
+    try:
+        links = list_fx_adjustment_links(
+            apps,
+            site_id=site_id,
+            prepayment_id=prepayment_id,
+            period_id=period_id,
+            date_from=date_from,
+            date_to=date_to,
+            limit=limit,
+        )
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
     return {"count": len(links), "links": links}

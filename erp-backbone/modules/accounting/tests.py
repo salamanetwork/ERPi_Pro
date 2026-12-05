@@ -3424,3 +3424,112 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         self.assertEqual(r_denied_prov.status_code, 403)
         r_denied_links = self.client.get("/api/accounting/fx-adjustment-links")
         self.assertEqual(r_denied_links.status_code, 403)
+
+
+    def test_prepayment_provenance_and_fx_links_date_and_period_filters(self):
+        from datetime import date
+        from decimal import Decimal
+        from accounting.models import (
+            Account, Currency, FxAdjustmentLink, Ledger, Period,
+            SupplierInvoice, SupplierPrepayment, SupplierPrepaymentApplication,
+        )
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        p_dec = Period.objects.get(pk=self.next_period)
+        day_inside = date(2026, 12, 18)
+        user = self.admin
+        site = self.east
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        supplier = Supplier.objects.create(code="SUP-FLT-2211", name="Filter Test Supplier")
+        PRModel = PurchaseOrder._meta.get_field("source_pr").related_model
+        pr = getattr(self, "pr", None) or PRModel.objects.first() or PRModel.objects.create(
+            number="PR-FLT-2211", site=site, requested_by=user.username, status="approved", lines=[],
+        )
+        po = PurchaseOrder.objects.create(
+            number="PO-FLT-2211", source_pr=pr, supplier=supplier, site=site, status="issued",
+            currency="USD", lines=[], total=Decimal("100.00"), snapshot={"currency": "USD", "supplier": supplier.name},
+        )
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        ap_acct = Account.objects.filter(ledger=ledger, code="AP-CONTROL").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+        fx_acct = Account.objects.filter(ledger=ledger, code="FX-REALIZED").first()
+
+        e_prep = posted_entry(
+            ledger, p_dec, day_inside, user.username, "Advance 100 USD Filter", "ap_prepay",
+            [(prepay_acct, Decimal("367.25"), site.pk, None, Decimal("100.00")),
+             (bank_acct, Decimal("-367.25"), site.pk, None, Decimal("-100.00"))],
+            currency="USD", exchange_rate=Decimal("3.67250000"),
+        )
+        prep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po,
+            reference="ADV-FLT-100", currency="USD", exchange_rate=Decimal("3.67250000"),
+            transaction_amount=Decimal("100.00"), amount=Decimal("367.25"), entry=e_prep,
+        )
+        inv = SupplierInvoice.objects.create(
+            supplier_number="INV-FLT-1", supplier_number_key="INV-FLT-1", draft_lines=[],
+            created_by=user, supplier=supplier, site=site, order=po,
+            currency="USD", exchange_rate=Decimal("3.67250000"),
+            invoice_date=day_inside, due_date=day_inside, status="posted",
+            transaction_total=Decimal("100.00"), total=Decimal("367.25"), declared_total=Decimal("100.00"),
+        )
+        e_app = posted_entry(
+            ledger, p_dec, day_inside, user.username, "Apply 100 USD Filter", "ap_prepay_apply",
+            [(ap_acct, Decimal("367.25"), site.pk, None, Decimal("100.00")),
+             (prepay_acct, Decimal("-367.25"), site.pk, None, Decimal("-100.00"))],
+            currency="USD", exchange_rate=Decimal("3.67250000"),
+        )
+        app = SupplierPrepaymentApplication.objects.create(
+            prepayment=prep, invoice=inv,
+            transaction_amount=Decimal("100.00"), amount=Decimal("367.25"),
+            prepayment_carrying_amount=Decimal("367.25"), entry=e_app,
+        )
+        e_fx = posted_entry(
+            ledger, p_dec, day_inside, user.username, "Explicit FX adj Filter", "manual",
+            [(fx_acct, Decimal("5.00"), site.pk, None, Decimal("0.00")),
+             (prepay_acct, Decimal("-5.00"), site.pk, None, Decimal("0.00"))],
+            currency="AED", exchange_rate=Decimal("1.00000000"),
+        )
+        FxAdjustmentLink.objects.create(
+            entry=e_fx, supplier_prepayment=prep, supplier_prepayment_application=app,
+            note="Explicit FX filter test",
+        )
+
+        # 1. Valid period_id includes the December 2026 records
+        res_in = self.client.get(f"/api/accounting/prepayment-provenance?site_id={site.pk}&period_id={p_dec.pk}")
+        self.assertEqual(res_in.status_code, 200)
+        body_in = res_in.json()
+        self.assertEqual(body_in["filters"]["period"]["id"], p_dec.pk)
+        self.assertGreaterEqual(body_in["total_applications"], 1)
+
+        # 2. Narrow date range before day_inside excludes the records
+        res_out = self.client.get(
+            f"/api/accounting/prepayment-provenance?site_id={site.pk}&date_from=2026-12-01&date_to=2026-12-10"
+        )
+        self.assertEqual(res_out.status_code, 200)
+        self.assertEqual(res_out.json()["total_applications"], 0)
+
+        links_out = self.client.get(
+            f"/api/accounting/fx-adjustment-links?site_id={site.pk}&date_from=2026-12-01&date_to=2026-12-10"
+        )
+        self.assertEqual(links_out.status_code, 200)
+        self.assertEqual(links_out.json()["count"], 0)
+
+        links_in = self.client.get(
+            f"/api/accounting/fx-adjustment-links?site_id={site.pk}&period_id={p_dec.pk}"
+        )
+        self.assertEqual(links_in.status_code, 200)
+        self.assertGreaterEqual(links_in.json()["count"], 1)
+
+        # 3. Reversed dates return 400 Bad Request
+        res_bad = self.client.get(
+            "/api/accounting/prepayment-provenance?date_from=2026-12-25&date_to=2026-12-05"
+        )
+        self.assertEqual(res_bad.status_code, 400)
+        links_bad = self.client.get(
+            "/api/accounting/fx-adjustment-links?date_from=2026-12-25&date_to=2026-12-05"
+        )
+        self.assertEqual(links_bad.status_code, 400)
