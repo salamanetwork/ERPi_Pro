@@ -77,3 +77,12 @@
 3. **Always run `cd erp-backbone/frontend && npm run build`** after frontend or locale changes so `dist/` and type checks stay green.
 4. **Do not commit `.bak` files or runtime media folders** (`erp-backbone/media/`, `erp-backbone/private_internal_messaging/`).
 5. **Run verification gates before tagging releases:** `python3 manage.py test accounting sales --noinput` and `python3 manage.py audit_modules`.
+
+## Release v2.20.8 (2026-12-05)
+- **Title:** Audit Precision, Explicit FX Adjustment Linking & Carrying Provenance
+- **Key Changes:**
+  - Grouped `FX-REALIZED` audit expectations by `entry_id` and tracked per-entry non-canceling drift (`counterpart_drift_entries`, `counterpart_abs_fx_drift`).
+  - Added `FxAdjustmentLink` (`0027_fxadjustmentlink`) with automatic backfill for legacy adjustments (`Entry#194`), decoupling audit pairing from journal entry descriptions.
+  - Added streaming `audit_carrying_amount_sources` command classifying provenance (`direct_gl_line`, `proportional_allocation`, `ambiguous_gl_lines`, `recomputed_fallback`).
+  - Unified site resolution (`_resolve_site_filter`) across `--site` and `--site-name`.
+- **Verification:** `52/52` accounting tests passing (`OK`); live `audit_orphan_fx`, `audit_carrying_amount_sources`, and `audit_prepayment_allocations` all `CLEAN`. See `ACCEPTANCE_V2_20_8_AR.md`.

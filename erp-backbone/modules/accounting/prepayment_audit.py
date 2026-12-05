@@ -51,11 +51,10 @@ def _resolve_site_filter(registry, *, site=None, site_id=None, site_name=None):
             raise ValueError("site filter cannot be empty or whitespace.")
         if raw.isdigit():
             resolved = Site.objects.filter(id=int(raw)).values_list("id", flat=True).first()
-        else:
-            resolved = Site.objects.filter(name__iexact=raw).values_list("id", flat=True).first()
-        if resolved is None:
-            raise ValueError(f"Site '{raw}' not found.")
-        return resolved
+            if resolved is None:
+                raise ValueError(f"Site '{raw}' not found.")
+            return resolved
+        return _resolve_site_filter(registry, site_name=raw)
 
     return None
 

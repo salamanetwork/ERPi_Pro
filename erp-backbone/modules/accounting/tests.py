@@ -2902,3 +2902,427 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         with self.assertRaises(CommandError):
             call_command("audit_orphan_fx", "--fail-on-orphan", "--json", stdout=out)
 
+
+
+    def test_multi_invoice_single_entry_fx_parity_passes_clean(self):
+        from datetime import date
+        from decimal import Decimal
+        from io import StringIO
+        import json
+        from django.core.management import call_command
+        from accounting.models import (
+            Account, Currency, Ledger, Period,
+            SupplierInvoice, SupplierPrepayment, SupplierPrepaymentApplication,
+        )
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        p_dec = Period.objects.get(pk=self.next_period)
+        day = date(2026, 12, 19)
+        user = self.admin
+        site = self.east
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        supplier = Supplier.objects.create(code="SUP-MULTI-2208", name="Multi-Invoice Single-Entry Supplier")
+        PRModel = PurchaseOrder._meta.get_field("source_pr").related_model
+        pr = getattr(self, "pr", None) or PRModel.objects.first() or PRModel.objects.create(
+            number="PR-MULTI-2208", site=site, requested_by=user.username, status="approved", lines=[],
+        )
+        po = PurchaseOrder.objects.create(
+            number="PO-MULTI-2208", source_pr=pr, supplier=supplier, site=site, status="issued",
+            currency="USD", lines=[], total=Decimal("200.00"), snapshot={"currency": "USD", "supplier": supplier.name},
+        )
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        ap_acct = Account.objects.filter(ledger=ledger, code="AP-CONTROL").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+        fx_acct = Account.objects.filter(ledger=ledger, code="FX-REALIZED").first()
+
+        # Deposit 200 USD @ 3.67 = 734.00 AED
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Advance 200 USD multi-inv", "ap_prepay",
+            [(prepay_acct, Decimal("734.00"), site.pk, None, Decimal("200.00")),
+             (bank_acct, Decimal("-734.00"), site.pk, None, Decimal("-200.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po,
+            reference="ADV-MULTI-200", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("200.00"), amount=Decimal("734.00"), entry=prep_entry,
+        )
+        inv_a = SupplierInvoice.objects.create(
+            supplier_number="INV-MULTI-A", supplier_number_key="INV-MULTI-A", draft_lines=[],
+            created_by=user, supplier=supplier, site=site, order=po,
+            currency="USD", exchange_rate=Decimal("3.70000000"),
+            invoice_date=day, due_date=day, status="posted",
+            transaction_total=Decimal("100.00"), total=Decimal("370.00"), declared_total=Decimal("100.00"),
+        )
+        inv_b = SupplierInvoice.objects.create(
+            supplier_number="INV-MULTI-B", supplier_number_key="INV-MULTI-B", draft_lines=[],
+            created_by=user, supplier=supplier, site=site, order=po,
+            currency="USD", exchange_rate=Decimal("3.69000000"),
+            invoice_date=day, due_date=day, status="posted",
+            transaction_total=Decimal("100.00"), total=Decimal("369.00"), declared_total=Decimal("100.00"),
+        )
+        # Single entry settles both invoices (-3.00 + -2.00 = -5.00 FX-REALIZED)
+        app_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Apply 200 USD across 2 invoices", "ap_prepay_apply",
+            [(ap_acct, Decimal("370.00"), site.pk, None, Decimal("100.00")),
+             (ap_acct, Decimal("369.00"), site.pk, None, Decimal("100.00")),
+             (prepay_acct, Decimal("-734.00"), site.pk, None, Decimal("-200.00")),
+             (fx_acct, Decimal("-5.00"), site.pk, None, Decimal("0.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        SupplierPrepaymentApplication.objects.create(
+            prepayment=dep, invoice=inv_a,
+            transaction_amount=Decimal("100.00"), amount=Decimal("370.00"),
+            prepayment_carrying_amount=Decimal("367.00"), entry=app_entry,
+        )
+        SupplierPrepaymentApplication.objects.create(
+            prepayment=dep, invoice=inv_b,
+            transaction_amount=Decimal("100.00"), amount=Decimal("369.00"),
+            prepayment_carrying_amount=Decimal("367.00"), entry=app_entry,
+        )
+
+        out = StringIO()
+        call_command("audit_orphan_fx", "--strict", "--fail-on-orphan", "--json", stdout=out)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["status"], "CLEAN")
+        self.assertEqual(payload["document_orphans_count"], 0)
+
+    def test_opposing_fx_drifts_across_two_entries_do_not_cancel_out(self):
+        from datetime import date
+        from decimal import Decimal
+        from io import StringIO
+        import json
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from accounting.models import (
+            Account, Currency, Ledger, Period,
+            SupplierInvoice, SupplierPrepayment, SupplierPrepaymentApplication,
+        )
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        p_dec = Period.objects.get(pk=self.next_period)
+        day = date(2026, 12, 20)
+        user = self.admin
+        site = self.east
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        supplier = Supplier.objects.create(code="SUP-OPPOSE-2208", name="Opposing Drift Supplier")
+        PRModel = PurchaseOrder._meta.get_field("source_pr").related_model
+        pr = getattr(self, "pr", None) or PRModel.objects.first() or PRModel.objects.create(
+            number="PR-OPPOSE-2208", site=site, requested_by=user.username, status="approved", lines=[],
+        )
+        po = PurchaseOrder.objects.create(
+            number="PO-OPPOSE-2208", source_pr=pr, supplier=supplier, site=site, status="issued",
+            currency="USD", lines=[], total=Decimal("200.00"), snapshot={"currency": "USD", "supplier": supplier.name},
+        )
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        ap_acct = Account.objects.filter(ledger=ledger, code="AP-CONTROL").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+        fx_acct = Account.objects.filter(ledger=ledger, code="FX-REALIZED").first()
+        suspense_acct = Account.objects.filter(ledger=ledger, code="9999").first() or bank_acct
+
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Advance 200 USD opposing test", "ap_prepay",
+            [(prepay_acct, Decimal("734.00"), site.pk, None, Decimal("200.00")),
+             (bank_acct, Decimal("-734.00"), site.pk, None, Decimal("-200.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po,
+            reference="ADV-OPPOSE-200", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("200.00"), amount=Decimal("734.00"), entry=prep_entry,
+        )
+        inv_1 = SupplierInvoice.objects.create(
+            supplier_number="INV-OPP-1", supplier_number_key="INV-OPP-1", draft_lines=[],
+            created_by=user, supplier=supplier, site=site, order=po,
+            currency="USD", exchange_rate=Decimal("3.70000000"),
+            invoice_date=day, due_date=day, status="posted",
+            transaction_total=Decimal("100.00"), total=Decimal("370.00"), declared_total=Decimal("100.00"),
+        )
+        inv_2 = SupplierInvoice.objects.create(
+            supplier_number="INV-OPP-2", supplier_number_key="INV-OPP-2", draft_lines=[],
+            created_by=user, supplier=supplier, site=site, order=po,
+            currency="USD", exchange_rate=Decimal("3.70000000"),
+            invoice_date=day, due_date=day, status="posted",
+            transaction_total=Decimal("100.00"), total=Decimal("370.00"), declared_total=Decimal("100.00"),
+        )
+        # Entry 1: expected FX = -3.00, posted FX = -0.50 -> drift = +2.50
+        entry_1 = posted_entry(
+            ledger, p_dec, day, user.username, "Apply 100 USD drift +2.50", "ap_prepay_apply",
+            [(ap_acct, Decimal("370.00"), site.pk, None, Decimal("100.00")),
+             (prepay_acct, Decimal("-367.00"), site.pk, None, Decimal("-100.00")),
+             (fx_acct, Decimal("-0.50"), site.pk, None, Decimal("0.00")),
+             (suspense_acct, Decimal("-2.50"), site.pk, None, Decimal("0.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        # Entry 2: expected FX = -3.00, posted FX = -5.50 -> drift = -2.50
+        entry_2 = posted_entry(
+            ledger, p_dec, day, user.username, "Apply 100 USD drift -2.50", "ap_prepay_apply",
+            [(ap_acct, Decimal("370.00"), site.pk, None, Decimal("100.00")),
+             (prepay_acct, Decimal("-367.00"), site.pk, None, Decimal("-100.00")),
+             (fx_acct, Decimal("-5.50"), site.pk, None, Decimal("0.00")),
+             (suspense_acct, Decimal("2.50"), site.pk, None, Decimal("0.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        SupplierPrepaymentApplication.objects.create(
+            prepayment=dep, invoice=inv_1,
+            transaction_amount=Decimal("100.00"), amount=Decimal("370.00"),
+            prepayment_carrying_amount=Decimal("367.00"), entry=entry_1,
+        )
+        SupplierPrepaymentApplication.objects.create(
+            prepayment=dep, invoice=inv_2,
+            transaction_amount=Decimal("100.00"), amount=Decimal("370.00"),
+            prepayment_carrying_amount=Decimal("367.00"), entry=entry_2,
+        )
+
+        out = StringIO()
+        with self.assertRaises(CommandError):
+            call_command("audit_orphan_fx", "--fail-on-orphan", "--json", stdout=out)
+        payload = json.loads(out.getvalue())
+        doc = next(d for d in payload["document_orphans"] if d["document_id"] == dep.pk)
+        self.assertEqual(doc["counterpart_fx_drift"], "0.00")
+        self.assertEqual(doc["counterpart_abs_fx_drift"], "5.00")
+        self.assertEqual(len(doc["counterpart_drift_entries"]), 2)
+
+    def test_multi_refund_targeted_fx_adjustment_isolated_from_description(self):
+        from datetime import date
+        from decimal import Decimal
+        from io import StringIO
+        import json
+        from django.core.management import call_command
+        from accounting.models import (
+            Account, Currency, FxAdjustmentLink, Ledger, Period,
+            SupplierPrepayment, SupplierPrepaymentRefund,
+        )
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        p_dec = Period.objects.get(pk=self.next_period)
+        day = date(2026, 12, 21)
+        user = self.admin
+        site = self.east
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        supplier = Supplier.objects.create(code="SUP-MREF-2208", name="Multi-Refund Explicit Link Supplier")
+        PRModel = PurchaseOrder._meta.get_field("source_pr").related_model
+        pr = getattr(self, "pr", None) or PRModel.objects.first() or PRModel.objects.create(
+            number="PR-MREF-2208", site=site, requested_by=user.username, status="approved", lines=[],
+        )
+        po = PurchaseOrder.objects.create(
+            number="PO-MREF-2208", source_pr=pr, supplier=supplier, site=site, status="issued",
+            currency="USD", lines=[], total=Decimal("200.00"), snapshot={"currency": "USD", "supplier": supplier.name},
+        )
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+        fx_acct = Account.objects.filter(ledger=ledger, code="FX-REALIZED").first()
+
+        # Deposit 200 USD @ 3.67 = 734.00 AED
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Advance 200 USD multi-refund", "ap_prepay",
+            [(prepay_acct, Decimal("734.00"), site.pk, None, Decimal("200.00")),
+             (bank_acct, Decimal("-734.00"), site.pk, None, Decimal("-200.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po,
+            reference="ADV-MREF-200", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("200.00"), amount=Decimal("734.00"), entry=prep_entry,
+        )
+        # Refund 1: 100 USD @ 3.695 = 369.50 AED, carrying = 367.00 AED, initially posted with -2.50 FX gap
+        ref1_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Refund 1 of 100 USD", "ap_prepay_refund",
+            [(bank_acct, Decimal("369.50"), site.pk, None, Decimal("100.00")),
+             (prepay_acct, Decimal("-369.50"), site.pk, None, Decimal("-100.00"))],
+            currency="USD", exchange_rate=Decimal("3.69500000"),
+        )
+        ref1 = SupplierPrepaymentRefund.objects.create(
+            prepayment=dep, bank_account=bank_acct, reference="REF-MREF-1",
+            exchange_rate=Decimal("3.69500000"),
+            transaction_amount=Decimal("100.00"), amount=Decimal("369.50"),
+            prepayment_carrying_amount=Decimal("367.00"), entry=ref1_entry,
+        )
+        # Refund 2: 100 USD @ 3.67 = 367.00 AED, carrying = 367.00 AED (clean)
+        ref2_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Refund 2 of 100 USD", "ap_prepay_refund",
+            [(bank_acct, Decimal("367.00"), site.pk, None, Decimal("100.00")),
+             (prepay_acct, Decimal("-367.00"), site.pk, None, Decimal("-100.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        SupplierPrepaymentRefund.objects.create(
+            prepayment=dep, bank_account=bank_acct, reference="REF-MREF-2",
+            exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("100.00"), amount=Decimal("367.00"),
+            prepayment_carrying_amount=Decimal("367.00"), entry=ref2_entry,
+        )
+        # Adjustment entry explicitly linked to ref1 ONLY, with description lacking document_number
+        adj_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Custom description without voucher code", "fx_adjustment",
+            [(prepay_acct, Decimal("2.50"), site.pk, None, Decimal("0.00")),
+             (fx_acct, Decimal("-2.50"), site.pk, None, Decimal("0.00"))],
+            currency="AED", exchange_rate=Decimal("1.00000000"),
+        )
+        FxAdjustmentLink.objects.create(
+            entry=adj_entry,
+            supplier_prepayment=dep,
+            supplier_prepayment_refund=ref1,
+            note="Explicitly linked to first refund only",
+        )
+
+        out = StringIO()
+        call_command("audit_orphan_fx", "--json", stdout=out)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["document_orphans_count"], 0, msg=f"Unexpected document orphans: {payload.get('document_orphans')}")
+
+    def test_unified_site_filter_rejects_ambiguous_site_name(self):
+        from django.apps import apps
+        from backbone.models import Site
+        from accounting.prepayment_audit import _resolve_site_filter
+
+        Site.objects.create(name="Duplicate Audit Branch")
+        Site.objects.create(name="duplicate audit branch")
+
+        with self.assertRaises(ValueError) as ctx_site:
+            _resolve_site_filter(apps, site="Duplicate Audit Branch")
+        with self.assertRaises(ValueError) as ctx_site_name:
+            _resolve_site_filter(apps, site_name="Duplicate Audit Branch")
+
+        self.assertIn("Ambiguous", str(ctx_site.exception))
+        self.assertEqual(str(ctx_site.exception), str(ctx_site_name.exception))
+
+
+    def test_audit_carrying_amount_sources_provenance_classification(self):
+        from datetime import date
+        from decimal import Decimal
+        from io import StringIO
+        import json
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from accounting.models import (
+            Account, Currency, Ledger, Period,
+            SupplierInvoice, SupplierPrepayment, SupplierPrepaymentApplication,
+        )
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Supplier
+
+        ledger = Ledger.objects.get(pk=1)
+        p_dec = Period.objects.get(pk=self.next_period)
+        day = date(2026, 12, 22)
+        user = self.admin
+        site = self.east
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        supplier = Supplier.objects.create(code="SUP-PROV-2208", name="Provenance Audit Supplier")
+        PRModel = PurchaseOrder._meta.get_field("source_pr").related_model
+        pr = getattr(self, "pr", None) or PRModel.objects.first() or PRModel.objects.create(
+            number="PR-PROV-2208", site=site, requested_by=user.username, status="approved", lines=[],
+        )
+        po = PurchaseOrder.objects.create(
+            number="PO-PROV-2208", source_pr=pr, supplier=supplier, site=site, status="issued",
+            currency="USD", lines=[], total=Decimal("300.00"), snapshot={"currency": "USD", "supplier": supplier.name},
+        )
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        ap_acct = Account.objects.filter(ledger=ledger, code="AP-CONTROL").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Advance 300 USD provenance", "ap_prepay",
+            [(prepay_acct, Decimal("1101.00"), site.pk, None, Decimal("300.00")),
+             (bank_acct, Decimal("-1101.00"), site.pk, None, Decimal("-300.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po,
+            reference="ADV-PROV-300", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("300.00"), amount=Decimal("1101.00"), entry=prep_entry,
+        )
+        inv1 = SupplierInvoice.objects.create(
+            supplier_number="INV-PROV-1", supplier_number_key="INV-PROV-1", draft_lines=[],
+            created_by=user, supplier=supplier, site=site, order=po,
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+            invoice_date=day, due_date=day, status="posted",
+            transaction_total=Decimal("100.00"), total=Decimal("367.00"), declared_total=Decimal("100.00"),
+        )
+        inv2 = SupplierInvoice.objects.create(
+            supplier_number="INV-PROV-2", supplier_number_key="INV-PROV-2", draft_lines=[],
+            created_by=user, supplier=supplier, site=site, order=po,
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+            invoice_date=day, due_date=day, status="posted",
+            transaction_total=Decimal("100.00"), total=Decimal("367.00"), declared_total=Decimal("100.00"),
+        )
+        inv3 = SupplierInvoice.objects.create(
+            supplier_number="INV-PROV-3", supplier_number_key="INV-PROV-3", draft_lines=[],
+            created_by=user, supplier=supplier, site=site, order=po,
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+            invoice_date=day, due_date=day, status="posted",
+            transaction_total=Decimal("100.00"), total=Decimal("367.00"), declared_total=Decimal("100.00"),
+        )
+
+        # Case 1: Single invoice on single GL credit line -> direct_gl_line
+        e_direct = posted_entry(
+            ledger, p_dec, day, user.username, "Direct single-invoice apply", "ap_prepay_apply",
+            [(ap_acct, Decimal("367.00"), site.pk, None, Decimal("100.00")),
+             (prepay_acct, Decimal("-367.00"), site.pk, None, Decimal("-100.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        SupplierPrepaymentApplication.objects.create(
+            prepayment=dep, invoice=inv1,
+            transaction_amount=Decimal("100.00"), amount=Decimal("367.00"),
+            prepayment_carrying_amount=Decimal("367.00"), entry=e_direct,
+        )
+
+        # Case 2: Two invoices sharing a single GL credit line -> proportional_allocation
+        e_prop = posted_entry(
+            ledger, p_dec, day, user.username, "Proportional multi-invoice apply", "ap_prepay_apply",
+            [(ap_acct, Decimal("183.50"), site.pk, None, Decimal("50.00")),
+             (ap_acct, Decimal("183.50"), site.pk, None, Decimal("50.00")),
+             (prepay_acct, Decimal("-367.00"), site.pk, None, Decimal("-100.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        SupplierPrepaymentApplication.objects.create(
+            prepayment=dep, invoice=inv2,
+            transaction_amount=Decimal("50.00"), amount=Decimal("183.50"),
+            prepayment_carrying_amount=Decimal("183.50"), entry=e_prop,
+        )
+        SupplierPrepaymentApplication.objects.create(
+            prepayment=dep, invoice=inv3,
+            transaction_amount=Decimal("50.00"), amount=Decimal("183.50"),
+            prepayment_carrying_amount=Decimal("183.50"), entry=e_prop,
+        )
+
+        out = StringIO()
+        call_command("audit_carrying_amount_sources", "--fail-on-exceptions", "--json", stdout=out)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["status"], "CLEAN")
+        self.assertGreaterEqual(payload["summary"]["direct_gl_line"], 1)
+        self.assertEqual(payload["summary"]["proportional_allocation"], 2)
+
+        # Case 3: Ambiguous multiple AP-PREPAY credit lines in one entry -> ambiguous_gl_lines
+        e_amb = posted_entry(
+            ledger, p_dec, day, user.username, "Ambiguous dual AP-PREPAY credit lines", "ap_prepay_apply",
+            [(ap_acct, Decimal("367.00"), site.pk, None, Decimal("100.00")),
+             (prepay_acct, Decimal("-200.00"), site.pk, None, Decimal("-54.50")),
+             (prepay_acct, Decimal("-167.00"), site.pk, None, Decimal("-45.50"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        SupplierPrepaymentApplication.objects.create(
+            prepayment=dep, invoice=inv1,
+            transaction_amount=Decimal("100.00"), amount=Decimal("367.00"),
+            prepayment_carrying_amount=Decimal("367.00"), entry=e_amb,
+        )
+
+        out_exc = StringIO()
+        with self.assertRaises(CommandError):
+            call_command("audit_carrying_amount_sources", "--fail-on-exceptions", "--json", stdout=out_exc)
+        exc_payload = json.loads(out_exc.getvalue())
+        self.assertEqual(exc_payload["summary"]["ambiguous_gl_lines"], 1)
+        self.assertEqual(exc_payload["exceptions"][0]["entry_id"], e_amb.id)

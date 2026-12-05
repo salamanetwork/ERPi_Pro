@@ -4,7 +4,7 @@ import json
 
 from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError
-from django.db.models import Sum
+from django.db.models import Sum, Q
 
 from accounting.models import (
     Currency,
@@ -173,20 +173,56 @@ class Command(BaseCommand):
 
             # Three-way reconciliation:
             # 1) Sub-ledger carrying balance: dep.amount - app_carrying_base - ref_carrying_base
-            # 2) GL AP-PREPAY net balance across dep.entry + application entries + refund entries
-            # 3) Settlement / refund counterpart parity: carrying + realized_fx == invoice/bank base
+            # 2) GL AP-PREPAY net balance across dep.entry + application entries + refund entries + linked fx_adjustment entries
+            # 3) Entry-grouped counterpart parity (non-canceling per-entry drift list)
+            FxAdjustmentLink = apps.get_model("accounting", "FxAdjustmentLink")
+
             related_entry_ids = {dep.entry_id}
-            related_entry_ids.update(app_qs.values_list("entry_id", flat=True))
-            related_entry_ids.update(ref_qs.values_list("entry_id", flat=True))
-            adj_qs = Entry.objects.filter(
+            app_list = list(app_qs)
+            ref_list = list(ref_qs)
+            app_ids = [a.id for a in app_list]
+            ref_ids = [r.id for r in ref_list]
+            related_entry_ids.update(a.entry_id for a in app_list)
+            related_entry_ids.update(r.entry_id for r in ref_list)
+
+            # Resolve explicit fx_adjustment links first, then legacy unlinked description fallback
+            explicit_links_qs = FxAdjustmentLink.objects.select_related("entry").filter(
+                entry__ledger_id=dep.entry.ledger_id,
+                entry__kind="fx_adjustment",
+            ).filter(
+                Q(supplier_prepayment_id=dep.id)
+                | Q(supplier_prepayment_application_id__in=app_ids)
+                | Q(supplier_prepayment_refund_id__in=ref_ids)
+            )
+            if as_of is not None:
+                explicit_links_qs = explicit_links_qs.filter(entry__date__lte=as_of)
+
+            explicit_links = list(explicit_links_qs)
+            explicit_adj_entry_ids = {lnk.entry_id for lnk in explicit_links}
+            adj_by_app_id: dict[int, set[int]] = {}
+            adj_by_ref_id: dict[int, set[int]] = {}
+            prepay_level_adj_ids: set[int] = set()
+            for lnk in explicit_links:
+                if lnk.supplier_prepayment_application_id:
+                    adj_by_app_id.setdefault(lnk.supplier_prepayment_application_id, set()).add(lnk.entry_id)
+                elif lnk.supplier_prepayment_refund_id:
+                    adj_by_ref_id.setdefault(lnk.supplier_prepayment_refund_id, set()).add(lnk.entry_id)
+                elif lnk.supplier_prepayment_id:
+                    prepay_level_adj_ids.add(lnk.entry_id)
+
+            legacy_adj_qs = Entry.objects.filter(
                 ledger_id=dep.entry.ledger_id,
                 kind="fx_adjustment",
                 description__contains=dep.document_number,
+                fx_adjustment_link__isnull=True,
             )
             if as_of is not None:
-                adj_qs = adj_qs.filter(date__lte=as_of)
-            adj_entry_ids = set(adj_qs.values_list("id", flat=True))
-            related_entry_ids.update(adj_entry_ids)
+                legacy_adj_qs = legacy_adj_qs.filter(date__lte=as_of)
+            legacy_adj_ids = set(legacy_adj_qs.values_list("id", flat=True))
+
+            all_adj_entry_ids = explicit_adj_entry_ids | legacy_adj_ids
+            related_entry_ids.update(all_adj_entry_ids)
+
             gl_prepay_net = (
                 Line.objects.filter(entry_id__in=related_entry_ids, account__code="AP-PREPAY")
                 .aggregate(v=Sum("amount"))["v"]
@@ -197,32 +233,93 @@ class Command(BaseCommand):
             open_base = (dep.amount - app_carrying_base - ref_carrying_base).quantize(base_q)
             three_way_gl_drift = (gl_prepay_net - open_base).quantize(base_q)
 
-            # Check counterpart FX parity on applications and refunds
-            counterpart_drift = ZERO
-            for a in app_qs:
+            # Group expected FX by entry_id so multi-invoice entries are compared once per entry
+            counterpart_drift_entries = []
+            app_expected_by_entry: dict[int, Decimal] = {}
+            app_adj_entries_by_entry: dict[int, set[int]] = {}
+            for a in app_list:
                 c_amt = a.prepayment_carrying_amount if a.prepayment_carrying_amount else convert_to_base(a.transaction_amount, dep.exchange_rate)
-                fx_posted = (
-                    Line.objects.filter(entry_id=a.entry_id, account__code="FX-REALIZED")
-                    .aggregate(v=Sum("amount"))["v"]
-                    or ZERO
-                )
-                expected_fx = (c_amt - a.amount).quantize(base_q)
-                if fx_posted.quantize(base_q) != expected_fx:
-                    counterpart_drift += (fx_posted - expected_fx).quantize(base_q)
+                exp = (c_amt - a.amount).quantize(base_q)
+                app_expected_by_entry[a.entry_id] = (app_expected_by_entry.get(a.entry_id, ZERO) + exp).quantize(base_q)
+                if a.id in adj_by_app_id:
+                    app_adj_entries_by_entry.setdefault(a.entry_id, set()).update(adj_by_app_id[a.id])
 
-            for r in ref_qs:
-                c_amt = r.prepayment_carrying_amount if r.prepayment_carrying_amount else convert_to_base(r.transaction_amount, dep.exchange_rate)
+            for entry_id, expected_fx in sorted(app_expected_by_entry.items()):
+                check_entry_ids = {entry_id} | app_adj_entries_by_entry.get(entry_id, set())
                 fx_posted = (
-                    Line.objects.filter(entry_id__in=({r.entry_id} | adj_entry_ids), account__code="FX-REALIZED")
+                    Line.objects.filter(entry_id__in=check_entry_ids, account__code="FX-REALIZED")
                     .aggregate(v=Sum("amount"))["v"]
                     or ZERO
-                )
-                expected_fx = (c_amt - r.amount).quantize(base_q)
-                if fx_posted.quantize(base_q) != expected_fx:
-                    counterpart_drift += (fx_posted - expected_fx).quantize(base_q)
+                ).quantize(base_q)
+                drift = (fx_posted - expected_fx).quantize(base_q)
+                if drift != ZERO:
+                    counterpart_drift_entries.append(
+                        {
+                            "scope": "application_entry",
+                            "entry_id": entry_id,
+                            "expected_fx": str(expected_fx),
+                            "posted_fx": str(fx_posted),
+                            "drift": str(drift),
+                        }
+                    )
+
+            ref_expected_by_entry: dict[int, Decimal] = {}
+            ref_adj_entries_by_entry: dict[int, set[int]] = {}
+            for r in ref_list:
+                c_amt = r.prepayment_carrying_amount if r.prepayment_carrying_amount else convert_to_base(r.transaction_amount, dep.exchange_rate)
+                exp = (c_amt - r.amount).quantize(base_q)
+                ref_expected_by_entry[r.entry_id] = (ref_expected_by_entry.get(r.entry_id, ZERO) + exp).quantize(base_q)
+                if r.id in adj_by_ref_id:
+                    ref_adj_entries_by_entry.setdefault(r.entry_id, set()).update(adj_by_ref_id[r.id])
+                elif legacy_adj_ids and len(ref_list) == 1:
+                    ref_adj_entries_by_entry.setdefault(r.entry_id, set()).update(legacy_adj_ids)
+
+            for entry_id, expected_fx in sorted(ref_expected_by_entry.items()):
+                check_entry_ids = {entry_id} | ref_adj_entries_by_entry.get(entry_id, set())
+                fx_posted = (
+                    Line.objects.filter(entry_id__in=check_entry_ids, account__code="FX-REALIZED")
+                    .aggregate(v=Sum("amount"))["v"]
+                    or ZERO
+                ).quantize(base_q)
+                drift = (fx_posted - expected_fx).quantize(base_q)
+                if drift != ZERO:
+                    counterpart_drift_entries.append(
+                        {
+                            "scope": "refund_entry",
+                            "entry_id": entry_id,
+                            "expected_fx": str(expected_fx),
+                            "posted_fx": str(fx_posted),
+                            "drift": str(drift),
+                        }
+                    )
+
+            # Prepayment-level or multi-refund legacy adjustments check
+            unassigned_prepay_adj_ids = prepay_level_adj_ids | (legacy_adj_ids if len(ref_list) != 1 else set())
+            if unassigned_prepay_adj_ids:
+                adj_fx_posted = (
+                    Line.objects.filter(entry_id__in=unassigned_prepay_adj_ids, account__code="FX-REALIZED")
+                    .aggregate(v=Sum("amount"))["v"]
+                    or ZERO
+                ).quantize(base_q)
+                adj_ap_posted = (
+                    Line.objects.filter(entry_id__in=unassigned_prepay_adj_ids, account__code="AP-PREPAY")
+                    .aggregate(v=Sum("amount"))["v"]
+                    or ZERO
+                ).quantize(base_q)
+                if (adj_fx_posted + adj_ap_posted).quantize(base_q) != ZERO:
+                    counterpart_drift_entries.append(
+                        {
+                            "scope": "prepayment_adjustment",
+                            "entry_ids": sorted(unassigned_prepay_adj_ids),
+                            "drift": str((adj_fx_posted + adj_ap_posted).quantize(base_q)),
+                        }
+                    )
+
+            counterpart_drift = sum((Decimal(item["drift"]) for item in counterpart_drift_entries), ZERO).quantize(base_q)
+            counterpart_abs_drift = sum((abs(Decimal(item["drift"])) for item in counterpart_drift_entries), ZERO).quantize(base_q)
 
             has_orphan = (open_tx == ZERO and open_base != ZERO) or (open_tx != ZERO and open_base == ZERO)
-            has_three_way_drift = (three_way_gl_drift != ZERO) or (counterpart_drift != ZERO)
+            has_three_way_drift = (three_way_gl_drift != ZERO) or bool(counterpart_drift_entries)
             if has_orphan or has_three_way_drift:
                 orphans.append(
                     {
@@ -241,6 +338,8 @@ class Command(BaseCommand):
                         "gl_ap_prepay_balance": str(gl_prepay_net),
                         "three_way_gl_drift": str(three_way_gl_drift),
                         "counterpart_fx_drift": str(counterpart_drift),
+                        "counterpart_abs_fx_drift": str(counterpart_abs_drift),
+                        "counterpart_drift_entries": counterpart_drift_entries,
                     }
                 )
         return orphans

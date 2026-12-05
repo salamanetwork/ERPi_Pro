@@ -533,3 +533,25 @@ class SupplierPrepaymentAllocation(models.Model):
         if self.status != self.Status.RESERVED:
             return Decimal("0.00")
         return max(Decimal("0.00"), self.transaction_amount - self.consumed_transaction_amount)
+
+
+class FxAdjustmentLink(models.Model):
+    entry = models.OneToOneField(Entry, on_delete=models.PROTECT, related_name="fx_adjustment_link")
+    supplier_prepayment = models.ForeignKey(
+        SupplierPrepayment, null=True, blank=True, on_delete=models.PROTECT, related_name="fx_adjustment_links"
+    )
+    supplier_prepayment_application = models.ForeignKey(
+        SupplierPrepaymentApplication, null=True, blank=True, on_delete=models.PROTECT, related_name="fx_adjustment_links"
+    )
+    supplier_prepayment_refund = models.ForeignKey(
+        SupplierPrepaymentRefund, null=True, blank=True, on_delete=models.PROTECT, related_name="fx_adjustment_links"
+    )
+    note = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["supplier_prepayment"], name="fx_adj_link_prepay_idx"),
+            models.Index(fields=["supplier_prepayment_refund"], name="fx_adj_link_refund_idx"),
+            models.Index(fields=["supplier_prepayment_application"], name="fx_adj_link_app_idx"),
+        ]
