@@ -2144,5 +2144,20 @@
   "Advanced": "متقدم",
   "Available to refund": "المتاح للرد",
   "Reserved for open invoices": "محجوز لفواتير مفتوحة",
-  "This prepayment balance is reserved for an open invoice and cannot be refunded.": "رصيد هذه الدفعة المقدمة محجوز لفاتورة مفتوحة ولا يمكن استرداده نقداً."
+  "This prepayment balance is reserved for an open invoice and cannot be refunded.": "رصيد هذه الدفعة المقدمة محجوز لفاتورة مفتوحة ولا يمكن استرداده نقداً.",
+  "Prepayment provenance & FX links": "مصدر القيم الدفترية وروابط تسوية FX",
+  "Carrying amount provenance": "تدقيق مصدر القيم الدفترية للدفعات المقدمة",
+  "Direct GL line": "مباشر من سطر أستاذ وحيد",
+  "Proportional allocation": "توزيع نسبي متعدد الفواتير",
+  "Ambiguous GL lines": "أسطر أستاذ متداخلة (تتطلب مراجعة)",
+  "Recomputed fallback": "إعادة حساب مرجعية",
+  "Exceptions only": "الاستثناءات فقط",
+  "All sources": "جميع المصادر",
+  "Prepayment": "دفعة مقدمة",
+  "Invoice": "فاتورة",
+  "Recomputed reference": "المرجع المحسوب",
+  "Provenance source": "مصدر القيمة",
+  "GL lines": "أسطر الأستاذ العام",
+  "FX adjustment links": "سجل روابط تسوية فروق العملة (FxAdjustmentLink)",
+  "Adjustment entry": "قيد التسوية"
 }

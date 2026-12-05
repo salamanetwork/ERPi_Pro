@@ -826,3 +826,60 @@ def fx_revaluation_runs(request):
             }
         )
     return {"runs": items}
+
+
+@endpoint("GET", module=MODULE)
+def prepayment_provenance(request):
+    from django.apps import apps
+    from .prepayment_audit import build_carrying_provenance_report
+
+    require(request.user, MODULE + ".view")
+    site = request.GET.get("site") or None
+    site_id = request.GET.get("site_id") or None
+    site_name = request.GET.get("site_name") or None
+    source_filter = request.GET.get("source") or None
+    exceptions_only = str(request.GET.get("exceptions_only", "")).lower() in ("1", "true", "yes")
+    try:
+        limit = max(1, min(int(request.GET.get("limit") or 100), 500))
+    except ValueError:
+        limit = 100
+    try:
+        offset = max(0, int(request.GET.get("offset") or 0))
+    except ValueError:
+        offset = 0
+
+    try:
+        return build_carrying_provenance_report(
+            apps,
+            site=site,
+            site_id=site_id,
+            site_name=site_name,
+            source_filter=source_filter,
+            exceptions_only=exceptions_only,
+            limit=limit,
+            offset=offset,
+        )
+    except Exception as exc:
+        raise Problem("invalid_audit_filter", 400, detail=str(exc))
+
+
+@endpoint("GET", module=MODULE)
+def fx_adjustment_links(request):
+    from django.apps import apps
+    from .prepayment_audit import list_fx_adjustment_links
+
+    require(request.user, MODULE + ".view")
+    site_id = int(request.GET["site_id"]) if request.GET.get("site_id") else None
+    prepayment_id = int(request.GET["prepayment_id"]) if request.GET.get("prepayment_id") else None
+    try:
+        limit = max(1, min(int(request.GET.get("limit") or 200), 500))
+    except ValueError:
+        limit = 200
+
+    links = list_fx_adjustment_links(
+        apps,
+        site_id=site_id,
+        prepayment_id=prepayment_id,
+        limit=limit,
+    )
+    return {"count": len(links), "links": links}

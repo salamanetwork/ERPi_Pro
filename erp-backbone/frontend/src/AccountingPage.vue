@@ -29,6 +29,9 @@ type Posting = {id: number; movement_id: number | null; sale_number?: string; en
 type FxExposureRow = {currency: string; spot_rate: string | null; missing_rate: boolean; ar_open_tx: string; ar_carrying_base: string; ar_revalued_base: string; ap_open_tx: string; ap_carrying_base: string; ap_revalued_base: string; net_open_tx: string; net_carrying_base: string; net_revalued_base: string; unrealized_fx_gain_loss: string}
 type FxExposureReport = {base_currency: string; as_of_date: string; start_date: string | null; by_currency: FxExposureRow[]; fx_summary: {realized_gain: string; realized_loss: string; net_realized_fx: string; posted_unrealized_fx: string}; totals: {ar_carrying_base: string; ar_revalued_base: string; ap_carrying_base: string; ap_revalued_base: string; net_carrying_base: string; net_revalued_base: string; unrealized_fx_gain_loss: string}}
 type Report = {opening?: string; items: Record<string, string | number | null>[]}
+type ProvenanceRecord = {application_id: number; entry_id: number; entry_number: string; prepayment_id: number; prepayment_number: string; invoice_id: number; invoice_number: string; currency: string; transaction_amount: string; invoice_base_amount: string; carrying_amount: string; recomputed_reference: string; candidate_line_ids: number[]; source: string; is_exception: boolean}
+type ProvenanceReport = {status: string; site_id: number | null; total_applications: number; filtered_total: number; summary: {direct_gl_line: number; proportional_allocation: number; ambiguous_gl_lines: number; recomputed_fallback: number}; exceptions_count: number; records: ProvenanceRecord[]}
+type FxAdjustmentLinkRow = {id: number; entry_id: number; entry_number: string; entry_date: string | null; entry_description: string; prepayment_id: number; prepayment_number: string; refund_id: number | null; refund_number: string | null; target_type: string; base_amount: string; source: string; notes: string}
 const route = useRoute()
 const router = useRouter()
 const {workspace} = defineProps<{workspace: Workspace}>()
@@ -54,6 +57,10 @@ const report = ref<Report>()
 const fxExposure = ref<FxExposureReport>()
 const fxCurrencyFilter = ref('')
 const reportSiteId = ref<number | ''>('')
+const provenanceReport = ref<ProvenanceReport>()
+const fxAdjLinks = ref<FxAdjustmentLinkRow[]>([])
+const provenanceSourceFilter = ref('')
+const provenanceExceptionsOnly = ref(false)
 const dateFrom = ref('')
 const dateTo = ref('')
 const accountId = ref<number>()
@@ -331,6 +338,25 @@ function loadReport() {
       report.value = undefined
       return
     }
+    if (statement.value === 'prepayment_provenance') {
+      const pQuery = new URLSearchParams({limit: '200'})
+      const lQuery = new URLSearchParams({limit: '200'})
+      if (reportSiteId.value !== '') {
+        pQuery.set('site_id', String(reportSiteId.value))
+        lQuery.set('site_id', String(reportSiteId.value))
+      }
+      if (provenanceSourceFilter.value) pQuery.set('source', provenanceSourceFilter.value)
+      if (provenanceExceptionsOnly.value) pQuery.set('exceptions_only', '1')
+      const [provRes, linksRes] = await Promise.all([
+        api<ProvenanceReport>('/accounting/prepayment-provenance?' + pQuery),
+        api<{count: number; links: FxAdjustmentLinkRow[]}>('/accounting/fx-adjustment-links?' + lQuery),
+      ])
+      provenanceReport.value = provRes
+      fxAdjLinks.value = linksRes.links
+      fxExposure.value = undefined
+      report.value = undefined
+      return
+    }
     const query = new URLSearchParams({start: dateFrom.value, end: dateTo.value})
     if (accountId.value) query.set('account_id', String(accountId.value))
     fxExposure.value = undefined
@@ -451,7 +477,7 @@ import DateInput from './DateInput.vue'
   <template v-if="tab === 'Reports'">
     <form v-validated-form class="panel record-form" @submit.prevent="loadReport">
       <div class="field-wrap"><label>{{ t('Report') }}<select data-field="statement" v-model="statement" @change="report = undefined; fxExposure = undefined; fxCurrencyFilter = ''">
-        <option value="trial">{{ t('Trial Balance') }}</option><option value="ledger">{{ t('General Ledger') }}</option><option value="grni">{{ t('GRNI reconciliation') }}</option><option value="fx_exposure">{{ t('FX exposure') }}</option>
+        <option value="trial">{{ t('Trial Balance') }}</option><option value="ledger">{{ t('General Ledger') }}</option><option value="grni">{{ t('GRNI reconciliation') }}</option><option value="fx_exposure">{{ t('FX exposure') }}</option><option value="prepayment_provenance">{{ t('Prepayment provenance & FX links') }}</option>
       </select></label><FieldHint :label="t('Report')" /></div>
       <template v-if="statement === 'fx_exposure'">
         <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" />
@@ -461,6 +487,23 @@ import DateInput from './DateInput.vue'
           <option v-for="s in workspace.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select></label><FieldHint :label="t('Site')" /></div>
       </template>
+      <template v-else-if="statement === 'prepayment_provenance'">
+        <div class="field-wrap"><label>{{ t('Site') }}<select data-field="reportSiteId" v-model="reportSiteId">
+          <option value="">{{ t('All sites') }}</option>
+          <option v-for="s in workspace.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select></label><FieldHint :label="t('Site')" /></div>
+        <div class="field-wrap"><label>{{ t('Provenance source') }}<select v-model="provenanceSourceFilter">
+          <option value="">{{ t('All sources') }}</option>
+          <option value="direct_gl_line">{{ t('Direct GL line') }}</option>
+          <option value="proportional_allocation">{{ t('Proportional allocation') }}</option>
+          <option value="ambiguous_gl_lines">{{ t('Ambiguous GL lines') }}</option>
+          <option value="recomputed_fallback">{{ t('Recomputed fallback') }}</option>
+        </select></label></div>
+        <label style="display:inline-flex;align-items:center;gap:0.4rem;align-self:end;padding-block-end:0.5rem;">
+          <input type="checkbox" v-model="provenanceExceptionsOnly" />
+          <span>{{ t('Exceptions only') }}</span>
+        </label>
+      </template>
       <template v-else-if="statement !== 'grni'">
         <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" required />
         <DateInput data-field="dateTo" :label="t('To date')" v-model="dateTo" type="date" required />
@@ -468,6 +511,102 @@ import DateInput from './DateInput.vue'
       <div class="field-wrap" v-if="statement === 'ledger'"><label>{{ t('Account') }}<EntityAutocomplete v-model="accountId" lookup="accounts" :local-items="(config?.accounts ?? []).filter(a => a.detail).map(a => ({ id: a.id, label: a.code + ' · ' + a.name }))" data-field="accountId" required /></label><FieldHint :label="t('Account')" required /></div>
       <button class="primary" :disabled="busy">{{ t('Run report') }}</button>
     </form>
+    <template v-if="statement === 'prepayment_provenance' && provenanceReport">
+      <section class="panel table-panel approval-section">
+        <div class="actions" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-block-end: 0.75rem;">
+          <strong>{{ t('Carrying amount provenance') }} ({{ provenanceReport.status }})</strong>
+          <span>{{ t('Total') }}: {{ provenanceReport.total_applications }}</span>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.75rem; margin-block-end: 1rem;">
+          <div class="panel" style="padding: 0.75rem; border-inline-start: 4px solid #16a34a;">
+            <div style="font-size: 0.85rem; opacity: 0.85;">{{ t('Direct GL line') }}</div>
+            <strong style="font-size: 1.35rem;">{{ provenanceReport.summary.direct_gl_line }}</strong>
+          </div>
+          <div class="panel" style="padding: 0.75rem; border-inline-start: 4px solid #2563eb;">
+            <div style="font-size: 0.85rem; opacity: 0.85;">{{ t('Proportional allocation') }}</div>
+            <strong style="font-size: 1.35rem;">{{ provenanceReport.summary.proportional_allocation }}</strong>
+          </div>
+          <div class="panel" style="padding: 0.75rem; border-inline-start: 4px solid #d97706;">
+            <div style="font-size: 0.85rem; opacity: 0.85;">{{ t('Ambiguous GL lines') }}</div>
+            <strong style="font-size: 1.35rem;">{{ provenanceReport.summary.ambiguous_gl_lines }}</strong>
+          </div>
+          <div class="panel" style="padding: 0.75rem; border-inline-start: 4px solid #dc2626;">
+            <div style="font-size: 0.85rem; opacity: 0.85;">{{ t('Recomputed fallback') }}</div>
+            <strong style="font-size: 1.35rem;">{{ provenanceReport.summary.recomputed_fallback }}</strong>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>{{ t('Journal entry') }}</th>
+              <th>{{ t('Prepayment') }}</th>
+              <th>{{ t('Invoice') }}</th>
+              <th>{{ t('Currency') }}</th>
+              <th>{{ t('Amount') }}</th>
+              <th>{{ t('Carrying amount') }}</th>
+              <th>{{ t('Recomputed reference') }}</th>
+              <th>{{ t('Provenance source') }}</th>
+              <th>{{ t('GL lines') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in provenanceReport.records" :key="row.application_id">
+              <td><button type="button" class="secondary" @click="openEntry(row.entry_id)">{{ row.entry_number }}</button></td>
+              <td>{{ row.prepayment_number }}</td>
+              <td>{{ row.invoice_number }}</td>
+              <td>{{ row.currency }}</td>
+              <td>{{ row.transaction_amount }}</td>
+              <td>{{ row.carrying_amount }}</td>
+              <td>{{ row.recomputed_reference }}</td>
+              <td>
+                <span :style="{
+                  padding: '0.15rem 0.5rem',
+                  borderRadius: '999px',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  background: row.source === 'direct_gl_line' ? '#dcfce7' : row.source === 'proportional_allocation' ? '#dbeafe' : row.source === 'ambiguous_gl_lines' ? '#fef3c7' : '#fee2e2',
+                  color: row.source === 'direct_gl_line' ? '#166534' : row.source === 'proportional_allocation' ? '#1e40af' : row.source === 'ambiguous_gl_lines' ? '#92400e' : '#991b1b'
+                }">
+                  {{ row.source === 'direct_gl_line' ? t('Direct GL line') : row.source === 'proportional_allocation' ? t('Proportional allocation') : row.source === 'ambiguous_gl_lines' ? t('Ambiguous GL lines') : t('Recomputed fallback') }}
+                </span>
+              </td>
+              <td>{{ row.candidate_line_ids.length ? row.candidate_line_ids.map(id => '#' + id).join(', ') : '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="panel table-panel approval-section" style="margin-block-start: 1rem;">
+        <div class="actions" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-block-end: 0.75rem;">
+          <strong>{{ t('FX adjustment links') }}</strong>
+          <span>{{ t('Total') }}: {{ fxAdjLinks.length }}</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>{{ t('Adjustment entry') }}</th>
+              <th>{{ t('Posting date') }}</th>
+              <th>{{ t('Prepayment') }}</th>
+              <th>{{ t('Target') }}</th>
+              <th>{{ t('Amount') }}</th>
+              <th>{{ t('Source') }}</th>
+              <th>{{ t('Description') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="lnk in fxAdjLinks" :key="lnk.id">
+              <td><button type="button" class="secondary" @click="openEntry(lnk.entry_id)">{{ lnk.entry_number }}</button></td>
+              <td>{{ lnk.entry_date ?? '—' }}</td>
+              <td>{{ lnk.prepayment_number }}</td>
+              <td>{{ lnk.refund_number ? `${t('Refund')} (${lnk.refund_number})` : t('Prepayment') }}</td>
+              <td>{{ lnk.base_amount }}</td>
+              <td>{{ lnk.source }}</td>
+              <td>{{ lnk.notes || lnk.entry_description || '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </template>
     <section v-if="statement === 'fx_exposure' && fxExposure" class="panel table-panel approval-section">
       <div class="actions" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
         <div>

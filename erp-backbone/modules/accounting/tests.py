@@ -3326,3 +3326,101 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         exc_payload = json.loads(out_exc.getvalue())
         self.assertEqual(exc_payload["summary"]["ambiguous_gl_lines"], 1)
         self.assertEqual(exc_payload["exceptions"][0]["entry_id"], e_amb.id)
+
+
+    def test_prepayment_provenance_and_fx_adjustment_links_api_permissions_and_payload(self):
+        from datetime import date
+        from decimal import Decimal
+        from django.contrib.auth import get_user_model
+        from accounting.models import (
+            Account, Currency, FxAdjustmentLink, Ledger, Period,
+            SupplierInvoice, SupplierPrepayment, SupplierPrepaymentApplication,
+        )
+        from accounting.services import posted_entry
+        from purchasing.models import PurchaseOrder, Supplier
+
+
+
+        ledger = Ledger.objects.get(pk=1)
+        p_dec = Period.objects.get(pk=self.next_period)
+        day = date(2026, 12, 23)
+        user = self.admin
+        site = self.east
+        Currency.objects.update_or_create(
+            code="USD", defaults={"name": "US Dollar", "symbol": "$", "decimal_places": 2, "active": True}
+        )
+        supplier = Supplier.objects.create(code="SUP-API-2209", name="API Provenance Supplier")
+        PRModel = PurchaseOrder._meta.get_field("source_pr").related_model
+        pr = getattr(self, "pr", None) or PRModel.objects.first() or PRModel.objects.create(
+            number="PR-API-2209", site=site, requested_by=user.username, status="approved", lines=[],
+        )
+        po = PurchaseOrder.objects.create(
+            number="PO-API-2209", source_pr=pr, supplier=supplier, site=site, status="issued",
+            currency="USD", lines=[], total=Decimal("100.00"), snapshot={"currency": "USD", "supplier": supplier.name},
+        )
+        prepay_acct = Account.objects.filter(ledger=ledger, code="AP-PREPAY").first()
+        ap_acct = Account.objects.filter(ledger=ledger, code="AP-CONTROL").first()
+        bank_acct = Account.objects.filter(ledger=ledger, code="1100").first()
+        fx_acct = Account.objects.filter(ledger=ledger, code="FX-REALIZED").first()
+
+        prep_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Advance 100 USD API", "ap_prepay",
+            [(prepay_acct, Decimal("367.00"), site.pk, None, Decimal("100.00")),
+             (bank_acct, Decimal("-367.00"), site.pk, None, Decimal("-100.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        dep = SupplierPrepayment.objects.create(
+            supplier=supplier, site=site, purchase_order=po,
+            reference="ADV-API-100", currency="USD", exchange_rate=Decimal("3.67000000"),
+            transaction_amount=Decimal("100.00"), amount=Decimal("367.00"), entry=prep_entry,
+        )
+        inv = SupplierInvoice.objects.create(
+            supplier_number="INV-API-1", supplier_number_key="INV-API-1", draft_lines=[],
+            created_by=user, supplier=supplier, site=site, order=po,
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+            invoice_date=day, due_date=day, status="posted",
+            transaction_total=Decimal("100.00"), total=Decimal("367.00"), declared_total=Decimal("100.00"),
+        )
+        app_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Apply 100 USD API", "ap_prepay_apply",
+            [(ap_acct, Decimal("367.00"), site.pk, None, Decimal("100.00")),
+             (prepay_acct, Decimal("-367.00"), site.pk, None, Decimal("-100.00"))],
+            currency="USD", exchange_rate=Decimal("3.67000000"),
+        )
+        SupplierPrepaymentApplication.objects.create(
+            prepayment=dep, invoice=inv,
+            transaction_amount=Decimal("100.00"), amount=Decimal("367.00"),
+            prepayment_carrying_amount=Decimal("367.00"), entry=app_entry,
+        )
+        adj_entry = posted_entry(
+            ledger, p_dec, day, user.username, "Explicit FX adj API", "manual",
+            [(fx_acct, Decimal("1.50"), site.pk, None, Decimal("0.00")),
+             (prepay_acct, Decimal("-1.50"), site.pk, None, Decimal("0.00"))],
+            currency="AED", exchange_rate=Decimal("1.00000000"),
+        )
+        FxAdjustmentLink.objects.create(
+            entry=adj_entry, supplier_prepayment=dep, note="Linked via API test",
+        )
+
+        r_prov = self.client.get(f"/api/accounting/prepayment-provenance?site_id={site.pk}&source=direct_gl_line")
+        self.assertEqual(r_prov.status_code, 200)
+        prov_data = r_prov.json()
+        self.assertEqual(prov_data["status"], "CLEAN")
+        self.assertGreaterEqual(prov_data["summary"]["direct_gl_line"], 1)
+        self.assertTrue(any(r["prepayment_number"] == f"VP-{dep.pk:06d}" for r in prov_data["records"]))
+
+        r_links = self.client.get(f"/api/accounting/fx-adjustment-links?prepayment_id={dep.pk}")
+        self.assertEqual(r_links.status_code, 200)
+        links_data = r_links.json()
+        self.assertEqual(links_data["count"], 1)
+        self.assertEqual(links_data["links"][0]["entry_id"], adj_entry.pk)
+        self.assertEqual(links_data["links"][0]["base_amount"], "-1.50")
+        self.assertEqual(links_data["links"][0]["notes"], "Linked via API test")
+
+        User = get_user_model()
+        unpriv = User.objects.create_user(username="viewer_no_fin_2209", password="x")
+        self.client.force_login(unpriv)
+        r_denied_prov = self.client.get("/api/accounting/prepayment-provenance")
+        self.assertEqual(r_denied_prov.status_code, 403)
+        r_denied_links = self.client.get("/api/accounting/fx-adjustment-links")
+        self.assertEqual(r_denied_links.status_code, 403)

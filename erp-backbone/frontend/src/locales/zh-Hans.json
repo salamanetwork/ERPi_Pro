@@ -2144,5 +2144,20 @@
   "Advanced": "高级",
   "Available to refund": "Available to refund",
   "Reserved for open invoices": "Reserved for open invoices",
-  "This prepayment balance is reserved for an open invoice and cannot be refunded.": "This prepayment balance is reserved for an open invoice and cannot be refunded."
+  "This prepayment balance is reserved for an open invoice and cannot be refunded.": "This prepayment balance is reserved for an open invoice and cannot be refunded.",
+  "Prepayment provenance & FX links": "Prepayment provenance & FX links",
+  "Carrying amount provenance": "Carrying amount provenance",
+  "Direct GL line": "Direct GL line",
+  "Proportional allocation": "Proportional allocation",
+  "Ambiguous GL lines": "Ambiguous GL lines",
+  "Recomputed fallback": "Recomputed fallback",
+  "Exceptions only": "Exceptions only",
+  "All sources": "All sources",
+  "Prepayment": "Prepayment",
+  "Invoice": "Invoice",
+  "Recomputed reference": "Recomputed reference",
+  "Provenance source": "Provenance source",
+  "GL lines": "GL lines",
+  "FX adjustment links": "FX adjustment links",
+  "Adjustment entry": "Adjustment entry"
 }

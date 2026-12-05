@@ -238,6 +238,8 @@ urlpatterns = [
     path("api/accounting/exchange-rates/<int:pk>", finance.exchange_rate_detail),
     path("api/accounting/revalue-fx", finance.revalue_fx),
     path("api/accounting/fx-revaluation-runs", finance.fx_revaluation_runs),
+    path("api/accounting/prepayment-provenance", finance.prepayment_provenance),
+    path("api/accounting/fx-adjustment-links", finance.fx_adjustment_links),
     path("api/accounting/periods", finance.periods),
     path("api/accounting/periods/<int:pk>/close", finance.close),
     path("api/accounting/periods/<int:pk>/reopen", finance.reopen_period),

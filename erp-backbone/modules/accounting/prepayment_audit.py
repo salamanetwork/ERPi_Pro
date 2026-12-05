@@ -379,3 +379,243 @@ def audit_and_repair_prepayments(
         _reconcile_ar(registry, repair=bool(repair), report=report, site_id=resolved_site_id, batch_size=batch_size)
 
     return report
+
+
+def build_carrying_provenance_report(
+    apps_registry,
+    *,
+    site=None,
+    site_id=None,
+    site_name=None,
+    source_filter=None,
+    exceptions_only=False,
+    limit=None,
+    offset=0,
+):
+    """
+    Stream SupplierPrepaymentApplication records entry-by-entry and classify
+    the provenance of `prepayment_carrying_amount` into:
+      - direct_gl_line
+      - proportional_allocation
+      - ambiguous_gl_lines
+      - recomputed_fallback
+    """
+    from decimal import Decimal, ROUND_HALF_UP
+    from itertools import groupby
+
+    zero = Decimal("0.00")
+    q2 = Decimal("0.01")
+
+    def _q2(val):
+        return (val or zero).quantize(q2, rounding=ROUND_HALF_UP)
+
+    SupplierPrepaymentApplication = apps_registry.get_model("accounting", "SupplierPrepaymentApplication")
+    Line = apps_registry.get_model("accounting", "Line")
+
+    resolved_site_id = _resolve_site_filter(
+        apps_registry,
+        site=site,
+        site_id=site_id,
+        site_name=site_name,
+    )
+
+    qs = (
+        SupplierPrepaymentApplication.objects.select_related("prepayment", "invoice", "entry")
+        .order_by("entry_id", "id")
+    )
+    if resolved_site_id is not None:
+        qs = qs.filter(prepayment__site_id=resolved_site_id)
+
+    counts = {
+        "direct_gl_line": 0,
+        "proportional_allocation": 0,
+        "ambiguous_gl_lines": 0,
+        "recomputed_fallback": 0,
+    }
+    exceptions = []
+    filtered_records = []
+    matched_total = 0
+
+    for entry_id, group_iter in groupby(qs.iterator(chunk_size=250), key=lambda a: a.entry_id):
+        group = list(group_iter)
+        credit_lines = list(
+            Line.objects.filter(
+                entry_id=entry_id,
+                account__code="AP-PREPAY",
+                amount__lt=zero,
+            ).order_by("id")
+        )
+        group_carrying_sum = _q2(sum((_q2(a.prepayment_carrying_amount) for a in group), zero))
+        candidate_line_ids = [ln.id for ln in credit_lines]
+
+        if len(credit_lines) > 1:
+            classification = "ambiguous_gl_lines"
+            gl_credit_total = _q2(sum((abs(_q2(ln.amount)) for ln in credit_lines), zero))
+            exceptions.append(
+                {
+                    "entry_id": entry_id,
+                    "entry_number": f"JE-{entry_id:06d}",
+                    "reason": "multiple_ap_prepay_credit_lines",
+                    "candidate_line_ids": candidate_line_ids,
+                    "gl_credit_total": str(gl_credit_total),
+                    "recorded_carrying_total": str(group_carrying_sum),
+                    "application_ids": [a.id for a in group],
+                }
+            )
+        elif len(credit_lines) == 1:
+            gl_credit_amt = abs(_q2(credit_lines[0].amount))
+            if group_carrying_sum == gl_credit_amt:
+                classification = "direct_gl_line" if len(group) == 1 else "proportional_allocation"
+            else:
+                classification = "recomputed_fallback"
+                exceptions.append(
+                    {
+                        "entry_id": entry_id,
+                        "entry_number": f"JE-{entry_id:06d}",
+                        "reason": "carrying_sum_differs_from_single_gl_line",
+                        "gl_line_id": credit_lines[0].id,
+                        "gl_credit_amount": str(gl_credit_amt),
+                        "recorded_carrying_total": str(group_carrying_sum),
+                        "application_ids": [a.id for a in group],
+                    }
+                )
+        else:
+            classification = "recomputed_fallback"
+            exceptions.append(
+                {
+                    "entry_id": entry_id,
+                    "entry_number": f"JE-{entry_id:06d}",
+                    "reason": "missing_ap_prepay_credit_line",
+                    "recorded_carrying_total": str(group_carrying_sum),
+                    "application_ids": [a.id for a in group],
+                }
+            )
+
+        is_exception = classification in ("ambiguous_gl_lines", "recomputed_fallback")
+
+        for app_obj in group:
+            counts[classification] += 1
+            if source_filter and classification != source_filter:
+                continue
+            if exceptions_only and not is_exception:
+                continue
+
+            if matched_total >= offset and (limit is None or len(filtered_records) < limit):
+                recomputed_val = _q2(app_obj.transaction_amount * app_obj.prepayment.exchange_rate)
+                filtered_records.append(
+                    {
+                        "application_id": app_obj.id,
+                        "entry_id": entry_id,
+                        "entry_number": f"JE-{entry_id:06d}",
+                        "prepayment_id": app_obj.prepayment_id,
+                        "prepayment_number": f"VP-{app_obj.prepayment_id:06d}",
+                        "invoice_id": app_obj.invoice_id,
+                        "invoice_number": getattr(app_obj.invoice, "supplier_number", f"INV-{app_obj.invoice_id}"),
+                        "currency": app_obj.prepayment.currency,
+                        "transaction_amount": str(_q2(app_obj.transaction_amount)),
+                        "invoice_base_amount": str(_q2(app_obj.amount)),
+                        "carrying_amount": str(_q2(app_obj.prepayment_carrying_amount)),
+                        "recomputed_reference": str(recomputed_val),
+                        "candidate_line_ids": candidate_line_ids,
+                        "source": classification,
+                        "is_exception": is_exception,
+                    }
+                )
+            matched_total += 1
+
+    total_applications = sum(counts.values())
+    status = "CLEAN" if not exceptions else "EXCEPTIONS_FOUND"
+    return {
+        "status": status,
+        "site_id": resolved_site_id,
+        "total_applications": total_applications,
+        "filtered_total": matched_total,
+        "summary": counts,
+        "exceptions_count": len(exceptions),
+        "exceptions": exceptions,
+        "records": filtered_records,
+    }
+
+
+def list_fx_adjustment_links(apps_registry, *, site_id=None, prepayment_id=None, limit=200):
+    """
+    Return explicit FX adjustment links (FxAdjustmentLink) for audit UI and API reporting.
+    """
+    from decimal import Decimal, ROUND_HALF_UP
+    from django.db.models import Q
+
+    zero = Decimal("0.00")
+    q2 = Decimal("0.01")
+    FxAdjustmentLink = apps_registry.get_model("accounting", "FxAdjustmentLink")
+
+    qs = (
+        FxAdjustmentLink.objects.select_related(
+            "entry",
+            "supplier_prepayment",
+            "supplier_prepayment_application__prepayment",
+            "supplier_prepayment_refund__prepayment",
+        )
+        .prefetch_related("entry__lines__account")
+        .order_by("-id")
+    )
+    if site_id is not None:
+        qs = qs.filter(
+            Q(supplier_prepayment__site_id=site_id)
+            | Q(supplier_prepayment_application__prepayment__site_id=site_id)
+            | Q(supplier_prepayment_refund__prepayment__site_id=site_id)
+        )
+    if prepayment_id is not None:
+        qs = qs.filter(
+            Q(supplier_prepayment_id=prepayment_id)
+            | Q(supplier_prepayment_application__prepayment_id=prepayment_id)
+            | Q(supplier_prepayment_refund__prepayment_id=prepayment_id)
+        )
+
+    items = []
+    for link in qs[:limit]:
+        prep_obj = (
+            link.supplier_prepayment
+            or (link.supplier_prepayment_refund.prepayment if link.supplier_prepayment_refund_id else None)
+            or (link.supplier_prepayment_application.prepayment if link.supplier_prepayment_application_id else None)
+        )
+        prep_id = prep_obj.id if prep_obj is not None else None
+        refund_id = link.supplier_prepayment_refund_id
+        app_id = link.supplier_prepayment_application_id
+
+        if refund_id:
+            target_type = "refund"
+        elif app_id:
+            target_type = "application"
+        else:
+            target_type = "prepayment"
+
+        base_amt = zero
+        if link.entry_id:
+            for ln in link.entry.lines.all():
+                if getattr(ln.account, "code", None) == "AP-PREPAY":
+                    base_amt += ln.amount or zero
+
+        note_text = getattr(link, "note", "") or ""
+        source_kind = "backfill" if "backfill" in note_text.lower() else "explicit"
+
+        items.append(
+            {
+                "id": link.id,
+                "entry_id": link.entry_id,
+                "entry_number": f"JE-{link.entry_id:06d}",
+                "entry_date": link.entry.date.isoformat() if getattr(link.entry, "date", None) else None,
+                "entry_description": getattr(link.entry, "description", ""),
+                "prepayment_id": prep_id,
+                "prepayment_number": f"VP-{prep_id:06d}" if prep_id else "—",
+                "refund_id": refund_id,
+                "refund_number": f"VPR-{refund_id:06d}" if refund_id else None,
+                "application_id": app_id,
+                "target_type": target_type,
+                "base_amount": str(base_amt.quantize(q2, rounding=ROUND_HALF_UP)),
+                "source": source_kind,
+                "notes": note_text,
+                "created_at": link.created_at.isoformat() if getattr(link, "created_at", None) else None,
+            }
+        )
+    return items
+
