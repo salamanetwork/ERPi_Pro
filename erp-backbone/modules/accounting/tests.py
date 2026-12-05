@@ -3533,3 +3533,31 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
             "/api/accounting/fx-adjustment-links?date_from=2026-12-25&date_to=2026-12-05"
         )
         self.assertEqual(links_bad.status_code, 400)
+
+        # 4. CSV export preserves filters and returns UTF-8-SIG CSV attachments
+        csv_prov = self.client.get(
+            f"/api/accounting/prepayment-provenance?site_id={site.pk}&period_id={p_dec.pk}&export=csv"
+        )
+        self.assertEqual(csv_prov.status_code, 200)
+        self.assertIn("text/csv", csv_prov["Content-Type"])
+        self.assertIn("prepayment-provenance.csv", csv_prov["Content-Disposition"])
+        prov_text = csv_prov.content.decode("utf-8-sig")
+        self.assertIn("Journal Entry,Posting Date,Prepayment", prov_text)
+        self.assertIn(f"VP-{prep.pk:06d}", prov_text)
+
+        csv_prov_empty = self.client.get(
+            f"/api/accounting/prepayment-provenance?site_id={site.pk}&date_from=2026-12-01&date_to=2026-12-10&export=csv"
+        )
+        self.assertEqual(csv_prov_empty.status_code, 200)
+        self.assertNotIn(f"VP-{prep.pk:06d}", csv_prov_empty.content.decode("utf-8-sig"))
+
+        csv_links = self.client.get(
+            f"/api/accounting/fx-adjustment-links?site_id={site.pk}&period_id={p_dec.pk}&export=csv"
+        )
+        self.assertEqual(csv_links.status_code, 200)
+        self.assertIn("text/csv", csv_links["Content-Type"])
+        self.assertIn("fx-adjustment-links.csv", csv_links["Content-Disposition"])
+        links_text = csv_links.content.decode("utf-8-sig")
+        self.assertIn("Adjustment Entry,Posting Date,Prepayment", links_text)
+        self.assertIn(f"VP-{prep.pk:06d}", links_text)
+

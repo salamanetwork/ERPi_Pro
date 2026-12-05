@@ -851,8 +851,9 @@ def prepayment_provenance(request):
     except ValueError:
         offset = 0
 
+    export_fmt = str(request.GET.get("export") or "").strip().lower()
     try:
-        return build_carrying_provenance_report(
+        report = build_carrying_provenance_report(
             apps,
             site=site,
             site_id=site_id,
@@ -862,11 +863,53 @@ def prepayment_provenance(request):
             period_id=period_id,
             date_from=date_from,
             date_to=date_to,
-            limit=limit,
-            offset=offset,
+            limit=None if export_fmt == "csv" else limit,
+            offset=0 if export_fmt == "csv" else offset,
         )
     except Exception as exc:
         raise Problem(str(exc), 400)
+
+    if export_fmt == "csv":
+        import csv
+        import io
+        from django.http import HttpResponse
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "Journal Entry",
+            "Posting Date",
+            "Prepayment",
+            "Invoice",
+            "Currency",
+            "Transaction Amount",
+            "Invoice Base Amount",
+            "Carrying Amount",
+            "Recomputed Reference",
+            "Provenance Source",
+            "Is Exception",
+            "GL Line IDs",
+        ])
+        for rec in report.get("records", []):
+            writer.writerow([
+                rec.get("entry_number", ""),
+                rec.get("entry_date", "") or "",
+                rec.get("prepayment_number", ""),
+                rec.get("invoice_number", ""),
+                rec.get("currency", ""),
+                rec.get("transaction_amount", ""),
+                rec.get("invoice_base_amount", ""),
+                rec.get("carrying_amount", ""),
+                rec.get("recomputed_reference", ""),
+                rec.get("source", ""),
+                "yes" if rec.get("is_exception") else "no",
+                ",".join(str(lid) for lid in rec.get("candidate_line_ids", [])),
+            ])
+        resp = HttpResponse("\ufeff" + buf.getvalue(), content_type="text/csv; charset=utf-8")
+        resp["Content-Disposition"] = 'attachment; filename="prepayment-provenance.csv"'
+        return resp
+
+    return report
 
 
 @endpoint("GET", module=MODULE)
@@ -889,6 +932,7 @@ def fx_adjustment_links(request):
     except ValueError:
         limit = 200
 
+    export_fmt = str(request.GET.get("export") or "").strip().lower()
     try:
         links = list_fx_adjustment_links(
             apps,
@@ -897,8 +941,44 @@ def fx_adjustment_links(request):
             period_id=period_id,
             date_from=date_from,
             date_to=date_to,
-            limit=limit,
+            limit=None if export_fmt == "csv" else limit,
         )
     except ValueError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
+
+    if export_fmt == "csv":
+        import csv
+        import io
+        from django.http import HttpResponse
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "Adjustment Entry",
+            "Posting Date",
+            "Prepayment",
+            "Target Type",
+            "Target Reference",
+            "Base Amount",
+            "Source",
+            "Description",
+            "Notes",
+        ])
+        for lnk in links:
+            target_ref = lnk.get("refund_number") or (f"APP-{lnk['application_id']}" if lnk.get("application_id") else lnk.get("prepayment_number", ""))
+            writer.writerow([
+                lnk.get("entry_number", ""),
+                lnk.get("entry_date", "") or "",
+                lnk.get("prepayment_number", ""),
+                lnk.get("target_type", ""),
+                target_ref,
+                lnk.get("base_amount", ""),
+                lnk.get("source", ""),
+                lnk.get("entry_description", ""),
+                lnk.get("notes", ""),
+            ])
+        resp = HttpResponse("\ufeff" + buf.getvalue(), content_type="text/csv; charset=utf-8")
+        resp["Content-Disposition"] = 'attachment; filename="fx-adjustment-links.csv"'
+        return resp
+
     return {"count": len(links), "links": links}

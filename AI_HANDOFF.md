@@ -1,6 +1,6 @@
 # AI Handoff — ERPi_Pro (`salamanetwork/ERPi_Pro`)
 
-## حالة الإصدار الحالي: `v2.20.7` (معتمد ومغلق — 2026-12-04)
+## حالة الإصدار الحالي: `v2.20.12` (معتمد ومغلق — 2026-12-05)
 
 - **المرجع في Git:** الوسم `v2.20.7` (`commit 2f93add` فوق `6eb2aea`).
 - **وثيقة القبول:** `ACCEPTANCE_V2_20_7_AR.md`
@@ -91,3 +91,10 @@
 - **Prepayment Provenance & FX Adjustment Links Filtering:** Added `period_id`, `date_from`, and `date_to` filtering (`entry__date`) with strict validation (`400 Bad Request` on invalid/reversed dates) in `prepayment_audit.py` and `views.py`.
 - **UI & i18n:** Added Financial Period selector, From/To date filters, Reset action, and auto-population from FX Revaluation in `AccountingPage.vue`; synchronized `'Financial period'` across all 14 locales (`2,162` paired keys).
 - **Verification:** `148 / 148` tests passing (`accounting` + `backbone`), `audit_orphan_fx` `CLEAN` (`0` errors), `audit_carrying_amount_sources` `CLEAN` (`0` exceptions).
+
+## Release v2.20.12 (2026-12-05)
+- **CSV & PDF Export for Prepayment Provenance & FX Adjustment Links:**
+  - Added `?export=csv` (`text/csv; charset=utf-8-sig` with BOM) to `/api/accounting/prepayment-provenance` and `/api/accounting/fx-adjustment-links` in `views.py`, preserving all active filters (`site_id`, `period_id`, `date_from`, `date_to`, `source`, `exceptions_only`).
+  - Added `Export CSV` buttons (for both provenance records and FX adjustment links) and an `Export PDF` print-ready audit statement generator in `AccountingPage.vue`.
+  - Synchronized `'Export PDF'` across all 14 locales (`2,163` paired keys verified via `check:i18n`).
+- **Verification:** `148 / 148` tests passing (`accounting` + `backbone`), clean `vue-tsc --noEmit` + `vite build`, and `collectstatic`.

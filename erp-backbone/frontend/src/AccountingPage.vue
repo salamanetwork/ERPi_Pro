@@ -31,7 +31,7 @@ type FxExposureReport = {base_currency: string; as_of_date: string; start_date: 
 type Report = {opening?: string; items: Record<string, string | number | null>[]}
 type ProvenanceRecord = {application_id: number; entry_id: number; entry_number: string; prepayment_id: number; prepayment_number: string; invoice_id: number; invoice_number: string; currency: string; transaction_amount: string; invoice_base_amount: string; carrying_amount: string; recomputed_reference: string; candidate_line_ids: number[]; source: string; is_exception: boolean}
 type ProvenanceReport = {status: string; site_id: number | null; total_applications: number; filtered_total: number; summary: {direct_gl_line: number; proportional_allocation: number; ambiguous_gl_lines: number; recomputed_fallback: number}; exceptions_count: number; records: ProvenanceRecord[]}
-type FxAdjustmentLinkRow = {id: number; entry_id: number; entry_number: string; entry_date: string | null; entry_description: string; prepayment_id: number; prepayment_number: string; refund_id: number | null; refund_number: string | null; target_type: string; base_amount: string; source: string; notes: string}
+type FxAdjustmentLinkRow = {id: number; entry_id: number; entry_number: string; entry_date: string | null; entry_description: string; prepayment_id: number; prepayment_number: string; refund_id: number | null; refund_number: string | null; application_id?: number | null; target_type: string; base_amount: string; source: string; notes: string}
 const route = useRoute()
 const router = useRouter()
 const {workspace} = defineProps<{workspace: Workspace}>()
@@ -378,6 +378,163 @@ function loadReport() {
     report.value = await api<Report>('/accounting/reports/' + statement.value + '?' + query)
   })
 }
+function buildProvenanceQuery(includeReportFilters: boolean): URLSearchParams {
+  const q = new URLSearchParams()
+  if (reportSiteId.value !== '') q.set('site_id', String(reportSiteId.value))
+  if (provenancePeriodId.value) q.set('period_id', String(provenancePeriodId.value))
+  if (provenanceDateFrom.value) q.set('date_from', provenanceDateFrom.value)
+  if (provenanceDateTo.value) q.set('date_to', provenanceDateTo.value)
+  if (includeReportFilters) {
+    if (provenanceSourceFilter.value) q.set('source', provenanceSourceFilter.value)
+    if (provenanceExceptionsOnly.value) q.set('exceptions_only', '1')
+  }
+  return q
+}
+
+async function downloadProvenanceCsv(kind: 'provenance' | 'links') {
+  const isProv = kind === 'provenance'
+  const q = buildProvenanceQuery(isProv)
+  q.set('export', 'csv')
+  const endpoint = isProv ? '/api/accounting/prepayment-provenance?' : '/api/accounting/fx-adjustment-links?'
+  const response = await fetch(endpoint + q.toString())
+  if (!response.ok) {
+    let errMsg = 'Export failed.'
+    try {
+      const body = await response.json()
+      errMsg = body.error || body.detail || errMsg
+    } catch {}
+    throw new Error(errMsg)
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = isProv ? 'prepayment-provenance.csv' : 'fx-adjustment-links.csv'
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function exportProvenancePdf() {
+  if (!provenanceReport.value) return
+  const rep = provenanceReport.value
+  const links = fxAdjLinks.value
+  const dir = document.documentElement.dir || 'ltr'
+  const lang = document.documentElement.lang || 'en'
+  const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const siteLabel = reportSiteId.value !== ''
+    ? (workspace.sites.find(s => s.id === reportSiteId.value)?.name ?? String(reportSiteId.value))
+    : t('All sites')
+  const periodObj = provenancePeriodId.value
+    ? config.value?.periods.find(p => p.id === provenancePeriodId.value)
+    : undefined
+  const periodLabel = periodObj ? `${periodObj.start} → ${periodObj.end}` : t('All')
+  const rangeLabel = `${provenanceDateFrom.value || '—'} → ${provenanceDateTo.value || '—'}`
+  const sourceLabel = (src: string) =>
+    src === 'direct_gl_line' ? t('Direct GL line')
+    : src === 'proportional_allocation' ? t('Proportional allocation')
+    : src === 'ambiguous_gl_lines' ? t('Ambiguous GL lines')
+    : t('Recomputed fallback')
+
+  const provRowsHtml = rep.records.map(r => `
+    <tr>
+      <td>${esc(r.entry_number)}</td>
+      <td>${esc(r.prepayment_number)}</td>
+      <td>${esc(r.invoice_number)}</td>
+      <td>${esc(r.currency)}</td>
+      <td>${esc(r.transaction_amount)}</td>
+      <td>${esc(r.carrying_amount)}</td>
+      <td>${esc(r.recomputed_reference)}</td>
+      <td>${esc(sourceLabel(r.source))}</td>
+      <td>${r.candidate_line_ids.length ? esc(r.candidate_line_ids.map(id => '#' + id).join(', ')) : '—'}</td>
+    </tr>`).join('')
+
+  const linkRowsHtml = links.map(l => `
+    <tr>
+      <td>${esc(l.entry_number)}</td>
+      <td>${esc(l.entry_date || '—')}</td>
+      <td>${esc(l.prepayment_number)}</td>
+      <td>${esc(l.refund_number || (l.application_id ? 'APP-' + l.application_id : l.target_type))}</td>
+      <td>${esc(l.base_amount)}</td>
+      <td>${esc(l.source)}</td>
+      <td>${esc(l.entry_description)}</td>
+    </tr>`).join('')
+
+  const html = `<!doctype html>
+<html lang="${esc(lang)}" dir="${esc(dir)}">
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(t('Prepayment provenance & FX links'))}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; color: #111827; margin: 24px; font-size: 12px; }
+    h1 { font-size: 18px; margin: 0 0 6px; }
+    h2 { font-size: 14px; margin: 20px 0 8px; }
+    .meta { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 14px; color: #374151; }
+    .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+    .card { border: 1px solid #d1d5db; border-radius: 6px; padding: 8px; }
+    .card span { display: block; font-size: 11px; color: #4b5563; }
+    .card strong { font-size: 15px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+    th, td { border: 1px solid #d1d5db; padding: 5px 7px; text-align: start; }
+    th { background: #f3f4f6; font-weight: 600; }
+    @media print { body { margin: 12px; } }
+  </style>
+</head>
+<body>
+  <h1>${esc(t('Prepayment provenance & FX links'))} — ${esc(rep.status)}</h1>
+  <div class="meta">
+    <div><strong>${esc(t('Site'))}:</strong> ${esc(siteLabel)}</div>
+    <div><strong>${esc(t('Financial period'))}:</strong> ${esc(periodLabel)}</div>
+    <div><strong>${esc(t('From date'))} / ${esc(t('To date'))}:</strong> ${esc(rangeLabel)}</div>
+    <div><strong>${esc(t('Total'))}:</strong> ${esc(rep.total_applications)}</div>
+  </div>
+  <div class="cards">
+    <div class="card"><span>${esc(t('Direct GL line'))}</span><strong>${esc(rep.summary.direct_gl_line)}</strong></div>
+    <div class="card"><span>${esc(t('Proportional allocation'))}</span><strong>${esc(rep.summary.proportional_allocation)}</strong></div>
+    <div class="card"><span>${esc(t('Ambiguous GL lines'))}</span><strong>${esc(rep.summary.ambiguous_gl_lines)}</strong></div>
+    <div class="card"><span>${esc(t('Recomputed fallback'))}</span><strong>${esc(rep.summary.recomputed_fallback)}</strong></div>
+  </div>
+  <h2>${esc(t('Carrying amount provenance'))} (${esc(rep.records.length)})</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>${esc(t('Journal entry'))}</th>
+        <th>${esc(t('Prepayment'))}</th>
+        <th>${esc(t('Invoice'))}</th>
+        <th>${esc(t('Currency'))}</th>
+        <th>${esc(t('Amount'))}</th>
+        <th>${esc(t('Carrying amount'))}</th>
+        <th>${esc(t('Recomputed reference'))}</th>
+        <th>${esc(t('Provenance source'))}</th>
+        <th>${esc(t('GL lines'))}</th>
+      </tr>
+    </thead>
+    <tbody>${provRowsHtml}</tbody>
+  </table>
+  <h2>${esc(t('FX adjustment links'))} (${esc(links.length)})</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>${esc(t('Adjustment entry'))}</th>
+        <th>${esc(t('Posting date'))}</th>
+        <th>${esc(t('Prepayment'))}</th>
+        <th>${esc(t('Target'))}</th>
+        <th>${esc(t('Amount'))}</th>
+        <th>${esc(t('Source'))}</th>
+        <th>${esc(t('Description'))}</th>
+      </tr>
+    </thead>
+    <tbody>${linkRowsHtml}</tbody>
+  </table>
+  <script>window.onload = function() { window.print(); };<\/script>
+</body>
+</html>`
+
+  const win = window.open('', '_blank')
+  if (!win) return
+  win.document.open()
+  win.document.write(html)
+  win.document.close()
+}
+
 function onProvenancePeriodChange() {
   if (!provenancePeriodId.value) return
   const period = config.value?.periods.find(p => p.id === provenancePeriodId.value)
@@ -573,7 +730,11 @@ import DateInput from './DateInput.vue'
       <section class="panel table-panel approval-section">
         <div class="actions" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-block-end: 0.75rem;">
           <strong>{{ t('Carrying amount provenance') }} ({{ provenanceReport.status }})</strong>
-          <span>{{ t('Total') }}: {{ provenanceReport.total_applications }}</span>
+          <div class="actions" style="align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <span>{{ t('Total') }}: {{ provenanceReport.total_applications }}</span>
+            <button type="button" class="secondary" :disabled="busy" @click="run(() => downloadProvenanceCsv('provenance'))">{{ t('Export CSV') }}</button>
+            <button type="button" class="secondary" :disabled="busy" @click="exportProvenancePdf">{{ t('Export PDF') }}</button>
+          </div>
         </div>
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.75rem; margin-block-end: 1rem;">
           <div class="panel" style="padding: 0.75rem; border-inline-start: 4px solid #16a34a;">
@@ -637,7 +798,10 @@ import DateInput from './DateInput.vue'
       <section class="panel table-panel approval-section" style="margin-block-start: 1rem;">
         <div class="actions" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-block-end: 0.75rem;">
           <strong>{{ t('FX adjustment links') }}</strong>
-          <span>{{ t('Total') }}: {{ fxAdjLinks.length }}</span>
+          <div class="actions" style="align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <span>{{ t('Total') }}: {{ fxAdjLinks.length }}</span>
+            <button type="button" class="secondary" :disabled="busy" @click="run(() => downloadProvenanceCsv('links'))">{{ t('Export CSV') }}</button>
+          </div>
         </div>
         <table>
           <thead>
