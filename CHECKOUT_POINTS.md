@@ -33,3 +33,7 @@ Last updated: 2026-12-05 (Full Suite Verified: 294/294 tests, 32/32 contracts, 2
 | `v2.14.0-beta.2` | `5921244` | `2026-11-30T20:01:03+04:00` | ERPi Pro v2.14.0-beta.2: Multi-currency subscriptions billing, deferred revenue schedule, and FX settlement | `git checkout v2.14.0-beta.2` |
 
 - **Full Architecture Map:** `PROJECT_ARCHITECTURE_CHECKOUT.md`
+
+## `v2.20.18` — Priority 7: Period Close Governance & Override KPI Dashboard (2026-12-05)
+- **Status:** Verified (`295/295` Django tests, `32/32` module contracts, `2,233` i18n keys across 14 locales, `vue-tsc` + `vite build` clean).
+- **Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_20_18.md`

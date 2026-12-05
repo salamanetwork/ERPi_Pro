@@ -142,9 +142,51 @@ type PeriodAuditLogEntry = {
 }
 const readinessPeriodId = ref<number | ''>('')
 const periodReadiness = ref<PeriodReadinessReport | null>(null)
+type GovernanceActorStat = {
+  actor_username: string
+  closes: number
+  reopens: number
+  overrides: number
+  total: number
+}
+type GovernanceEventRow = {
+  id: number
+  period_id: number
+  period_start: string
+  period_end: string
+  action: 'closed' | 'reopened'
+  actor_id: number
+  actor_username: string
+  created_at: string
+  readiness_status: string
+  blocking_count: number
+  warnings_count: number
+  warnings_acknowledged: boolean
+  reason: string
+}
+type GovernanceSummaryReport = {
+  kpis: {
+    total_periods: number
+    closed_periods: number
+    open_periods: number
+    total_closes: number
+    total_reopens: number
+    warning_override_closes: number
+    override_rate_pct: number
+  }
+  top_actors: GovernanceActorStat[]
+  count: number
+  events: GovernanceEventRow[]
+}
 const periodAuditLogs = ref<PeriodAuditLogEntry[]>([])
 const periodAuditLoading = ref(false)
 const readinessLoading = ref(false)
+const governanceSummary = ref<GovernanceSummaryReport | null>(null)
+const governanceLoading = ref(false)
+const govYearFilter = ref('')
+const govActionFilter = ref('')
+const govActorFilter = ref('')
+const govOverridesOnly = ref(false)
 const setupForm = ref('accounts')
 const form = computed(() => route.params.section === 'periods' ? 'periods' : setupForm.value)
 const kinds = ['asset', 'liability', 'equity', 'revenue', 'expense']
@@ -378,7 +420,7 @@ function saveConfig(path: string, payload: object, reset?: () => void) {
   })
 }
 function openPeriod() {
-  if (periodStart.value) saveConfig('periods', {start: periodStart.value})
+  if (periodStart.value) { saveConfig('periods', {start: periodStart.value}); void loadGovernanceSummary() }
 }
 async function loadPeriodAuditLogs(periodId: number) {
   periodAuditLoading.value = true
@@ -389,6 +431,31 @@ async function loadPeriodAuditLogs(periodId: number) {
     periodAuditLogs.value = []
   } finally {
     periodAuditLoading.value = false
+  }
+}
+function buildGovernanceQuery(exportCsv = false): string {
+  const params = new URLSearchParams()
+  const yr = govYearFilter.value.trim()
+  if (yr) params.set('year', yr)
+  if (govActionFilter.value) params.set('action', govActionFilter.value)
+  const act = govActorFilter.value.trim()
+  if (act) params.set('actor', act)
+  if (govOverridesOnly.value) params.set('overrides_only', 'true')
+  if (exportCsv) params.set('export', 'csv')
+  const qs = params.toString()
+  return qs ? '?' + qs : ''
+}
+const governanceCsvUrl = computed(() => '/api/accounting/periods/governance-summary' + buildGovernanceQuery(true))
+async function loadGovernanceSummary() {
+  governanceLoading.value = true
+  try {
+    governanceSummary.value = await api<GovernanceSummaryReport>(
+      '/accounting/periods/governance-summary' + buildGovernanceQuery(false)
+    )
+  } catch {
+    governanceSummary.value = null
+  } finally {
+    governanceLoading.value = false
   }
 }
 async function loadPeriodReadiness(explicitId?: number) {
@@ -488,6 +555,7 @@ function reopenPeriodWithReason(periodId: number) {
     await api('/accounting/periods/' + periodId + '/reopen', 'POST', {reason})
     await getSetup()
     await loadPeriodReadiness(periodId)
+    await loadGovernanceSummary()
     notice.value = 'Period reopened.'
   })
 }
@@ -1448,6 +1516,125 @@ import DateInput from './DateInput.vue'
               </tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <section v-if="config?.periods?.length" class="panel" style="margin-block: 14px;">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 12px;">
+          <div>
+            <h3 style="margin: 0;">{{ t('Period close governance & override KPIs') }}</h3>
+            <p style="margin: 4px 0 0; opacity: 0.8;">{{ t('Cross-period close compliance, warning override rate, reopen exceptions, and actor audit trail.') }}</p>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+            <input
+              v-model="govYearFilter"
+              type="text"
+              inputmode="numeric"
+              maxlength="4"
+              :placeholder="t('Year (e.g. 2026)')"
+              style="width: 130px;"
+              @keyup.enter="loadGovernanceSummary()"
+            />
+            <select v-model="govActionFilter" @change="loadGovernanceSummary()">
+              <option value="">{{ t('All actions') }}</option>
+              <option value="closed">{{ t('Closed') }}</option>
+              <option value="reopened">{{ t('Reopened') }}</option>
+            </select>
+            <input
+              v-model="govActorFilter"
+              type="text"
+              :placeholder="t('Filter by actor')"
+              style="width: 150px;"
+              @keyup.enter="loadGovernanceSummary()"
+            />
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.9rem;">
+              <input v-model="govOverridesOnly" type="checkbox" @change="loadGovernanceSummary()" />
+              <span>{{ t('Overrides & exceptions only') }}</span>
+            </label>
+            <button type="button" class="secondary" :disabled="governanceLoading" @click="loadGovernanceSummary()">
+              {{ governanceLoading ? t('Loading...') : t('Refresh KPIs') }}
+            </button>
+            <a
+              class="secondary"
+              style="padding: 6px 12px; border-radius: 6px; text-decoration: none; font-size: 0.9rem;"
+              :href="governanceCsvUrl"
+            >
+              {{ t('Export governance CSV') }}
+            </a>
+          </div>
+        </div>
+
+        <div
+          v-if="governanceSummary"
+          style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-block-end: 14px;"
+        >
+          <div class="panel" style="padding: 10px 12px;">
+            <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Total periods') }}</div>
+            <div style="font-size: 1.35rem; font-weight: 700;">{{ governanceSummary.kpis.total_periods }}</div>
+            <div style="font-size: 0.8rem; opacity: 0.8;">
+              {{ t('Closed') }}: {{ governanceSummary.kpis.closed_periods }} · {{ t('Open') }}: {{ governanceSummary.kpis.open_periods }}
+            </div>
+          </div>
+          <div class="panel" style="padding: 10px 12px;">
+            <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Total closes') }}</div>
+            <div style="font-size: 1.35rem; font-weight: 700;">{{ governanceSummary.kpis.total_closes }}</div>
+          </div>
+          <div class="panel" style="padding: 10px 12px;">
+            <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Total reopens') }}</div>
+            <div style="font-size: 1.35rem; font-weight: 700;">{{ governanceSummary.kpis.total_reopens }}</div>
+          </div>
+          <div class="panel" style="padding: 10px 12px;">
+            <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Warning override closes') }}</div>
+            <div style="font-size: 1.35rem; font-weight: 700;">{{ governanceSummary.kpis.warning_override_closes }}</div>
+          </div>
+          <div class="panel" style="padding: 10px 12px;">
+            <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Override rate') }}</div>
+            <div style="font-size: 1.35rem; font-weight: 700;">{{ governanceSummary.kpis.override_rate_pct }}%</div>
+          </div>
+        </div>
+
+        <div v-if="governanceSummary?.top_actors?.length" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-end: 12px;">
+          <strong style="font-size: 0.9rem;">{{ t('Top governance actors') }}:</strong>
+          <span
+            v-for="act in governanceSummary.top_actors"
+            :key="act.actor_username"
+            style="padding: 3px 10px; border-radius: 999px; border: 1px solid currentColor; font-size: 0.85rem; opacity: 0.9;"
+          >
+            {{ act.actor_username }} ({{ act.closes }} {{ t('Closed') }} / {{ act.reopens }} {{ t('Reopened') }} / {{ act.overrides }} {{ t('Overrides') }})
+          </span>
+        </div>
+
+        <div v-if="governanceSummary">
+          <table v-if="governanceSummary.events.length">
+            <thead>
+              <tr>
+                <th>{{ t('Period') }}</th>
+                <th>{{ t('Timestamp') }}</th>
+                <th>{{ t('Action') }}</th>
+                <th>{{ t('Actor') }}</th>
+                <th>{{ t('Readiness snapshot') }}</th>
+                <th>{{ t('Override') }}</th>
+                <th>{{ t('Reason / Note') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="ev in governanceSummary.events" :key="ev.id">
+                <td>{{ ev.period_start }} → {{ ev.period_end }}</td>
+                <td>{{ ev.created_at }}</td>
+                <td>{{ t(ev.action === 'closed' ? 'Closed' : 'Reopened') }}</td>
+                <td>{{ ev.actor_username }}</td>
+                <td>
+                  <span v-if="ev.readiness_status">
+                    {{ ev.readiness_status }} ({{ ev.blocking_count }} / {{ ev.warnings_count }})
+                  </span>
+                  <span v-else>—</span>
+                </td>
+                <td>{{ ev.warnings_acknowledged || ev.warnings_count > 0 ? t('Yes') : '—' }}</td>
+                <td>{{ ev.reason || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-else style="margin: 6px 0 0; opacity: 0.75;">{{ t('No governance events match the selected filters.') }}</p>
         </div>
       </section>
 

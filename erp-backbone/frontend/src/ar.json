@@ -2013,5 +2013,22 @@
   "Open next period": "فتح الفترة المالية التالية",
   "Next financial period opened.": "تم فتح الفترة المالية التالية.",
   "Period closed. Switched readiness audit to next open period.": "تم إقفال الفترة وانتقل تدقيق الجاهزية إلى الفترة المفتوحة التالية.",
-  "Export exceptions CSV": "تصدير الاستثناءات CSV"
+  "Export exceptions CSV": "تصدير الاستثناءات CSV",
+  "Period close governance & override KPIs": "مؤشرات حوكمة إغلاق الفترات وتجاوز التحذيرات",
+  "Cross-period close compliance, warning override rate, reopen exceptions, and actor audit trail.": "الامتثال لإغلاق الفترات ومعدل تجاوز التحذيرات واستثناءات إعادة الفتح وسجل تدقيق المستخدمين.",
+  "Year (e.g. 2026)": "السنة (مثال: 2026)",
+  "All actions": "جميع الإجراءات",
+  "Filter by actor": "تصفية حسب المستخدم",
+  "Overrides & exceptions only": "التجاوزات والاستثناءات فقط",
+  "Refresh KPIs": "تحديث المؤشرات",
+  "Export governance CSV": "تصدير تقرير الحوكمة CSV",
+  "Total periods": "إجمالي الفترات",
+  "Total closes": "إجمالي الإغلاقات",
+  "Total reopens": "إجمالي إعادة الفتح",
+  "Warning override closes": "إغلاقات بتجاوز التحذيرات",
+  "Override rate": "نسبة التجاوز",
+  "Top governance actors": "أكثر المستخدمين نشاطاً في الحوكمة",
+  "Overrides": "تجاوزات",
+  "Override": "تجاوز",
+  "No governance events match the selected filters.": "لا توجد أحداث حوكمة تطابق معايير التصفية المحددة."
 }

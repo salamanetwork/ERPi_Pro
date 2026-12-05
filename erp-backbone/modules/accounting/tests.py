@@ -195,7 +195,10 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
     def test_unbalanced_journal_entry_rejected(self):
         from decimal import Decimal
         from django.contrib.auth import get_user_model
-        from accounting.models import Account, Entry, Ledger, Period
+        from accounting.models import Account, Entry
+        from backbone.models import Site
+        from accounting.models import Ledger, Period
+        site_id = Site.objects.first().id
         from accounting.services import write_lines
         from backbone.http import Problem
 
@@ -227,7 +230,10 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
     def test_non_detail_or_inactive_account_rejected(self):
         from decimal import Decimal
         from django.contrib.auth import get_user_model
-        from accounting.models import Account, Entry, Ledger, Period
+        from accounting.models import Account, Entry
+        from backbone.models import Site
+        from accounting.models import Ledger, Period
+        site_id = Site.objects.first().id
         from accounting.services import write_lines
         from backbone.http import Problem
 
@@ -3564,7 +3570,10 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
     def test_period_close_readiness_endpoint_reports_ready_blocked_and_warnings(self):
         from datetime import date
         from decimal import Decimal
-        from accounting.models import Account, Entry, Ledger, Line, Period
+        from accounting.models import Account, Entry
+        from backbone.models import Site
+        from accounting.models import Ledger, Line, Period
+        site_id = Site.objects.first().id
 
         from django.utils import timezone
         ledger = Ledger.objects.first()
@@ -3942,3 +3951,65 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         miss_chk_after = next(c for c in rep_after["checks"] if c["key"] == "missing_fx_revaluation")
         self.assertEqual(miss_chk_after["status"], "PASS")
         self.assertEqual(miss_chk_after["count"], 0)
+
+
+    def test_period_governance_summary_kpis_filtering_and_csv_export(self):
+        """Priority 7: /api/accounting/periods/governance-summary aggregates period close KPIs, filters overrides, and exports CSV."""
+        from unittest.mock import patch
+        from django.utils import timezone
+        from accounting.models import Ledger, Period
+
+        ledger = Ledger.objects.first()
+        Period.objects.filter(ledger=ledger, closed_at__isnull=True).update(closed_at=timezone.now())
+
+        p1 = self.post("/api/accounting/periods", {"start": "2031-01-01"}, HTTP_IDEMPOTENCY_KEY=uuid4().hex).json()["id"]
+        p2 = self.post("/api/accounting/periods", {"start": "2031-02-01"}, HTTP_IDEMPOTENCY_KEY=uuid4().hex).json()["id"]
+
+        warn_readiness = {
+            "status": "WARN",
+            "can_close": True,
+            "warnings_count": 1,
+            "blocking_count": 0,
+            "checks": [],
+        }
+        with patch("accounting.prepayment_audit.evaluate_period_close_readiness", return_value=warn_readiness):
+            self.assertEqual(
+                self.post(f"/api/accounting/periods/{p1}/close", {"acknowledge_warnings": True, "reason": "Month-end signoff"}, HTTP_IDEMPOTENCY_KEY=uuid4().hex).status_code,
+                200,
+            )
+
+        self.assertEqual(
+            self.post(f"/api/accounting/periods/{p1}/reopen", {"reason": "Late vendor invoice"}, HTTP_IDEMPOTENCY_KEY=uuid4().hex).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.post(f"/api/accounting/periods/{p1}/close", {"reason": "Final close"}, HTTP_IDEMPOTENCY_KEY=uuid4().hex).status_code,
+            200,
+        )
+
+        res = self.client.get("/api/accounting/periods/governance-summary?year=2031")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["kpis"]["total_periods"], 2)
+        self.assertEqual(body["kpis"]["closed_periods"], 1)
+        self.assertEqual(body["kpis"]["open_periods"], 1)
+        self.assertEqual(body["kpis"]["total_closes"], 2)
+        self.assertEqual(body["kpis"]["total_reopens"], 1)
+        self.assertEqual(body["kpis"]["warning_override_closes"], 1)
+        self.assertEqual(body["kpis"]["override_rate_pct"], 50.0)
+        self.assertEqual(body["count"], 3)
+        self.assertTrue(len(body["top_actors"]) >= 1)
+
+        # Filter reopens only
+        res_reopen = self.client.get("/api/accounting/periods/governance-summary?year=2031&action=reopened")
+        self.assertEqual(res_reopen.status_code, 200)
+        self.assertEqual(res_reopen.json()["count"], 1)
+        self.assertEqual(res_reopen.json()["events"][0]["reason"], "Late vendor invoice")
+
+        # Export CSV
+        res_csv = self.client.get("/api/accounting/periods/governance-summary?year=2031&export=csv")
+        self.assertEqual(res_csv.status_code, 200)
+        self.assertIn("text/csv", res_csv["Content-Type"])
+        csv_text = res_csv.content.decode("utf-8-sig")
+        self.assertIn("period_start,period_end,action,actor,timestamp", csv_text)
+        self.assertIn("Late vendor invoice", csv_text)

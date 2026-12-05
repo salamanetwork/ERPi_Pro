@@ -2015,5 +2015,22 @@
   "Open next period": "Open next period",
   "Next financial period opened.": "Next financial period opened.",
   "Period closed. Switched readiness audit to next open period.": "Period closed. Switched readiness audit to next open period.",
-  "Export exceptions CSV": "Export exceptions CSV"
+  "Export exceptions CSV": "Export exceptions CSV",
+  "Period close governance & override KPIs": "Period close governance & override KPIs",
+  "Cross-period close compliance, warning override rate, reopen exceptions, and actor audit trail.": "Cross-period close compliance, warning override rate, reopen exceptions, and actor audit trail.",
+  "Year (e.g. 2026)": "Year (e.g. 2026)",
+  "All actions": "All actions",
+  "Filter by actor": "Filter by actor",
+  "Overrides & exceptions only": "Overrides & exceptions only",
+  "Refresh KPIs": "Refresh KPIs",
+  "Export governance CSV": "Export governance CSV",
+  "Total periods": "Total periods",
+  "Total closes": "Total closes",
+  "Total reopens": "Total reopens",
+  "Warning override closes": "Warning override closes",
+  "Override rate": "Override rate",
+  "Top governance actors": "Top governance actors",
+  "Overrides": "Overrides",
+  "Override": "Override",
+  "No governance events match the selected filters.": "No governance events match the selected filters."
 }

@@ -317,6 +317,163 @@ def period_audit_log(request, pk):
     }
 
 
+@endpoint("GET", module=MODULE)
+def period_governance_summary(request):
+    require_finance(request.user, "view")
+    with transaction.atomic():
+        ledger = ledger_lock()
+        periods_qs = list(Period.objects.filter(ledger=ledger).order_by("-start"))
+
+    year_raw = (request.GET.get("year") or "").strip()
+    year_filter = None
+    if year_raw:
+        try:
+            year_filter = int(year_raw)
+        except ValueError:
+            return JsonResponse({"error": "invalid_year"}, status=400)
+
+    action_filter = (request.GET.get("action") or "").strip().lower()
+    if action_filter and action_filter not in {PeriodCloseAuditLog.ACTION_CLOSED, PeriodCloseAuditLog.ACTION_REOPENED}:
+        return JsonResponse({"error": "invalid_action"}, status=400)
+
+    actor_filter = (request.GET.get("actor") or "").strip().lower()
+    overrides_only = (request.GET.get("overrides_only") or "").strip().lower() in {"1", "true", "yes"}
+
+    if year_filter is not None:
+        periods_filtered = [p for p in periods_qs if p.start.year == year_filter or p.end.year == year_filter]
+    else:
+        periods_filtered = periods_qs
+
+    total_periods = len(periods_filtered)
+    closed_periods = sum(1 for p in periods_filtered if p.closed_at is not None)
+    open_periods = total_periods - closed_periods
+
+    logs_qs = (
+        PeriodCloseAuditLog.objects.filter(period__ledger=ledger)
+        .select_related("period", "actor")
+        .order_by("-created_at", "-id")
+    )
+    if year_filter is not None:
+        from django.db.models import Q
+        logs_qs = logs_qs.filter(Q(period__start__year=year_filter) | Q(period__end__year=year_filter))
+
+    all_logs = list(logs_qs)
+    total_closes = sum(1 for item in all_logs if item.action == PeriodCloseAuditLog.ACTION_CLOSED)
+    total_reopens = sum(1 for item in all_logs if item.action == PeriodCloseAuditLog.ACTION_REOPENED)
+    warning_override_closes = sum(
+        1
+        for item in all_logs
+        if item.action == PeriodCloseAuditLog.ACTION_CLOSED and (item.warnings_acknowledged or item.warnings_count > 0)
+    )
+    override_rate_pct = round((warning_override_closes / total_closes) * 100, 1) if total_closes else 0.0
+
+    actor_counts = {}
+    for item in all_logs:
+        uname = getattr(item.actor, "username", str(item.actor_id))
+        rec = actor_counts.setdefault(uname, {"actor_username": uname, "closes": 0, "reopens": 0, "overrides": 0, "total": 0})
+        rec["total"] += 1
+        if item.action == PeriodCloseAuditLog.ACTION_CLOSED:
+            rec["closes"] += 1
+            if item.warnings_acknowledged or item.warnings_count > 0:
+                rec["overrides"] += 1
+        elif item.action == PeriodCloseAuditLog.ACTION_REOPENED:
+            rec["reopens"] += 1
+
+    top_actors = sorted(actor_counts.values(), key=lambda x: (-x["total"], x["actor_username"]))[:5]
+
+    filtered_logs = all_logs
+    if action_filter:
+        filtered_logs = [item for item in filtered_logs if item.action == action_filter]
+    if actor_filter:
+        filtered_logs = [
+            item for item in filtered_logs
+            if actor_filter in getattr(item.actor, "username", str(item.actor_id)).lower()
+        ]
+    if overrides_only:
+        filtered_logs = [
+            item for item in filtered_logs
+            if item.action == PeriodCloseAuditLog.ACTION_REOPENED
+            or item.warnings_acknowledged
+            or item.warnings_count > 0
+            or bool((item.reason or "").strip())
+        ]
+
+    rows = [
+        {
+            "id": item.pk,
+            "period_id": item.period_id,
+            "period_start": item.period.start.isoformat(),
+            "period_end": item.period.end.isoformat(),
+            "action": item.action,
+            "actor_id": item.actor_id,
+            "actor_username": getattr(item.actor, "username", str(item.actor_id)),
+            "created_at": item.created_at.isoformat(),
+            "readiness_status": item.readiness_status,
+            "blocking_count": item.blocking_count,
+            "warnings_count": item.warnings_count,
+            "warnings_acknowledged": item.warnings_acknowledged,
+            "reason": item.reason,
+        }
+        for item in filtered_logs
+    ]
+
+    if (request.GET.get("export") or "").strip().lower() == "csv":
+        import csv
+        import io
+        from django.http import HttpResponse
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "id",
+            "period_start",
+            "period_end",
+            "action",
+            "actor",
+            "timestamp",
+            "readiness_status",
+            "blocking_count",
+            "warnings_count",
+            "warnings_acknowledged",
+            "reason",
+        ])
+        for r in rows:
+            writer.writerow([
+                r["id"],
+                r["period_start"],
+                r["period_end"],
+                r["action"],
+                r["actor_username"],
+                r["created_at"],
+                r["readiness_status"],
+                r["blocking_count"],
+                r["warnings_count"],
+                "yes" if r["warnings_acknowledged"] else "no",
+                r["reason"],
+            ])
+        resp = HttpResponse(
+            "﻿" + buf.getvalue(),
+            content_type="text/csv; charset=utf-8-sig",
+        )
+        resp["Content-Disposition"] = 'attachment; filename="period_governance_summary.csv"'
+        return resp
+
+    return {
+        "kpis": {
+            "total_periods": total_periods,
+            "open_periods": open_periods,
+            "closed_periods": closed_periods,
+            "total_closes": total_closes,
+            "total_reopens": total_reopens,
+            "warning_override_closes": warning_override_closes,
+            "override_rate_pct": override_rate_pct,
+        },
+        "top_actors": top_actors,
+        "count": len(rows),
+        "events": rows,
+    }
+
+
 @endpoint("POST", module=MODULE)
 def cutover(request):
     user = request.user
