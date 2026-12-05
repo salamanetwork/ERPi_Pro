@@ -2210,5 +2210,9 @@
   "No open foreign-currency balances require revaluation as of this date.": "No open foreign-currency balances require revaluation as of this date.",
   "Carrying base": "Carrying base",
   "Revalued base": "Revalued base",
-  "Unrealized delta": "Unrealized delta"
+  "Unrealized delta": "Unrealized delta",
+  "Open next period": "Open next period",
+  "Next financial period opened.": "Next financial period opened.",
+  "Period closed. Switched readiness audit to next open period.": "Period closed. Switched readiness audit to next open period.",
+  "Export exceptions CSV": "Export exceptions CSV"
 }

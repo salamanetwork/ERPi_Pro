@@ -48,6 +48,7 @@ type PeriodReadinessReport = {
     }
     provenance_exceptions: Array<{
       id: number
+      entry_id?: number | null
       entry_number: string
       prepayment_number: string
       invoice_number: string
@@ -408,6 +409,38 @@ async function loadPeriodReadiness(explicitId?: number) {
     readinessLoading.value = false
   }
 }
+function nextDayIso(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + 1))
+  return dt.toISOString().slice(0, 10)
+}
+const nextOpenPeriodAfterSelected = computed(() => {
+  const cur = periodReadiness.value?.period
+  const list = config.value?.periods ?? []
+  if (!cur) return null
+  const openAfter = list
+    .filter(p => !p.closed_at && p.start > cur.end)
+    .sort((a, b) => a.start.localeCompare(b.start))
+  return openAfter[0] ?? null
+})
+function onReadinessPeriodChange() {
+  showInlineFxWizard.value = false
+  fxRevalResult.value = null
+  void loadPeriodReadiness()
+}
+function openNextPeriodFromReadiness() {
+  const cur = periodReadiness.value?.period
+  if (!cur) return
+  const nextStart = nextDayIso(cur.end)
+  void run(async () => {
+    const created = await api<{id: number}>('/accounting/periods', 'POST', {start: nextStart})
+    await getSetup()
+    if (created?.id) {
+      await loadPeriodReadiness(created.id)
+    }
+    notice.value = 'Next financial period opened.'
+  })
+}
 function closePeriodWithCheck(periodId: number) {
   const rep = periodReadiness.value && periodReadiness.value.period.id === periodId ? periodReadiness.value : null
   let acknowledgeWarnings = false
@@ -428,8 +461,19 @@ function closePeriodWithCheck(periodId: number) {
       reason,
     })
     await getSetup()
-    await loadPeriodReadiness(periodId)
-    notice.value = 'Period closed.'
+    const closedPeriod = config.value?.periods?.find(p => p.id === periodId)
+    const nextOpen = closedPeriod
+      ? (config.value?.periods ?? [])
+          .filter(p => !p.closed_at && p.start > closedPeriod.end)
+          .sort((a, b) => a.start.localeCompare(b.start))[0]
+      : undefined
+    if (nextOpen) {
+      await loadPeriodReadiness(nextOpen.id)
+      notice.value = 'Period closed. Switched readiness audit to next open period.'
+    } else {
+      await loadPeriodReadiness(periodId)
+      notice.value = 'Period closed.'
+    }
   })
 }
 function reopenPeriodWithReason(periodId: number) {
@@ -1135,7 +1179,7 @@ import DateInput from './DateInput.vue'
             <p style="margin: 4px 0 0; opacity: 0.8;">{{ t('Pre-close audit across postings, draft journals, orphan FX, and prepayment carrying provenance.') }}</p>
           </div>
           <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
-            <select v-model="readinessPeriodId" @change="loadPeriodReadiness()">
+            <select v-model="readinessPeriodId" @change="onReadinessPeriodChange()">
               <option v-for="p in config.periods" :key="p.id" :value="p.id">
                 {{ p.start }} → {{ p.end }} ({{ t(p.closed_at ? 'Closed' : 'Open') }})
               </option>
@@ -1151,6 +1195,15 @@ import DateInput from './DateInput.vue'
               @click="closePeriodWithCheck(periodReadiness.period.id)"
             >
               {{ t('Close period') }}
+            </button>
+            <button
+              v-else-if="periodReadiness && periodReadiness.period.closed_at && !nextOpenPeriodAfterSelected && permissions('setup')"
+              type="button"
+              class="primary"
+              :disabled="busy || readinessLoading"
+              @click="openNextPeriodFromReadiness()"
+            >
+              {{ t('Open next period') }}
             </button>
           </div>
         </div>
@@ -1313,7 +1366,16 @@ import DateInput from './DateInput.vue'
         </div>
 
         <div v-if="periodReadiness && periodReadiness.details.provenance_exceptions.length" style="margin-block-start: 12px;">
-          <h4 style="margin: 0 0 6px;">{{ t('Prepayment carrying provenance exceptions') }}</h4>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 6px;">
+            <h4 style="margin: 0;">{{ t('Prepayment carrying provenance exceptions') }}</h4>
+            <a
+              class="secondary"
+              style="padding: 4px 10px; border-radius: 6px; text-decoration: none; font-size: 0.85rem;"
+              :href="'/api/accounting/prepayment-provenance?period_id=' + periodReadiness.period.id + '&exceptions_only=1&export=csv'"
+            >
+              {{ t('Export exceptions CSV') }}
+            </a>
+          </div>
           <table>
             <thead>
               <tr>
@@ -1323,6 +1385,7 @@ import DateInput from './DateInput.vue'
                 <th>{{ t('Currency') }}</th>
                 <th>{{ t('Carrying amount') }}</th>
                 <th>{{ t('Source') }}</th>
+                <th>{{ t('Actions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -1333,6 +1396,17 @@ import DateInput from './DateInput.vue'
                 <td>{{ ex.currency }}</td>
                 <td>{{ ex.carrying_amount }}</td>
                 <td>{{ ex.source }}</td>
+                <td>
+                  <button
+                    v-if="ex.entry_id"
+                    type="button"
+                    class="secondary"
+                    @click="openEntry(ex.entry_id)"
+                  >
+                    {{ t('Open') }}
+                  </button>
+                  <span v-else>—</span>
+                </td>
               </tr>
             </tbody>
           </table>

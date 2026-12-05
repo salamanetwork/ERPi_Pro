@@ -2210,5 +2210,9 @@
   "No open foreign-currency balances require revaluation as of this date.": "لا توجد أرصدة مفتوحة بعملة أجنبية تتطلب إعادة تقييم في هذا التاريخ.",
   "Carrying base": "القيمة الدفترية الأساسية",
   "Revalued base": "القيمة المعاد تقييمها",
-  "Unrealized delta": "الفرق غير المحقق"
+  "Unrealized delta": "الفرق غير المحقق",
+  "Open next period": "فتح الفترة المالية التالية",
+  "Next financial period opened.": "تم فتح الفترة المالية التالية.",
+  "Period closed. Switched readiness audit to next open period.": "تم إقفال الفترة وانتقل تدقيق الجاهزية إلى الفترة المفتوحة التالية.",
+  "Export exceptions CSV": "تصدير الاستثناءات CSV"
 }

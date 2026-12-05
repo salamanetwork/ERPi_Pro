@@ -3798,6 +3798,53 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         self.assertEqual(res_feb_ok.status_code, 200)
 
 
+    def test_period_close_roll_forward_and_provenance_drilldown(self):
+        client = self.client
+        # 1. Create and verify readiness of first period (2026-01-01 .. 2026-01-31)
+        res_p1 = client.post(
+            "/api/accounting/periods",
+            data='{"start": "2026-01-01"}',
+            content_type="application/json",
+        )
+        self.assertIn(res_p1.status_code, (200, 201))
+        p1_id = res_p1.json()["id"]
+
+        r_ready = client.get(f"/api/accounting/periods/{p1_id}/readiness")
+        self.assertEqual(r_ready.status_code, 200)
+        payload = r_ready.json()
+        self.assertTrue(payload["can_close"])
+        self.assertIn("provenance_exceptions", payload["details"])
+
+        # 2. Verify period-filtered provenance exceptions CSV export endpoint
+        r_csv = client.get(
+            f"/api/accounting/prepayment-provenance?period_id={p1_id}&exceptions_only=1&export=csv"
+        )
+        self.assertEqual(r_csv.status_code, 200)
+        self.assertIn("text/csv", r_csv["Content-Type"])
+
+        # 3. Close period 1 and roll forward by opening next period (2026-02-01)
+        r_close = client.post(
+            f"/api/accounting/periods/{p1_id}/close",
+            data='{"acknowledge_warnings": true, "reason": "Priority 6 close check"}',
+            content_type="application/json",
+        )
+        self.assertEqual(r_close.status_code, 200)
+
+        r_p1_after = client.get(f"/api/accounting/periods/{p1_id}/readiness").json()
+        self.assertIsNotNone(r_p1_after["period"]["closed_at"])
+        self.assertFalse(r_p1_after["can_close"])
+
+        res_p2 = client.post(
+            "/api/accounting/periods",
+            data='{"start": "2026-02-01"}',
+            content_type="application/json",
+        )
+        self.assertIn(res_p2.status_code, (200, 201))
+        p2_id = res_p2.json()["id"]
+        r_p2_ready = client.get(f"/api/accounting/periods/{p2_id}/readiness").json()
+        self.assertEqual(r_p2_ready["period"]["start"], "2026-02-01")
+        self.assertTrue(r_p2_ready["can_close"])
+
     def test_period_readiness_fx_revaluation_wizard_flow(self):
         from datetime import date
         from decimal import Decimal
