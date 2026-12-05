@@ -19,6 +19,12 @@
   1. إقفال الفترة بنقرة واحدة مع الترحيل التلقائي (`Roll-Forward`) إلى الفترة المفتوحة التالية وزر `Open next period` المباشر.
   2. فحص تفصيلي مباشر (`Inline Provenance Exception Drill-Down`) لأصل القيمة الدفترية للمقدمات داخل درج جاهزية الإقفال مع تصدير `CSV` فوري (`GET /api/accounting/prepayment-provenance?period_id=...&exceptions_only=1&export=csv`).
   3. اجتياز `153` اختباراً (`59` في `accounting` + `94` في `backbone`) و`32` عقد موديول وبناء الواجهة بـ 14 لغة (`2,216` مفتاح).
+- **نقطة التحقق التفصيلية:** `docs/checkpoints/CHECKPOINT_V2_20_17.md`
+- **نتيجة التحقق الشامل (Full Verification Suite — 2026-12-05):**
+  - اجتياز **294/294 اختبار Django** عبر كافة وحدات الأعمال والنواة (`backbone`, `accounting`, `assets`, `bank_reconciliation`, `billing_core`, `crm`, `expenses`, `helpdesk`, `hr`, `inventory`, `manufacturing`).
+  - اجتياز **32/32 عقد موديول** (`manage.py audit_modules`) وفحص النظام (`manage.py check` — 0 issues).
+  - تطابق **2,216 مفتاح ترجمة** عبر اللغات الـ 14 (`check:i18n`) واكتمال بناء الإنتاج (`vue-tsc --noEmit` + `vite build`) بدون أي اعتمادية مكسورة بعد تنظيم `docs/`.
+- **الخطوة التالية المعتمدة:** البدء في تنفيذ **Priority 7 (`v2.20.18`): لوحة مؤشرات حوكمة إقفال الفترات والتجاوزات (`Period Close Governance & Override KPI Dashboard`)**.
 
 ---
 

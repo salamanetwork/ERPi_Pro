@@ -1,6 +1,6 @@
 # ERPi_Pro — Checkout & Restore Points (LIFO — Latest First)
 
-Last updated: 2026-12-05 (Synced with `PROJECT_ARCHITECTURE_CHECKOUT.md` & `AI_HANDOFF.md`)
+Last updated: 2026-12-05 (Full Suite Verified: 294/294 tests, 32/32 contracts, 2,216 i18n keys — see `docs/checkpoints/CHECKPOINT_V2_20_17.md`)
 
 | Tag | Commit | Date | Summary | Restore Command |
 |---|---|---|---|---|
