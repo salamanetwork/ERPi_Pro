@@ -1,3 +1,12 @@
+<!-- SYNCED_WITH_V2_20_18 -->
+> **تحديث المزامنة الرسمية (`v2.20.18` — 2026-12-05):**
+> - **الإصدار الحالي المعتمد:** `v2.20.18` (Priority 7: Period Close Governance & Override KPI Dashboard) — GitHub Release: `https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.20.18`
+> - **ملف تسليم الجلسة الحالي:** `docs/guides/SESSION_HANDOFF_V2_20_18.md`
+> - **بوابات الجودة:** `manage.py check` (0 issues) | `32/32` module contracts | `295/295` Django tests (`OK`) | `2,233` i18n keys عبر 14 لغة | `vue-tsc` & `vite build` نظيف.
+> - **المراجع الحية المعتمدة:** `AI_HANDOFF.md` | `docs/AI_HANDOFF.md` | `docs/checkpoints/CHECKPOINT_V2_20_18.md` | `docs/acceptance/ACCEPTANCE_V2_20_18_AR.md` | `docs/releases/RELEASE_NOTES_V2_20_18.md`
+
+---
+
 # ERPi Pro — Session Handoff Brief
 **Generated:** 2026-11-28 | **Release:** `v2.11.0` | **Repository Root:** `erp-backbone/`
 
@@ -21,11 +30,12 @@ You are inspecting **ERPi Pro (`v2.11.0`)**, a full-stack multi-tenant Enterpris
 2. **Knowledge Graph / Tree Mapping:** Map relationships between Django models, REST API endpoints, and Vue page components.
 3. **Edge-Case & Security Hardening:** Audit multi-site data isolation, permission checks (`may(...)`), and state machine transitions (`draft` -> `issued`/`posted` -> `voided`/`reopened`).
 
-## `v2.20.18` — Priority 7: Period Close Governance & Override KPI Dashboard (2026-12-05)
-- **Release Tag:** `v2.20.18` (`e9bed36`) | **Head Commit:** `5328943`
-- **Status:** Verified & Released (`295/295` Django tests, `32/32` module contracts, `2,233` i18n keys across 14 locales, `vue-tsc` + `vite build` clean).
-- **Delivered:** `GET /api/accounting/periods/governance-summary` (KPIs, top actors, filters, `UTF-8-SIG` CSV export) + `AccountingPage.vue` governance dashboard (6 KPI cards, filter bar, actors breakdown, audit table).
-- **Artifacts:**
-  - `docs/checkpoints/CHECKPOINT_V2_20_18.md`
-  - `docs/acceptance/ACCEPTANCE_V2_20_18_AR.md`
-  - `docs/releases/RELEASE_NOTES_V2_20_18.md`
+---
+
+## Current Baseline & Active Session State (`v2.20.18`)
+- **Date:** 2026-12-05
+- **Branch / Tag:** `master` / `v2.20.18`
+- **Dedicated Session Handoff:** `docs/guides/SESSION_HANDOFF_V2_20_18.md`
+- **Repository Structure:** Monorepo (`erp-backbone/` backend + `erp-backbone/frontend/` Vue 3 + TypeScript + Vite; docs organized under `docs/{acceptance,checkpoints,releases,guides}`).
+- **Completed Priorities (1–7):** Core multi-tenant ERP & accounting engine, FX revaluation & provenance auditing (`audit_carrying_amount_sources`), budgeting & variance reporting, period close readiness checks, period close/reopen audit trail with warning overrides, and **Priority 7: Period Close Governance & Override KPI Dashboard** (`GET /api/accounting/periods/governance-summary` + `AccountingPage.vue` 6-KPI dashboard & `UTF-8-SIG` CSV export).
+- **Next Step:** Ready to initiate **Priority 8** on a clean `v2.20.18` baseline.

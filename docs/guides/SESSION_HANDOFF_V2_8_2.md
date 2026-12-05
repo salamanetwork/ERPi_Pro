@@ -1,3 +1,12 @@
+<!-- SYNCED_WITH_V2_20_18 -->
+> **تحديث المزامنة الرسمية (`v2.20.18` — 2026-12-05):**
+> - **الإصدار الحالي المعتمد:** `v2.20.18` (Priority 7: Period Close Governance & Override KPI Dashboard) — GitHub Release: `https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.20.18`
+> - **ملف تسليم الجلسة الحالي:** `docs/guides/SESSION_HANDOFF_V2_20_18.md`
+> - **بوابات الجودة:** `manage.py check` (0 issues) | `32/32` module contracts | `295/295` Django tests (`OK`) | `2,233` i18n keys عبر 14 لغة | `vue-tsc` & `vite build` نظيف.
+> - **المراجع الحية المعتمدة:** `AI_HANDOFF.md` | `docs/AI_HANDOFF.md` | `docs/checkpoints/CHECKPOINT_V2_20_18.md` | `docs/acceptance/ACCEPTANCE_V2_20_18_AR.md` | `docs/releases/RELEASE_NOTES_V2_20_18.md`
+
+---
+
 > **[Historical Snapshot — Superseded by `CHECKPOINT_V2_11_0.md` & `SESSION_HANDOFF_V2_11_0.md`]**
 
 # ERPi Pro v2.8.2 — Technical Handoff & Current State
@@ -20,12 +29,3 @@
 - `python manage.py audit_modules`: `28 contracts passed.`
 - Full test suite (all 279 tests across `backbone` + 28 modules):
   `apps=$(find modules -mindepth 1 -maxdepth 1 -type d ! -name '__pycache__' -printf '%f\n') && python manage.py test backbone $apps --noinput`
-
-## `v2.20.18` — Priority 7: Period Close Governance & Override KPI Dashboard (2026-12-05)
-- **Release Tag:** `v2.20.18` (`e9bed36`) | **Head Commit:** `5328943`
-- **Status:** Verified & Released (`295/295` Django tests, `32/32` module contracts, `2,233` i18n keys across 14 locales, `vue-tsc` + `vite build` clean).
-- **Delivered:** `GET /api/accounting/periods/governance-summary` (KPIs, top actors, filters, `UTF-8-SIG` CSV export) + `AccountingPage.vue` governance dashboard (6 KPI cards, filter bar, actors breakdown, audit table).
-- **Artifacts:**
-  - `docs/checkpoints/CHECKPOINT_V2_20_18.md`
-  - `docs/acceptance/ACCEPTANCE_V2_20_18_AR.md`
-  - `docs/releases/RELEASE_NOTES_V2_20_18.md`
