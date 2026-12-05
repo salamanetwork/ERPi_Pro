@@ -1,3 +1,4 @@
+from django.conf import settings
 from decimal import Decimal
 from django.db import models
 
@@ -64,6 +65,32 @@ class Period(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["ledger", "start"], name="finance_period_start")]
+
+
+class PeriodCloseAuditLog(models.Model):
+    ACTION_CLOSED = "closed"
+    ACTION_REOPENED = "reopened"
+    ACTION_CHOICES = [
+        (ACTION_CLOSED, "Closed"),
+        (ACTION_REOPENED, "Reopened"),
+    ]
+
+    period = models.ForeignKey(Period, on_delete=models.CASCADE, related_name="close_audit_logs")
+    action = models.CharField(max_length=16, choices=ACTION_CHOICES)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    readiness_status = models.CharField(max_length=16, blank=True, default="")
+    warnings_count = models.PositiveIntegerField(default=0)
+    blocking_count = models.PositiveIntegerField(default=0)
+    warnings_acknowledged = models.BooleanField(default=False)
+    reason = models.TextField(blank=True, default="")
+    readiness_snapshot = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["period", "-created_at"], name="fin_period_audit_idx"),
+        ]
 
 
 class Account(models.Model):

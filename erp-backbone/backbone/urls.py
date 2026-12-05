@@ -241,6 +241,8 @@ urlpatterns = [
     path("api/accounting/prepayment-provenance", finance.prepayment_provenance),
     path("api/accounting/fx-adjustment-links", finance.fx_adjustment_links),
     path("api/accounting/periods", finance.periods),
+    path("api/accounting/periods/<int:pk>/readiness", finance.period_readiness),
+    path("api/accounting/periods/<int:pk>/audit-log", finance.period_audit_log),
     path("api/accounting/periods/<int:pk>/close", finance.close),
     path("api/accounting/periods/<int:pk>/reopen", finance.reopen_period),
     path("api/accounting/periods/<int:pk>", finance.period_delete),

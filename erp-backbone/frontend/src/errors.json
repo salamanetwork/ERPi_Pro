@@ -221,5 +221,10 @@
   "ap_prepayment_insufficient": "The refund or allocation amount exceeds the remaining unapplied prepayment balance.",
   "ap_duplicate_prepayment": "A prepayment with this reference already exists for this supplier.",
   "ap_duplicate_prepayment_refund": "A refund with this reference already exists for this prepayment.",
-  "ap_amount_too_small": "Amount must be greater than zero."
+  "ap_amount_too_small": "Amount must be greater than zero.",
+  "finance_period_blocked": "Resolve blocking audit issues before closing this financial period.",
+  "finance_period_warnings_unacknowledged": "Acknowledge the period-close audit warnings before closing this financial period.",
+  "finance_reopen_reason_required": "Enter a reason (at least 3 characters) to reopen this closed financial period.",
+  "finance_prior_period_open": "Close earlier open financial periods first before closing this period.",
+  "finance_newer_period_closed": "Reopen newer closed financial periods first before reopening this period."
 }

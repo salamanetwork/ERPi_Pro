@@ -98,3 +98,8 @@
   - Added `Export CSV` buttons (for both provenance records and FX adjustment links) and an `Export PDF` print-ready audit statement generator in `AccountingPage.vue`.
   - Synchronized `'Export PDF'` across all 14 locales (`2,163` paired keys verified via `check:i18n`).
 - **Verification:** `148 / 148` tests passing (`accounting` + `backbone`), clean `vue-tsc --noEmit` + `vite build`, and `collectstatic`.
+
+## Latest Release: v2.20.15 (Priority 4)
+- Enforced chronological period close lock (`409 finance_prior_period_open`) and `prior_open_periods` readiness blocker.
+- Added period-end FX revaluation guardrails (`unposted_fx_revaluation` blocker and `missing_fx_revaluation` warning).
+- Synced 2,203 i18n keys across 14 locales and verified 57/57 `accounting` unit tests.

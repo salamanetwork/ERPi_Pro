@@ -1,3 +1,4 @@
+from .models import PeriodCloseAuditLog
 import re
 from collections import defaultdict
 from datetime import date
@@ -183,9 +184,28 @@ def periods(request):
         return {"id": row.pk}, 201
 
 
+@endpoint("GET", module=MODULE)
+def period_readiness(request, pk):
+    from django.apps import apps as django_apps
+    from .prepayment_audit import evaluate_period_close_readiness
+
+    require_finance(request.user, "view")
+    with transaction.atomic():
+        ledger = ledger_lock()
+        period = find(Period, ledger, pk)
+    return evaluate_period_close_readiness(django_apps, period)
+
+
 @endpoint("POST", module=MODULE)
 def close(request, pk):
+    from django.apps import apps as django_apps
+    from .prepayment_audit import evaluate_period_close_readiness
+
     require_finance(request.user, "close")
+    data = body(request) if request.body else {}
+    acknowledge_warnings = bool(data.get("acknowledge_warnings", False))
+    reason = str(data.get("reason") or "").strip()[:1000]
+
     with transaction.atomic():
         ledger = ledger_lock()
         period = find(Period, ledger, pk)
@@ -195,10 +215,106 @@ def close(request, pk):
                 Q(movement__business_date__lte=period.end) | Q(sale__document__date__lte=period.end)).exists():
             raise Problem("finance_pending_postings", 409)
         if not period.closed_at:
+            if Period.objects.filter(ledger=ledger, start__lt=period.start, closed_at__isnull=True).exists():
+                raise Problem("finance_prior_period_open", 409)
+            readiness = evaluate_period_close_readiness(django_apps, period)
+            if not readiness.get("can_close") or readiness.get("status") == "BLOCKED":
+                raise Problem("finance_period_blocked", 409)
+            if int(readiness.get("warnings_count") or 0) > 0 and not acknowledge_warnings:
+                raise Problem("finance_period_warnings_unacknowledged", 409)
             period.closed_at = timezone.now()
             period.save(update_fields=["closed_at"])
+            PeriodCloseAuditLog.objects.create(
+                period=period,
+                action=PeriodCloseAuditLog.ACTION_CLOSED,
+                actor=request.user,
+                readiness_status=str(readiness.get("status") or ""),
+                warnings_count=int(readiness.get("warnings_count") or 0),
+                blocking_count=int(readiness.get("blocking_count") or 0),
+                warnings_acknowledged=bool(acknowledge_warnings and int(readiness.get("warnings_count") or 0) > 0),
+                reason=reason,
+                readiness_snapshot=readiness,
+            )
             audit(request.user, "accounting.period.close", period.start.isoformat())
         return {"closed_at": period.closed_at}
+
+
+@endpoint("GET", module=MODULE)
+def period_audit_log(request, pk):
+    require_finance(request.user, "view")
+    with transaction.atomic():
+        ledger = ledger_lock()
+        period = find(Period, ledger, pk)
+    logs = list(
+        PeriodCloseAuditLog.objects.filter(period=period)
+        .select_related("actor")
+        .order_by("-created_at", "-id")
+    )
+    rows = [
+        {
+            "id": entry.pk,
+            "action": entry.action,
+            "actor_id": entry.actor_id,
+            "actor_username": getattr(entry.actor, "username", str(entry.actor_id)),
+            "created_at": entry.created_at.isoformat(),
+            "readiness_status": entry.readiness_status,
+            "warnings_count": entry.warnings_count,
+            "blocking_count": entry.blocking_count,
+            "warnings_acknowledged": entry.warnings_acknowledged,
+            "reason": entry.reason,
+            "readiness_snapshot": entry.readiness_snapshot,
+        }
+        for entry in logs
+    ]
+    if request.GET.get("export") == "csv":
+        import csv
+        import io
+        from django.http import HttpResponse
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "id",
+            "period_start",
+            "period_end",
+            "action",
+            "actor",
+            "timestamp",
+            "readiness_status",
+            "blocking_count",
+            "warnings_count",
+            "warnings_acknowledged",
+            "reason",
+        ])
+        for r in rows:
+            writer.writerow([
+                r["id"],
+                period.start.isoformat(),
+                period.end.isoformat(),
+                r["action"],
+                r["actor_username"],
+                r["created_at"],
+                r["readiness_status"],
+                r["blocking_count"],
+                r["warnings_count"],
+                "yes" if r["warnings_acknowledged"] else "no",
+                r["reason"],
+            ])
+        resp = HttpResponse(
+            "﻿" + buf.getvalue(),
+            content_type="text/csv; charset=utf-8-sig",
+        )
+        resp["Content-Disposition"] = f'attachment; filename="period_{period.start.isoformat()}_audit_log.csv"'
+        return resp
+    return {
+        "period": {
+            "id": period.pk,
+            "start": period.start.isoformat(),
+            "end": period.end.isoformat(),
+            "closed_at": period.closed_at.isoformat() if period.closed_at else None,
+        },
+        "logs": rows,
+    }
 
 
 @endpoint("POST", module=MODULE)
@@ -703,6 +819,10 @@ def reference_detail(request, pk):
 @endpoint("POST", module=MODULE)
 def reopen_period(request, pk):
     require_finance(request.user, "close")
+    data = body(request) if request.body else {}
+    reason = str(data.get("reason") or "").strip()[:1000]
+    if len(reason) < 3:
+        raise Problem("finance_reopen_reason_required", 400)
     with transaction.atomic():
         ledger = ledger_lock()
         period = find(Period, ledger, pk)
@@ -711,6 +831,12 @@ def reopen_period(request, pk):
         if period.closed_at:
             period.closed_at = None
             period.save(update_fields=["closed_at"])
+            PeriodCloseAuditLog.objects.create(
+                period=period,
+                action=PeriodCloseAuditLog.ACTION_REOPENED,
+                actor=request.user,
+                reason=reason,
+            )
             audit(request.user, "accounting.period.reopen", period.start.isoformat())
         return {"closed_at": None}
 

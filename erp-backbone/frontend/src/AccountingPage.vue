@@ -17,6 +17,48 @@ type FxRate = {id: number; from_currency: string; to_currency: string; rate: str
 type FxRevalItem = {kind?: string; invoice_id?: number; profile_id?: number; run_id?: number; claim_id?: number; number: string; site_id: number; currency: string; open_tx_amount: string; carrying_base_amount: string; closing_rate: string; revalued_base_amount: string; unrealized_fx_diff: string}
 type FxRevalResult = {run_id?: number | null; run_number?: string | null; as_of_date: string; dry_run: boolean; auto_reverse_next_period?: boolean; items: FxRevalItem[]; total_unrealized_gain?: string; total_unrealized_loss?: string; net_unrealized_delta?: string; total_unrealized_fx_diff: string; entry_id?: number | null; entry_number?: string | null; reversal_entry_id?: number | null; reversal_entry_number?: string | null}
 type Setup = {cutoff: string | null; activated_at: string | null; accounts: Account[]; periods: Period[]; rules: Rule[]; references: Reference[]}
+type PeriodReadinessCheck = {
+  key: 'pending_postings' | 'draft_entries' | 'orphan_fx' | 'provenance_exceptions' | string
+  severity: 'blocking' | 'warning'
+  status: 'PASS' | 'WARN' | 'FAIL'
+  count: number
+  critical_count?: number
+  warning_count?: number
+  target_section: string
+}
+type PeriodReadinessReport = {
+  period: { id: number; start: string; end: string; closed_at: string | null }
+  ledger_activated: boolean
+  status: 'READY' | 'WARNINGS' | 'BLOCKED'
+  can_close: boolean
+  blockers_count: number
+  warnings_count: number
+  checks: PeriodReadinessCheck[]
+  details: {
+    pending_postings: Array<{ id: number; movement_id: number | null; sale_id: number | null; error: string }>
+    draft_entries: Array<{ id: number; number: string; date: string; kind: string; description: string }>
+    orphan_fx: {
+      status: string
+      critical_errors_count: number
+      review_warnings_count: number
+      account_orphans: Array<Record<string, unknown>>
+      document_orphans: Array<Record<string, unknown>>
+      unbalanced_entries: Array<Record<string, unknown>>
+      review_warnings: Array<Record<string, unknown>>
+    }
+    provenance_exceptions: Array<{
+      id: number
+      entry_number: string
+      prepayment_number: string
+      invoice_number: string
+      currency: string
+      transaction_amount: string
+      carrying_amount: string
+      recomputed_reference: string
+      source: string
+    }>
+  }
+}
 type Line = {account_id?: number; site_id?: number | null; cost_center_id?: number | null; debit: string; credit: string}
 type Entry = {id: number; number: string; date: string; source_date: string | null; kind: string; description: string;
   posted_at: string | null; posted_by: string; posting_note: string; revision: number; reversal_of_id: number | null;
@@ -84,6 +126,24 @@ const periodStart = computed(() => {
   if (!periodMonth.value || typeof year !== 'number' || !Number.isInteger(year) || year < 1 || year > 9999) return ''
   return String(year).padStart(4, '0') + '-' + periodMonth.value + '-01'
 })
+type PeriodAuditLogEntry = {
+  id: number
+  action: 'closed' | 'reopened'
+  actor_id: number
+  actor_username: string
+  created_at: string
+  readiness_status: string
+  warnings_count: number
+  blocking_count: number
+  warnings_acknowledged: boolean
+  reason: string
+  readiness_snapshot: Record<string, unknown>
+}
+const readinessPeriodId = ref<number | ''>('')
+const periodReadiness = ref<PeriodReadinessReport | null>(null)
+const periodAuditLogs = ref<PeriodAuditLogEntry[]>([])
+const periodAuditLoading = ref(false)
+const readinessLoading = ref(false)
 const setupForm = ref('accounts')
 const form = computed(() => route.params.section === 'periods' ? 'periods' : setupForm.value)
 const kinds = ['asset', 'liability', 'equity', 'revenue', 'expense']
@@ -306,6 +366,100 @@ function saveConfig(path: string, payload: object, reset?: () => void) {
 }
 function openPeriod() {
   if (periodStart.value) saveConfig('periods', {start: periodStart.value})
+}
+async function loadPeriodAuditLogs(periodId: number) {
+  periodAuditLoading.value = true
+  try {
+    const res = await api<{logs: PeriodAuditLogEntry[]}>('/accounting/periods/' + periodId + '/audit-log')
+    periodAuditLogs.value = res.logs ?? []
+  } catch {
+    periodAuditLogs.value = []
+  } finally {
+    periodAuditLoading.value = false
+  }
+}
+async function loadPeriodReadiness(explicitId?: number) {
+  const targetId = explicitId ?? (typeof readinessPeriodId.value === 'number' ? readinessPeriodId.value : undefined)
+  if (!targetId) {
+    periodReadiness.value = null
+    periodAuditLogs.value = []
+    return
+  }
+  readinessPeriodId.value = targetId
+  readinessLoading.value = true
+  try {
+    periodReadiness.value = await api<PeriodReadinessReport>('/accounting/periods/' + targetId + '/readiness')
+    await loadPeriodAuditLogs(targetId)
+  } catch (err: unknown) {
+    error.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    readinessLoading.value = false
+  }
+}
+function closePeriodWithCheck(periodId: number) {
+  const rep = periodReadiness.value && periodReadiness.value.period.id === periodId ? periodReadiness.value : null
+  let acknowledgeWarnings = false
+  let reason = ''
+  if (rep && rep.warnings_count > 0) {
+    const ok = window.confirm(
+      t('This period has audit warnings. Are you sure you want to close it?')
+    )
+    if (!ok) return
+    acknowledgeWarnings = true
+    const note = window.prompt(t('Optional override note for audit log:'), '')
+    if (note === null) return
+    reason = note.trim()
+  }
+  void run(async () => {
+    await api('/accounting/periods/' + periodId + '/close', 'POST', {
+      acknowledge_warnings: acknowledgeWarnings,
+      reason,
+    })
+    await getSetup()
+    await loadPeriodReadiness(periodId)
+    notice.value = 'Period closed.'
+  })
+}
+function reopenPeriodWithReason(periodId: number) {
+  const input = window.prompt(t('Enter reason for reopening this financial period:'))
+  if (input === null) return
+  const reason = input.trim()
+  if (reason.length < 3) {
+    error.value = t('Enter a reason (at least 3 characters) to reopen this closed financial period.')
+    return
+  }
+  void run(async () => {
+    await api('/accounting/periods/' + periodId + '/reopen', 'POST', {reason})
+    await getSetup()
+    await loadPeriodReadiness(periodId)
+    notice.value = 'Period reopened.'
+  })
+}
+function navigateToAuditTarget(section: string) {
+  if (section === 'postings') {
+    navigate('postings')
+  } else if (section === 'journals') {
+    navigate('journals')
+  } else if (section === 'revaluation') {
+    showSetup('revaluation')
+  } else if (section === 'prepayments') {
+    statement.value = 'provenance'
+    provenanceExceptionsOnly.value = true
+    if (typeof readinessPeriodId.value === 'number') {
+      provenancePeriodId.value = readinessPeriodId.value
+    }
+    navigate('reports')
+  }
+}
+function readinessCheckTitle(key: string) {
+  if (key === 'prior_open_periods') return t('Sequential period order')
+  if (key === 'pending_postings') return t('Pending postings')
+  if (key === 'draft_entries') return t('Draft journal entries')
+  if (key === 'unposted_fx_revaluation') return t('Unposted FX revaluation runs')
+  if (key === 'orphan_fx') return t('Orphan FX & parity')
+  if (key === 'missing_fx_revaluation') return t('Period-end FX revaluation coverage')
+  if (key === 'provenance_exceptions') return t('Prepayment provenance')
+  return t(key)
 }
 function cutover(activate = false) {
   void run(async () => {
@@ -590,6 +744,10 @@ watch(() => route.fullPath, () => {
       }
     }
     if (tab.value === 'Posting queue') await postings()
+    if (form.value === 'periods' && config.value?.periods?.length) {
+      const defaultPeriod = config.value.periods.find(p => !p.closed_at) ?? config.value.periods[0]
+      if (defaultPeriod) await loadPeriodReadiness(defaultPeriod.id)
+    }
   })
 }, {immediate: true})
 import DateInput from './DateInput.vue'
@@ -957,11 +1115,179 @@ import DateInput from './DateInput.vue'
         </label><FieldHint :label="t('Financial year')" required /></div>
         <button class="primary" :disabled="busy">{{ t('Open period') }}</button>
       </form>
+
+      <section v-if="config?.periods?.length" class="panel" style="margin-block: 14px;">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 12px;">
+          <div>
+            <h3 style="margin: 0;">{{ t('Period-close readiness') }}</h3>
+            <p style="margin: 4px 0 0; opacity: 0.8;">{{ t('Pre-close audit across postings, draft journals, orphan FX, and prepayment carrying provenance.') }}</p>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+            <select v-model="readinessPeriodId" @change="loadPeriodReadiness()">
+              <option v-for="p in config.periods" :key="p.id" :value="p.id">
+                {{ p.start }} → {{ p.end }} ({{ t(p.closed_at ? 'Closed' : 'Open') }})
+              </option>
+            </select>
+            <button type="button" class="secondary" :disabled="readinessLoading || !readinessPeriodId" @click="loadPeriodReadiness()">
+              {{ readinessLoading ? t('Checking...') : t('Refresh audit') }}
+            </button>
+            <button
+              v-if="periodReadiness && !periodReadiness.period.closed_at && permissions('close')"
+              type="button"
+              class="primary"
+              :disabled="busy || readinessLoading || !periodReadiness.can_close"
+              @click="closePeriodWithCheck(periodReadiness.period.id)"
+            >
+              {{ t('Close period') }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="periodReadiness" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block-end: 12px;">
+          <span
+            :style="{
+              padding: '4px 10px',
+              borderRadius: '999px',
+              fontWeight: '600',
+              fontSize: '0.85rem',
+              background: periodReadiness.status === 'READY' ? '#dcfce7' : periodReadiness.status === 'WARNINGS' ? '#fef3c7' : '#fee2e2',
+              color: periodReadiness.status === 'READY' ? '#166534' : periodReadiness.status === 'WARNINGS' ? '#92400e' : '#991b1b',
+            }"
+          >
+            {{
+              periodReadiness.status === 'READY'
+                ? t('Ready to close')
+                : periodReadiness.status === 'WARNINGS'
+                  ? t('Warnings found')
+                  : t('Blocked from closing')
+            }}
+          </span>
+          <span>{{ t('Blocking issues') }}: <strong>{{ periodReadiness.blockers_count }}</strong></span>
+          <span>·</span>
+          <span>{{ t('Audit warnings') }}: <strong>{{ periodReadiness.warnings_count }}</strong></span>
+        </div>
+
+        <div
+          v-if="periodReadiness"
+          style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px;"
+        >
+          <div
+            v-for="chk in periodReadiness.checks"
+            :key="chk.key"
+            style="border: 1px solid var(--border, #d1d5db); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px;"
+          >
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+              <strong>{{ readinessCheckTitle(chk.key) }}</strong>
+              <span
+                :style="{
+                  padding: '2px 8px',
+                  borderRadius: '999px',
+                  fontSize: '0.78rem',
+                  fontWeight: '600',
+                  background: chk.status === 'PASS' ? '#dcfce7' : chk.status === 'WARN' ? '#fef3c7' : '#fee2e2',
+                  color: chk.status === 'PASS' ? '#166534' : chk.status === 'WARN' ? '#92400e' : '#991b1b',
+                }"
+              >
+                {{ chk.status === 'PASS' ? t('Clean') : `${chk.count} ${chk.status === 'WARN' ? t('Warnings') : t('Blocking')}` }}
+              </span>
+            </div>
+            <div v-if="chk.key === 'orphan_fx' && chk.count > 0" style="font-size: 0.85rem; opacity: 0.85;">
+              {{ t('Critical FX errors') }}: {{ chk.critical_count ?? 0 }} · {{ t('Review warnings') }}: {{ chk.warning_count ?? 0 }}
+            </div>
+            <div v-if="chk.count > 0">
+              <button type="button" class="secondary" style="font-size: 0.82rem; padding: 4px 10px;" @click="navigateToAuditTarget(chk.target_section)">
+                {{ t('Inspect & resolve') }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="periodReadiness && periodReadiness.details.draft_entries.length" style="margin-block-start: 12px;">
+          <h4 style="margin: 0 0 6px;">{{ t('Unposted draft journal entries in period') }}</h4>
+          <table>
+            <thead><tr><th>{{ t('Journal entry') }}</th><th>{{ t('Date') }}</th><th>{{ t('Description') }}</th><th>{{ t('Actions') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="de in periodReadiness.details.draft_entries" :key="de.id">
+                <td>{{ de.number }}</td>
+                <td>{{ de.date }}</td>
+                <td>{{ de.description }}</td>
+                <td><button type="button" class="secondary" @click="openEntry(de.id)">{{ t('Open') }}</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="periodReadiness && periodReadiness.details.provenance_exceptions.length" style="margin-block-start: 12px;">
+          <h4 style="margin: 0 0 6px;">{{ t('Prepayment carrying provenance exceptions') }}</h4>
+          <table>
+            <thead>
+              <tr>
+                <th>{{ t('Journal entry') }}</th>
+                <th>{{ t('Prepayment') }}</th>
+                <th>{{ t('Supplier invoice') }}</th>
+                <th>{{ t('Currency') }}</th>
+                <th>{{ t('Carrying amount') }}</th>
+                <th>{{ t('Source') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="ex in periodReadiness.details.provenance_exceptions" :key="ex.id">
+                <td>{{ ex.entry_number }}</td>
+                <td>{{ ex.prepayment_number }}</td>
+                <td>{{ ex.invoice_number }}</td>
+                <td>{{ ex.currency }}</td>
+                <td>{{ ex.carrying_amount }}</td>
+                <td>{{ ex.source }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="periodReadiness && periodAuditLogs.length" style="margin-block-start: 14px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 6px;">
+            <strong>{{ t('Period governance audit trail') }} ({{ periodAuditLogs.length }})</strong>
+            <a
+              class="secondary"
+              style="padding: 4px 10px; border-radius: 6px; text-decoration: none; font-size: 0.85rem;"
+              :href="'/api/accounting/periods/' + periodReadiness.period.id + '/audit-log?export=csv'"
+            >
+              {{ t('Export audit log CSV') }}
+            </a>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>{{ t('Timestamp') }}</th>
+                <th>{{ t('Action') }}</th>
+                <th>{{ t('Actor') }}</th>
+                <th>{{ t('Readiness snapshot') }}</th>
+                <th>{{ t('Reason / Note') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="log in periodAuditLogs" :key="log.id">
+                <td>{{ log.created_at }}</td>
+                <td>{{ t(log.action === 'closed' ? 'Closed' : 'Reopened') }}</td>
+                <td>{{ log.actor_username }}</td>
+                <td>
+                  <span v-if="log.readiness_status">
+                    {{ log.readiness_status }} ({{ log.blocking_count }} / {{ log.warnings_count }})
+                  </span>
+                  <span v-else>—</span>
+                </td>
+                <td>{{ log.reason || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <section class="panel table-panel"><TableToolbar :page="tbl('periods').page" :size="tbl('periods').size" :count="periodsPaged.total" :query="tbl('periods').query" @page="tbl('periods').page=$event" @size="tbl('periods').size=$event;tbl('periods').page=1" @search="tbl('periods').query=$event;tbl('periods').page=1" /><table><thead><tr><th>{{ t('From date') }}</th><th>{{ t('To date') }}</th><th>{{ t('Status') }}</th><th>{{ t('Actions') }}</th></tr></thead>
         <tbody><tr v-for="p in periodsPaged.rows" :key="p.id"><td>{{ p.start }}</td><td>{{ p.end }}</td><td>{{ t(p.closed_at ? 'Closed' : 'Open') }}</td>
           <td class="actions">
-            <button v-if="!p.closed_at && permissions('close')" type="button" class="secondary" :disabled="busy" @click="saveConfig('periods/' + p.id + '/close', {})">{{ t('Close period') }}</button>
-            <button v-if="p.closed_at && permissions('close')" type="button" class="secondary" :disabled="busy" @click="saveConfig('periods/' + p.id + '/reopen', {})">{{ t('Reopen') }}</button>
+            <button type="button" class="secondary" :disabled="readinessLoading" @click="loadPeriodReadiness(p.id)">{{ t('Check readiness') }}</button>
+            <button v-if="!p.closed_at && permissions('close')" type="button" class="secondary" :disabled="busy" @click="closePeriodWithCheck(p.id)">{{ t('Close period') }}</button>
+            <button v-if="p.closed_at && permissions('close')" type="button" class="secondary" :disabled="busy" @click="reopenPeriodWithReason(p.id)">{{ t('Reopen') }}</button>
             <button v-if="!p.closed_at && permissions('setup')" type="button" class="secondary" :disabled="busy" @click="removeSetupItem('periods/' + p.id)">{{ t('Delete') }}</button>
           </td></tr></tbody></table></section>
     </template>

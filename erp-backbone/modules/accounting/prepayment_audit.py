@@ -690,3 +690,204 @@ def list_fx_adjustment_links(
         )
     return items
 
+
+
+def evaluate_period_close_readiness(apps_registry, period):
+    """
+    Evaluate close readiness for a given accounting Period across 4 audit gates:
+    1. Pending postings up to period.end (blocking)
+    2. Unposted draft journal entries inside the period (blocking)
+    3. Orphan FX & 3-way prepayment FX parity as of period.end (critical -> blocking, review warnings -> warning)
+    4. Carrying-amount provenance exceptions within the period (warning)
+    """
+    from accounting.management.commands.audit_orphan_fx import run_orphan_fx_audit
+
+    Posting = apps_registry.get_model("accounting", "Posting")
+    Entry = apps_registry.get_model("accounting", "Entry")
+
+    pending_qs = (
+        Posting.objects.filter(ledger=period.ledger, state="pending")
+        .filter(Q(movement__business_date__lte=period.end) | Q(sale__document__date__lte=period.end))
+        .order_by("id")
+    )
+    pending_count = pending_qs.count()
+    pending_sample = [
+        {
+            "id": p.id,
+            "movement_id": p.movement_id,
+            "sale_id": p.sale_id,
+            "error": p.error,
+        }
+        for p in pending_qs[:20]
+    ]
+
+    draft_qs = (
+        Entry.objects.filter(
+            ledger=period.ledger,
+            posted_at__isnull=True,
+        )
+        .filter(Q(period=period) | Q(date__gte=period.start, date__lte=period.end))
+        .order_by("date", "id")
+    )
+    draft_count = draft_qs.count()
+    draft_sample = [
+        {
+            "id": e.id,
+            "number": f"JE-{e.id:06d}",
+            "date": e.date.isoformat(),
+            "kind": e.kind,
+            "description": e.description,
+        }
+        for e in draft_qs[:20]
+    ]
+
+    orphan_report = run_orphan_fx_audit(ledger_id=period.ledger_id, as_of=period.end)
+    orphan_critical = int(orphan_report["critical_errors_count"])
+    orphan_warnings = int(orphan_report["review_warnings_count"])
+
+    provenance_report = build_carrying_provenance_report(
+        apps_registry,
+        period_id=period.id,
+        exceptions_only=True,
+        limit=25,
+    )
+    provenance_exc_count = int(provenance_report["exceptions_count"])
+
+    PeriodModel = apps_registry.get_model("accounting", "Period")
+    FxRevaluationRun = apps_registry.get_model("accounting", "FxRevaluationRun")
+    LineModel = apps_registry.get_model("accounting", "Line")
+
+    prior_open_qs = PeriodModel.objects.filter(
+        ledger_id=period.ledger_id,
+        start__lt=period.start,
+        closed_at__isnull=True,
+    ).order_by("start")
+    prior_open_count = prior_open_qs.count()
+    prior_open_sample = [
+        {"id": p.id, "start": p.start.isoformat(), "end": p.end.isoformat()}
+        for p in prior_open_qs[:10]
+    ]
+
+    draft_reval_qs = FxRevaluationRun.objects.filter(
+        ledger_id=period.ledger_id,
+        period_id=period.id,
+        status="draft",
+    ).order_by("id")
+    draft_reval_count = draft_reval_qs.count()
+    draft_reval_sample = [
+        {
+            "id": r.id,
+            "number": f"FXR-{r.id:06d}",
+            "as_of_date": r.as_of_date.isoformat(),
+            "net_unrealized_delta": str(r.net_unrealized_delta),
+        }
+        for r in draft_reval_qs[:10]
+    ]
+
+    has_foreign_lines = LineModel.objects.filter(
+        entry__ledger_id=period.ledger_id,
+        entry__period_id=period.id,
+        entry__posted_at__isnull=False,
+        transaction_amount__isnull=False,
+    ).exists()
+    has_posted_reval = FxRevaluationRun.objects.filter(
+        ledger_id=period.ledger_id,
+        period_id=period.id,
+        status__in=["posted", "reversed"],
+    ).exists()
+    missing_reval_count = 1 if (has_foreign_lines and not has_posted_reval) else 0
+
+    checks = [
+        {
+            "key": "prior_open_periods",
+            "severity": "blocking",
+            "status": "FAIL" if prior_open_count > 0 else "PASS",
+            "count": prior_open_count,
+            "target_section": "periods",
+        },
+        {
+            "key": "pending_postings",
+            "severity": "blocking",
+            "status": "FAIL" if pending_count > 0 else "PASS",
+            "count": pending_count,
+            "target_section": "postings",
+        },
+        {
+            "key": "draft_entries",
+            "severity": "blocking",
+            "status": "FAIL" if draft_count > 0 else "PASS",
+            "count": draft_count,
+            "target_section": "journals",
+        },
+        {
+            "key": "unposted_fx_revaluation",
+            "severity": "blocking",
+            "status": "FAIL" if draft_reval_count > 0 else "PASS",
+            "count": draft_reval_count,
+            "target_section": "revaluation",
+        },
+        {
+            "key": "orphan_fx",
+            "severity": "blocking" if orphan_critical > 0 else "warning",
+            "status": "FAIL" if orphan_critical > 0 else ("WARN" if orphan_warnings > 0 else "PASS"),
+            "count": orphan_critical + orphan_warnings,
+            "critical_count": orphan_critical,
+            "warning_count": orphan_warnings,
+            "target_section": "revaluation",
+        },
+        {
+            "key": "missing_fx_revaluation",
+            "severity": "warning",
+            "status": "WARN" if missing_reval_count > 0 else "PASS",
+            "count": missing_reval_count,
+            "target_section": "revaluation",
+        },
+        {
+            "key": "provenance_exceptions",
+            "severity": "warning",
+            "status": "WARN" if provenance_exc_count > 0 else "PASS",
+            "count": provenance_exc_count,
+            "target_section": "prepayments",
+        },
+    ]
+
+    blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
+    warnings_count = orphan_warnings + missing_reval_count + provenance_exc_count
+
+    if blockers_count > 0:
+        overall_status = "BLOCKED"
+    elif warnings_count > 0:
+        overall_status = "WARNINGS"
+    else:
+        overall_status = "READY"
+
+    return {
+        "period": {
+            "id": period.id,
+            "start": period.start.isoformat(),
+            "end": period.end.isoformat(),
+            "closed_at": period.closed_at.isoformat() if period.closed_at else None,
+        },
+        "ledger_activated": bool(period.ledger.activated_at),
+        "status": overall_status,
+        "can_close": bool(period.ledger.activated_at) and blockers_count == 0 and period.closed_at is None,
+        "blockers_count": blockers_count,
+        "warnings_count": warnings_count,
+        "checks": checks,
+        "details": {
+            "prior_open_periods": prior_open_sample,
+            "unposted_fx_revaluation": draft_reval_sample,
+            "pending_postings": pending_sample,
+            "draft_entries": draft_sample,
+            "orphan_fx": {
+                "status": orphan_report["status"],
+                "critical_errors_count": orphan_critical,
+                "review_warnings_count": orphan_warnings,
+                "account_orphans": orphan_report["account_orphans"][:20],
+                "document_orphans": orphan_report["document_orphans"][:20],
+                "unbalanced_entries": orphan_report["unbalanced_entries"][:20],
+                "review_warnings": orphan_report["review_warnings"][:20],
+            },
+            "provenance_exceptions": provenance_report["exceptions"][:20],
+        },
+    }

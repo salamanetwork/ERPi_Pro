@@ -3561,3 +3561,238 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         self.assertIn("Adjustment Entry,Posting Date,Prepayment", links_text)
         self.assertIn(f"VP-{prep.pk:06d}", links_text)
 
+    def test_period_close_readiness_endpoint_reports_ready_blocked_and_warnings(self):
+        from datetime import date
+        from decimal import Decimal
+        from accounting.models import Account, Entry, Ledger, Line, Period
+
+        from django.utils import timezone
+        ledger = Ledger.objects.first()
+        p_test = Period.objects.create(
+            ledger=ledger,
+            start=date(2027, 1, 1),
+            end=date(2027, 1, 31),
+        )
+        Period.objects.filter(ledger=ledger, start__lt=p_test.start, closed_at__isnull=True).update(closed_at=timezone.now())
+
+        # 1. Clean open period -> READY
+        res_ready = self.client.get(f"/api/accounting/periods/{p_test.pk}/readiness")
+        self.assertEqual(res_ready.status_code, 200)
+        body_ready = res_ready.json()
+        self.assertEqual(body_ready["status"], "READY")
+        self.assertTrue(body_ready["can_close"])
+        self.assertEqual(body_ready["blockers_count"], 0)
+        self.assertEqual(body_ready["warnings_count"], 0)
+        self.assertEqual(len(body_ready["checks"]), 7)
+
+        # 2. Unposted draft entry inside period -> BLOCKED
+        draft_entry = Entry.objects.create(
+            ledger=ledger,
+            period=p_test,
+            date=date(2027, 1, 15),
+            description="Unposted January accrual draft",
+            kind="manual",
+            created_by="tester",
+            posted_at=None,
+        )
+        res_blocked_draft = self.client.get(f"/api/accounting/periods/{p_test.pk}/readiness")
+        self.assertEqual(res_blocked_draft.status_code, 200)
+        body_draft = res_blocked_draft.json()
+        self.assertEqual(body_draft["status"], "BLOCKED")
+        self.assertFalse(body_draft["can_close"])
+        self.assertEqual(body_draft["blockers_count"], 1)
+        draft_chk = next(c for c in body_draft["checks"] if c["key"] == "draft_entries")
+        self.assertEqual(draft_chk["status"], "FAIL")
+        self.assertEqual(draft_chk["count"], 1)
+        self.assertEqual(body_draft["details"]["draft_entries"][0]["id"], draft_entry.pk)
+
+        # Remove draft entry and verify return to READY
+        draft_entry.delete()
+        res_clean_again = self.client.get(f"/api/accounting/periods/{p_test.pk}/readiness")
+        self.assertEqual(res_clean_again.json()["status"], "READY")
+
+        # 3. Unbalanced posted entry up to period.end -> BLOCKED via orphan_fx critical check
+        acct = Account.objects.filter(ledger=ledger, detail=True, active=True).first()
+        bad_entry = Entry.objects.create(
+            ledger=ledger,
+            period=p_test,
+            date=date(2027, 1, 20),
+            description="Imbalanced FX test entry",
+            kind="manual",
+            created_by="tester",
+        )
+        Line.objects.create(
+            entry=bad_entry,
+            account=acct,
+            amount=Decimal("25.00"),
+            transaction_amount=Decimal("25.00"),
+        )
+        res_blocked_fx = self.client.get(f"/api/accounting/periods/{p_test.pk}/readiness")
+        self.assertEqual(res_blocked_fx.status_code, 200)
+        body_fx = res_blocked_fx.json()
+        self.assertEqual(body_fx["status"], "BLOCKED")
+        self.assertFalse(body_fx["can_close"])
+        fx_chk = next(c for c in body_fx["checks"] if c["key"] == "orphan_fx")
+        self.assertEqual(fx_chk["status"], "FAIL")
+        self.assertGreaterEqual(fx_chk["critical_count"], 1)
+        bad_entry.lines.all().delete()
+        bad_entry.delete()
+
+
+    def test_period_close_audit_trail_and_governance_enforcement(self):
+        from datetime import date
+        from accounting.models import Period, PeriodCloseAuditLog, Entry, Ledger
+
+        from django.utils import timezone
+        ledger = Ledger.objects.first()
+        p_gov = Period.objects.create(
+            ledger=ledger,
+            start=date(2032, 1, 1),
+            end=date(2032, 1, 31),
+        )
+        Period.objects.filter(ledger=ledger, start__lt=p_gov.start, closed_at__isnull=True).update(closed_at=timezone.now())
+
+        # 1. Blocking draft entry prevents close with 409 finance_period_blocked
+        from django.contrib.auth import get_user_model
+        actor = get_user_model().objects.first()
+        draft = Entry.objects.create(
+            ledger=ledger,
+            period=p_gov,
+            date=date(2032, 1, 15),
+            kind="manual",
+            description="Draft blocking governance close",
+            posted_at=None,
+            created_by=actor,
+        )
+        res_blocked = self.client.post(
+            f"/api/accounting/periods/{p_gov.pk}/close",
+            data="{}",
+            content_type="application/json",
+        )
+        self.assertEqual(res_blocked.status_code, 409)
+        self.assertIn("finance_period_blocked", str(res_blocked.json()))
+        draft.delete()
+
+        # 2. Clean period closes and records an immutable readiness snapshot
+        res_close = self.client.post(
+            f"/api/accounting/periods/{p_gov.pk}/close",
+            data='{"reason": "Month-end verified"}',
+            content_type="application/json",
+        )
+        self.assertEqual(res_close.status_code, 200)
+        p_gov.refresh_from_db()
+        self.assertIsNotNone(p_gov.closed_at)
+
+        close_log = PeriodCloseAuditLog.objects.filter(period=p_gov, action="closed").first()
+        self.assertIsNotNone(close_log)
+        self.assertEqual(close_log.readiness_status, "READY")
+        self.assertEqual(close_log.reason, "Month-end verified")
+        self.assertEqual(close_log.readiness_snapshot.get("status"), "READY")
+
+        # 3. Reopening without a valid reason fails with 400
+        res_reopen_bad = self.client.post(
+            f"/api/accounting/periods/{p_gov.pk}/reopen",
+            data='{"reason": "no"}',
+            content_type="application/json",
+        )
+        self.assertEqual(res_reopen_bad.status_code, 400)
+        self.assertIn("finance_reopen_reason_required", str(res_reopen_bad.json()))
+
+        # 4. Reopening with a valid reason succeeds and appends to audit log
+        res_reopen_ok = self.client.post(
+            f"/api/accounting/periods/{p_gov.pk}/reopen",
+            data='{"reason": "Late supplier invoice adjustment"}',
+            content_type="application/json",
+        )
+        self.assertEqual(res_reopen_ok.status_code, 200)
+        p_gov.refresh_from_db()
+        self.assertIsNone(p_gov.closed_at)
+
+        # 5. Audit log JSON and CSV endpoints return full chronological trail
+        res_logs = self.client.get(f"/api/accounting/periods/{p_gov.pk}/audit-log")
+        self.assertEqual(res_logs.status_code, 200)
+        logs = res_logs.json().get("logs", [])
+        self.assertEqual(len(logs), 2)
+        self.assertEqual(logs[0]["action"], "reopened")
+        self.assertEqual(logs[0]["reason"], "Late supplier invoice adjustment")
+        self.assertEqual(logs[1]["action"], "closed")
+
+        res_csv = self.client.get(f"/api/accounting/periods/{p_gov.pk}/audit-log?export=csv")
+        self.assertEqual(res_csv.status_code, 200)
+        self.assertIn("text/csv", res_csv["Content-Type"])
+        csv_body = res_csv.content.decode("utf-8-sig")
+        self.assertIn("Late supplier invoice adjustment", csv_body)
+        self.assertIn("Month-end verified", csv_body)
+
+
+    def test_sequential_period_lock_and_fx_revaluation_guardrails(self):
+        from datetime import date
+        from django.utils import timezone
+        from accounting.models import Period, FxRevaluationRun, Ledger
+
+        ledger = Ledger.objects.first()
+        p_jan = Period.objects.create(
+            ledger=ledger,
+            start=date(2033, 1, 1),
+            end=date(2033, 1, 31),
+        )
+        p_feb = Period.objects.create(
+            ledger=ledger,
+            start=date(2033, 2, 1),
+            end=date(2033, 2, 28),
+        )
+
+        # 1. Closing February while January is still open fails with 409 finance_prior_period_open
+        res_feb_early = self.client.post(
+            f"/api/accounting/periods/{p_feb.pk}/close",
+            data="{}",
+            content_type="application/json",
+        )
+        self.assertEqual(res_feb_early.status_code, 409)
+        self.assertIn("finance_prior_period_open", str(res_feb_early.json()))
+
+        # 2. Readiness report for February flags prior_open_periods as FAIL and includes p_jan
+        rep_feb = self.client.get(f"/api/accounting/periods/{p_feb.pk}/readiness").json()
+        prior_check = next(c for c in rep_feb["checks"] if c["key"] == "prior_open_periods")
+        self.assertEqual(prior_check["status"], "FAIL")
+        self.assertGreaterEqual(prior_check["count"], 1)
+        prior_ids = [item["id"] for item in rep_feb["details"]["prior_open_periods"]]
+        self.assertIn(p_jan.pk, prior_ids)
+
+        # 3. Close earlier baseline periods so January is the earliest open period, then test draft FX revaluation blocker
+        Period.objects.filter(ledger=ledger, start__lt=p_jan.start, closed_at__isnull=True).update(closed_at=timezone.now())
+        draft_fxr = FxRevaluationRun.objects.create(
+            ledger=ledger,
+            period=p_jan,
+            as_of_date=date(2033, 1, 31),
+            status="draft",
+            created_by="admin",
+        )
+        rep_jan_blocked = self.client.get(f"/api/accounting/periods/{p_jan.pk}/readiness").json()
+        fxr_check = next(c for c in rep_jan_blocked["checks"] if c["key"] == "unposted_fx_revaluation")
+        self.assertEqual(fxr_check["status"], "FAIL")
+        self.assertEqual(fxr_check["count"], 1)
+
+        res_jan_blocked = self.client.post(
+            f"/api/accounting/periods/{p_jan.pk}/close",
+            data="{}",
+            content_type="application/json",
+        )
+        self.assertEqual(res_jan_blocked.status_code, 409)
+        self.assertIn("finance_period_blocked", str(res_jan_blocked.json()))
+
+        # 4. Once draft FX revaluation run is removed, January then February close sequentially
+        draft_fxr.delete()
+        res_jan_ok = self.client.post(
+            f"/api/accounting/periods/{p_jan.pk}/close",
+            data='{"reason": "Jan sequential close"}',
+            content_type="application/json",
+        )
+        self.assertEqual(res_jan_ok.status_code, 200)
+
+        res_feb_ok = self.client.post(
+            f"/api/accounting/periods/{p_feb.pk}/close",
+            data='{"reason": "Feb sequential close"}',
+            content_type="application/json",
+        )
+        self.assertEqual(res_feb_ok.status_code, 200)
