@@ -17,5 +17,6 @@
   - Updated Section 3.1 to reflect `SALES-PREPAY` and `IFRIC 22` balanced revenue measurement (`3,670.00 AED`), backed by `test_fx_ias21_complete_guide_prepayment_lifecycle_consistency` in `erp-backbone/modules/accounting/tests.py`.
 
 ## Full Verification Suite Results (2026-12-06)
-1. **Django System Check:** `manage.py check` -> **0 issues (0 silenced)**.
+1. **Django System & Contract Audit:** `manage.py check` (**0 issues**) + `manage.py audit_modules` (**32/32 module contracts passed**).
 2. **Full Auto-Discovery Test Suite:** `manage.py test --noinput` -> **94/94 tests passed (`OK`)** across all discovered modules.
+3. **Frontend i18n & Production Build:** `npm run check:i18n` (**2,233 paired keys across 14 locales**, `77` help topics, `259` field explanations) + `vue-tsc --noEmit` + `vite build` (**896 modules transformed**, built cleanly in `29.71s`).

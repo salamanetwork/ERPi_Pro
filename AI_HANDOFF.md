@@ -22,7 +22,7 @@
 - **Django System Check:** `manage.py check` -> `0 issues (0 silenced)`
 - **Module Contracts:** `manage.py audit_modules` -> `32/32 contracts passed`
 - **Full Auto-Discovery Test Suite:** `manage.py test --noinput` -> `94/94 tests passed (OK)` (all auto-discovered module suites; cross-module explicit suite: `295/295` at `v2.20.18`)
-- **Frontend i18n & Build:** `npm run check:i18n` (`2,233` paired keys across `14` locales) + `vue-tsc --noEmit` + `vite build` -> Clean
+- **Frontend i18n & Build:** `npm run check:i18n` (`2,233` paired keys across `14` locales, `77` help topics, `259` field explanations) + `vue-tsc --noEmit` + `vite build` (`896` modules transformed, built in `29.71s`) -> Clean
 
 ## 4. Recent Release Timeline (LIFO)
 - **`v2.20.19` (2026-12-06, `a97e2e3`):** IFRIC 22 multi-rate prepayment FX isolation, `period_governance_summary` filter/KPI scope parity, `FX_IAS21_COMPLETE_GUIDE.md` Section 3.1 alignment, and `94/94` full auto-discovery test pass.
