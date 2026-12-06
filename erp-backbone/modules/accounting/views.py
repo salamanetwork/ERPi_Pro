@@ -1,3 +1,6 @@
+from django.http import HttpResponse
+import csv
+import io
 from .models import PeriodCloseAuditLog
 import re
 from collections import defaultdict
@@ -1932,3 +1935,321 @@ def comparative_statement_report(request):
         return payload
 
     raise Problem("invalid_statement_type")
+
+
+@endpoint("GET", module=MODULE)
+def cash_flow_report(request):
+    from accounting.cash_flow import build_cash_flow_statement
+    require_finance(request.user)
+    ledger = Ledger.objects.get(pk=1)
+    allowed_sites = scopes(request.user, "accounting.view")
+    site_filter = _parse_optional_id(request.GET.get("site_id"))
+    if site_filter is not None and None not in allowed_sites and site_filter not in allowed_sites:
+        raise Problem("forbidden", 403)
+    center_filter = _parse_optional_id(request.GET.get("cost_center_id"))
+    start = day_field(request.GET, "start")
+    end = day_field(request.GET, "end")
+    if end < start:
+        raise Problem("invalid_report_range")
+    compare_start = day_field(request.GET, "compare_start") if request.GET.get("compare_start") else None
+    compare_end = day_field(request.GET, "compare_end") if request.GET.get("compare_end") else None
+    if (compare_start and not compare_end) or (compare_end and not compare_start):
+        raise Problem("invalid_report_range")
+    if compare_start and compare_end and compare_end < compare_start:
+        raise Problem("invalid_report_range")
+
+    payload = build_cash_flow_statement(
+        ledger,
+        start=start,
+        end=end,
+        compare_start=compare_start,
+        compare_end=compare_end,
+        allowed_sites=allowed_sites,
+        site_filter=site_filter,
+        cost_center_id=center_filter,
+    )
+    if (request.GET.get("format") or "").strip().lower() == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "Section", "Code", "Line Item",
+            f"Current ({payload['current']['start']}..{payload['current']['end']})",
+            f"Comparative ({payload['comparative']['start']}..{payload['comparative']['end']})",
+        ])
+        for sec in ("operating", "investing", "financing"):
+            comp_map = {x["code"]: x["amount"] for x in payload["comparative"][sec]["items"]}
+            for item in payload["current"][sec]["items"]:
+                writer.writerow([sec.upper(), item["code"], item["label"], item["amount"], comp_map.get(item["code"], "0.00")])
+            writer.writerow([sec.upper(), f"{sec.upper()}_TOTAL", f"Net cash from {sec} activities", payload["current"][sec]["total"], payload["comparative"][sec]["total"]])
+        for k in ("net_cash_change", "opening_cash", "closing_cash"):
+            writer.writerow(["SUMMARY", k.upper(), k.replace("_", " ").title(), payload["current"]["summary"][k], payload["comparative"]["summary"][k]])
+        csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        resp = HttpResponse(csv_bytes, content_type="text/csv; charset=utf-8")
+        resp["Content-Disposition"] = f'attachment; filename="cash_flow_ias7_{start.isoformat()}_{end.isoformat()}.csv"'
+        return resp
+    return payload
+
+
+@endpoint("GET", module=MODULE)
+def vat_return_report(request):
+    from accounting.vat_return import build_vat_return_report
+    require_finance(request.user)
+    ledger = Ledger.objects.get(pk=1)
+    allowed_sites = scopes(request.user, "accounting.view")
+    site_filter = _parse_optional_id(request.GET.get("site_id"))
+    if site_filter is not None and None not in allowed_sites and site_filter not in allowed_sites:
+        raise Problem("forbidden", 403)
+    start = day_field(request.GET, "start")
+    end = day_field(request.GET, "end")
+    if end < start:
+        raise Problem("invalid_report_range")
+    payload = build_vat_return_report(
+        ledger,
+        start=start,
+        end=end,
+        allowed_sites=allowed_sites,
+        site_filter=site_filter,
+    )
+    if (request.GET.get("format") or "").strip().lower() == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["Box", "Description", "Base Amount", "VAT Amount"])
+        for b in payload["boxes"]:
+            writer.writerow([b["box"], b["label"], b["base_amount"], b["vat_amount"]])
+        writer.writerow([])
+        writer.writerow(["Entry Number", "Date", "Account Code", "Account Name", "Bucket", "Site", "Description", "VAT Amount"])
+        for ln in payload["audit_lines"]:
+            writer.writerow([
+                ln["entry_number"], ln["date"], ln["account_code"], ln["account_name"],
+                ln["bucket"], ln["site_name"] or "", ln["description"], ln["tax_amount"],
+            ])
+        csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        resp = HttpResponse(csv_bytes, content_type="text/csv; charset=utf-8")
+        resp["Content-Disposition"] = f'attachment; filename="vat_return_{start.isoformat()}_{end.isoformat()}.csv"'
+        return resp
+    return payload
+
+
+@endpoint("GET", "POST", module=MODULE)
+def vat_filings(request):
+    from accounting.models import TaxReturnFiling
+    from accounting.vat_return import build_vat_return_report
+    require_finance(request.user)
+    ledger = Ledger.objects.get(pk=1)
+    if request.method == "GET":
+        rows = TaxReturnFiling.objects.filter(ledger=ledger).select_related("site", "period")
+        return {
+            "items": [
+                {
+                    "id": f.id,
+                    "period_id": f.period_id,
+                    "site_id": f.site_id,
+                    "site_name": f.site.name if f.site_id else None,
+                    "date_from": f.date_from.isoformat(),
+                    "date_to": f.date_to.isoformat(),
+                    "tax_authority": f.tax_authority,
+                    "filing_reference": f.filing_reference,
+                    "status": f.status,
+                    "output_vat": str(f.output_vat),
+                    "input_vat": str(f.input_vat),
+                    "reverse_charge_vat": str(f.reverse_charge_vat),
+                    "net_vat_payable": str(f.net_vat_payable),
+                    "notes": f.notes,
+                    "created_by": f.created_by,
+                    "filed_by": f.filed_by,
+                    "filed_at": f.filed_at.isoformat() if f.filed_at else None,
+                }
+                for f in rows[:100]
+            ]
+        }
+
+    data = body(request)
+    start = day_field(data, "date_from")
+    end = day_field(data, "date_to")
+    if end < start:
+        raise Problem("invalid_report_range")
+    site_id = _parse_optional_id(str(data.get("site_id")) if data.get("site_id") is not None else None)
+    period_id = _parse_optional_id(str(data.get("period_id")) if data.get("period_id") is not None else None)
+    tax_authority = str(data.get("tax_authority") or "FTA").strip()[:80]
+    filing_reference = str(data.get("filing_reference") or "").strip()[:100]
+    notes = str(data.get("notes") or "").strip()[:1000]
+    mark_filed = bool(data.get("mark_filed", False))
+
+    if mark_filed and TaxReturnFiling.objects.filter(
+        ledger=ledger, date_from=start, date_to=end, site_id=site_id, status=TaxReturnFiling.STATUS_FILED
+    ).exists():
+        raise Problem("vat_return_already_filed", 409)
+
+    report_data = build_vat_return_report(ledger, start=start, end=end, site_filter=site_id)
+    summ = report_data["summary"]
+    filing = TaxReturnFiling.objects.create(
+        ledger=ledger,
+        period_id=period_id,
+        site_id=site_id,
+        date_from=start,
+        date_to=end,
+        tax_authority=tax_authority,
+        filing_reference=filing_reference or f"VAT-{start.strftime('%Y%m')}-{end.strftime('%Y%m')}",
+        status=TaxReturnFiling.STATUS_FILED if mark_filed else TaxReturnFiling.STATUS_DRAFT,
+        output_vat=Decimal(summ["output_vat"]),
+        input_vat=Decimal(summ["input_vat"]),
+        reverse_charge_vat=Decimal(summ["reverse_charge_vat"]),
+        net_vat_payable=Decimal(summ["net_vat_payable"]),
+        summary_snapshot=report_data,
+        notes=notes,
+        created_by=request.user.username,
+        filed_by=request.user.username if mark_filed else "",
+        filed_at=timezone.now() if mark_filed else None,
+    )
+    audit(request.user, "accounting.vat_filing.create", f"{filing.filing_reference} ({filing.status})")
+    return {
+        "id": filing.id,
+        "filing_reference": filing.filing_reference,
+        "status": filing.status,
+        "net_vat_payable": str(filing.net_vat_payable),
+    }, 201
+
+
+@endpoint("POST", module=MODULE)
+def vat_filing_submit(request, pk):
+    from accounting.models import TaxReturnFiling
+    require_finance(request.user)
+    ledger = Ledger.objects.get(pk=1)
+    filing = TaxReturnFiling.objects.filter(ledger=ledger, pk=pk).first()
+    if not filing:
+        raise Problem("not_found", 404)
+    if filing.status == TaxReturnFiling.STATUS_FILED:
+        raise Problem("vat_return_already_filed", 409)
+    data = body(request)
+    if data.get("filing_reference"):
+        filing.filing_reference = str(data["filing_reference"]).strip()[:100]
+    filing.status = TaxReturnFiling.STATUS_FILED
+    filing.filed_by = request.user.username
+    filing.filed_at = timezone.now()
+    filing.save(update_fields=["filing_reference", "status", "filed_by", "filed_at"])
+    audit(request.user, "accounting.vat_filing.submit", filing.filing_reference)
+    return {
+        "id": filing.id,
+        "filing_reference": filing.filing_reference,
+        "status": filing.status,
+        "filed_at": filing.filed_at.isoformat(),
+    }
+
+
+@endpoint("GET", "POST", module=MODULE)
+def intercompany_rules(request):
+    from accounting.models import IntercompanyEliminationRule
+    require_finance(request.user)
+    ledger = Ledger.objects.get(pk=1)
+    if request.method == "GET":
+        rules = IntercompanyEliminationRule.objects.filter(ledger=ledger).select_related("source_account", "reciprocal_account")
+        return {
+            "items": [
+                {
+                    "id": r.id,
+                    "code": r.code,
+                    "name": r.name,
+                    "elimination_kind": r.elimination_kind,
+                    "source_account_id": r.source_account_id,
+                    "source_account_code": r.source_account.code,
+                    "source_account_name": r.source_account.name,
+                    "reciprocal_account_id": r.reciprocal_account_id,
+                    "reciprocal_account_code": r.reciprocal_account.code,
+                    "reciprocal_account_name": r.reciprocal_account.name,
+                    "active": r.active,
+                    "notes": r.notes,
+                }
+                for r in rules
+            ]
+        }
+
+    data = body(request)
+    code = str(data.get("code") or "").strip().upper()[:48]
+    name = str(data.get("name") or "").strip()[:160]
+    if not code or not name:
+        raise Problem("missing_required_fields")
+    if IntercompanyEliminationRule.objects.filter(ledger=ledger, code=code).exists():
+        raise Problem("duplicate_intercompany_rule_code", 409)
+    elim_kind = str(data.get("elimination_kind") or "balance_sheet").strip()
+    if elim_kind not in ("balance_sheet", "income_statement"):
+        raise Problem("invalid_elimination_kind")
+    src_id = _parse_optional_id(str(data.get("source_account_id")) if data.get("source_account_id") is not None else None)
+    rec_id = _parse_optional_id(str(data.get("reciprocal_account_id")) if data.get("reciprocal_account_id") is not None else None)
+    if not src_id or not rec_id or src_id == rec_id:
+        raise Problem("invalid_intercompany_accounts")
+    src_acc = Account.objects.filter(ledger=ledger, pk=src_id, detail=True).first()
+    rec_acc = Account.objects.filter(ledger=ledger, pk=rec_id, detail=True).first()
+    if not src_acc or not rec_acc:
+        raise Problem("invalid_account")
+
+    rule = IntercompanyEliminationRule.objects.create(
+        ledger=ledger,
+        code=code,
+        name=name,
+        elimination_kind=elim_kind,
+        source_account=src_acc,
+        reciprocal_account=rec_acc,
+        active=bool(data.get("active", True)),
+        notes=str(data.get("notes") or "").strip()[:300],
+        created_by=request.user.username,
+    )
+    audit(request.user, "accounting.intercompany_rule.create", f"{rule.code} / {rule.name}")
+    return {"id": rule.id, "code": rule.code, "name": rule.name}, 201
+
+
+@endpoint("DELETE", module=MODULE)
+def intercompany_rule_detail(request, pk):
+    from accounting.models import IntercompanyEliminationRule
+    require_finance(request.user)
+    ledger = Ledger.objects.get(pk=1)
+    rule = IntercompanyEliminationRule.objects.filter(ledger=ledger, pk=pk).first()
+    if not rule:
+        raise Problem("not_found", 404)
+    code = rule.code
+    rule.delete()
+    audit(request.user, "accounting.intercompany_rule.delete", code)
+    return {"deleted": True}
+
+
+@endpoint("GET", module=MODULE)
+def consolidated_statements_report(request):
+    from accounting.consolidation import build_consolidated_statements
+    require_finance(request.user)
+    ledger = Ledger.objects.get(pk=1)
+    allowed_sites = scopes(request.user, "accounting.view")
+    statement = (request.GET.get("statement") or "income_statement").strip().lower()
+    if statement not in ("income_statement", "balance_sheet"):
+        raise Problem("invalid_statement_type")
+    end = day_field(request.GET, "end") if request.GET.get("end") else day_field(request.GET, "as_of")
+    start = day_field(request.GET, "start") if request.GET.get("start") else None
+    if start and end < start:
+        raise Problem("invalid_report_range")
+
+    raw_sites = (request.GET.get("site_ids") or "").strip()
+    site_ids = [int(x) for x in raw_sites.split(",") if x.strip().isdigit()] if raw_sites else None
+
+    payload = build_consolidated_statements(
+        ledger,
+        statement=statement,
+        start=start,
+        end=end,
+        site_ids=site_ids,
+        allowed_sites=allowed_sites,
+    )
+    if (request.GET.get("format") or "").strip().lower() == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        entity_headers = [e["name"] for e in payload["entities"]]
+        writer.writerow(["Section", "Account Code", "Account Name", *entity_headers, "Combined", "Eliminations", "Consolidated"])
+        for sec_key, rows in payload["sections"].items():
+            for r in rows:
+                writer.writerow([
+                    sec_key.upper(), r["code"], r["name"],
+                    *[r["by_site"].get(str(e["id"]), "0.00") for e in payload["entities"]],
+                    r["combined"], r["eliminations"], r["consolidated"],
+                ])
+        csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        resp = HttpResponse(csv_bytes, content_type="text/csv; charset=utf-8")
+        resp["Content-Disposition"] = f'attachment; filename="consolidated_{statement}_{end.isoformat()}.csv"'
+        return resp
+    return payload

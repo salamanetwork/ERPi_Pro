@@ -211,6 +211,15 @@ const amortForm = ref<{
 })
 const amortRunPeriodId = ref<number | ''>('')
 const comparativeReport = ref<ComparativeStatementReport | null>(null)
+const cashFlowReport = ref<any>(null)
+const vatReturnReport = ref<any>(null)
+const vatFilings = ref<any[]>([])
+const vatFilingRef = ref('')
+const vatFilingNotes = ref('')
+const consolidatedReport = ref<any>(null)
+const consolidatedStatementKind = ref<'income_statement' | 'balance_sheet'>('income_statement')
+const intercompanyRules = ref<any[]>([])
+const newIcRule = ref({ code: '', name: '', elimination_kind: 'income_statement', source_account_id: '', reciprocal_account_id: '' })
 const priorDateFrom = ref('')
 const priorDateTo = ref('')
 const budgetVersionId = ref<number | ''>('')
@@ -999,6 +1008,58 @@ async function downloadComparativeCsv() {
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
+async function downloadV224Csv(endpoint: string, filename: string, extraParams: Record<string, string> = {}) {
+  const q = new URLSearchParams({ start: dateFrom.value, end: dateTo.value, format: 'csv', ...extraParams })
+  if (reportSiteId.value !== '') q.set('site_id', String(reportSiteId.value))
+  const response = await fetch(endpoint + '?' + q.toString())
+  if (!response.ok) throw new Error('Export failed.')
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+async function submitVatFiling(markFiled: boolean) {
+  await run(async () => {
+    await api('/accounting/vat-filings', 'POST', {
+      date_from: dateFrom.value,
+      date_to: dateTo.value,
+      site_id: reportSiteId.value !== '' ? Number(reportSiteId.value) : null,
+      reference: vatFilingRef.value,
+      notes: vatFilingNotes.value,
+      mark_filed: markFiled,
+    })
+    vatFilingRef.value = ''
+    vatFilingNotes.value = ''
+    loadReport()
+  })
+}
+async function finalizeVatFiling(filingId: number) {
+  await run(async () => {
+    await api(`/accounting/vat-filings/${filingId}/submit`, 'POST', {})
+    loadReport()
+  })
+}
+async function createIntercompanyRule() {
+  await run(async () => {
+    await api('/accounting/intercompany-rules', 'POST', {
+      code: newIcRule.value.code,
+      name: newIcRule.value.name,
+      elimination_kind: newIcRule.value.elimination_kind,
+      source_account_id: Number(newIcRule.value.source_account_id),
+      reciprocal_account_id: Number(newIcRule.value.reciprocal_account_id),
+    })
+    newIcRule.value = { code: '', name: '', elimination_kind: 'income_statement', source_account_id: '', reciprocal_account_id: '' }
+    loadReport()
+  })
+}
+async function deleteIntercompanyRule(ruleId: number) {
+  await run(async () => {
+    await api(`/accounting/intercompany-rules/${ruleId}`, 'DELETE')
+    loadReport()
+  })
+}
 function loadReport() {
   void run(async () => {
     if (statement.value === 'asset-register') {
@@ -1047,6 +1108,59 @@ function loadReport() {
       report.value = undefined
       return
     }
+    if (statement.value === 'cash_flow') {
+      const q = new URLSearchParams({ start: dateFrom.value, end: dateTo.value })
+      if (reportSiteId.value !== '') q.set('site_id', String(reportSiteId.value))
+      if (priorDateFrom.value && priorDateTo.value) {
+        q.set('prior_start', priorDateFrom.value)
+        q.set('prior_end', priorDateTo.value)
+      }
+      cashFlowReport.value = await api<any>('/accounting/reports/cash-flow?' + q.toString())
+      report.value = undefined
+      fxExposure.value = undefined
+      assetRegisterReport.value = undefined
+      comparativeReport.value = null
+      vatReturnReport.value = null
+      consolidatedReport.value = null
+      return
+    }
+    if (statement.value === 'vat_return') {
+      const q = new URLSearchParams({ start: dateFrom.value, end: dateTo.value })
+      if (reportSiteId.value !== '') q.set('site_id', String(reportSiteId.value))
+      const [repData, filingsData] = await Promise.all([
+        api<any>('/accounting/reports/vat-return?' + q.toString()),
+        api<{ filings: any[] }>('/accounting/vat-filings'),
+      ])
+      vatReturnReport.value = repData
+      vatFilings.value = filingsData.filings ?? []
+      report.value = undefined
+      fxExposure.value = undefined
+      assetRegisterReport.value = undefined
+      comparativeReport.value = null
+      cashFlowReport.value = null
+      consolidatedReport.value = null
+      return
+    }
+    if (statement.value === 'consolidated_statements') {
+      const q = new URLSearchParams({ statement: consolidatedStatementKind.value, end: dateTo.value })
+      if (consolidatedStatementKind.value === 'income_statement') q.set('start', dateFrom.value)
+      const [consData, rulesData] = await Promise.all([
+        api<any>('/accounting/reports/consolidated-statements?' + q.toString()),
+        api<{ rules: any[] }>('/accounting/intercompany-rules'),
+      ])
+      consolidatedReport.value = consData
+      intercompanyRules.value = rulesData.rules ?? []
+      report.value = undefined
+      fxExposure.value = undefined
+      assetRegisterReport.value = undefined
+      comparativeReport.value = null
+      cashFlowReport.value = null
+      vatReturnReport.value = null
+      return
+    }
+    cashFlowReport.value = null
+    vatReturnReport.value = null
+    consolidatedReport.value = null
     if (statement.value === 'comparative_income_statement' || statement.value === 'comparative_balance_sheet') {
       const ep = statement.value === 'comparative_balance_sheet'
         ? '/accounting/reports/comparative-balance-sheet?'
@@ -1374,8 +1488,8 @@ import DateInput from './DateInput.vue'
 
   <template v-if="tab === 'Reports'">
     <form v-validated-form class="panel record-form" @submit.prevent="loadReport">
-      <div class="field-wrap"><label>{{ t('Report') }}<select data-field="statement" v-model="statement" @change="report = undefined; fxExposure = undefined; assetRegisterReport = undefined; comparativeReport = null; fxCurrencyFilter = ''">
-        <option value="trial">{{ t('Trial Balance') }}</option><option value="ledger">{{ t('General Ledger') }}</option><option value="grni">{{ t('GRNI reconciliation') }}</option><option value="fx_exposure">{{ t('FX exposure') }}</option><option value="prepayment_provenance">{{ t('Prepayment provenance & FX links') }}</option><option value="asset-register">{{ t('Fixed-Asset Register & Roll-Forward') }}</option><option value="comparative_income_statement">{{ t('Comparative Income Statement') }}</option><option value="comparative_balance_sheet">{{ t('Comparative Balance Sheet') }}</option>
+      <div class="field-wrap"><label>{{ t('Report') }}<select data-field="statement" v-model="statement" @change="report = undefined; fxExposure = undefined; assetRegisterReport = undefined; comparativeReport = null; cashFlowReport = null; vatReturnReport = null; consolidatedReport = null; fxCurrencyFilter = ''">
+        <option value="trial">{{ t('Trial Balance') }}</option><option value="ledger">{{ t('General Ledger') }}</option><option value="grni">{{ t('GRNI reconciliation') }}</option><option value="fx_exposure">{{ t('FX exposure') }}</option><option value="prepayment_provenance">{{ t('Prepayment provenance & FX links') }}</option><option value="asset-register">{{ t('Fixed-Asset Register & Roll-Forward') }}</option><option value="comparative_income_statement">{{ t('Comparative Income Statement') }}</option><option value="comparative_balance_sheet">{{ t('Comparative Balance Sheet') }}</option><option value="cash_flow">{{ t('Cash Flow Statement (IAS 7)') }}</option><option value="vat_return">{{ t('VAT Return & Tax Audit Pack') }}</option><option value="consolidated_statements">{{ t('Consolidated Statements (IFRS 10)') }}</option>
       </select></label><FieldHint :label="t('Report')" /></div>
       <template v-if="statement === 'asset-register'">
         <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" required />
@@ -1427,6 +1541,30 @@ import DateInput from './DateInput.vue'
           <span>{{ t('Exceptions only') }}</span>
         </label>
         <button type="button" class="secondary" :disabled="busy" @click="resetProvenanceFilters">{{ t('Reset') }}</button>
+      </template>
+      <template v-else-if="statement === 'cash_flow'">
+        <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" required />
+        <DateInput data-field="dateTo" :label="t('To date')" v-model="dateTo" type="date" required />
+        <div class="field-wrap"><label>{{ t('Site') }}<select v-model="reportSiteId">
+          <option value="">{{ t('All sites') }}</option>
+          <option v-for="s in workspace.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select></label></div>
+      </template>
+      <template v-else-if="statement === 'vat_return'">
+        <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" required />
+        <DateInput data-field="dateTo" :label="t('To date')" v-model="dateTo" type="date" required />
+        <div class="field-wrap"><label>{{ t('Site') }}<select v-model="reportSiteId">
+          <option value="">{{ t('All sites') }}</option>
+          <option v-for="s in workspace.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select></label></div>
+      </template>
+      <template v-else-if="statement === 'consolidated_statements'">
+        <div class="field-wrap"><label>{{ t('Statement') }}<select v-model="consolidatedStatementKind">
+          <option value="income_statement">{{ t('Income Statement') }}</option>
+          <option value="balance_sheet">{{ t('Balance Sheet') }}</option>
+        </select></label></div>
+        <DateInput v-if="consolidatedStatementKind === 'income_statement'" data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" required />
+        <DateInput data-field="dateTo" :label="t('As of / To date')" v-model="dateTo" type="date" required />
       </template>
       <template v-else-if="statement === 'comparative_income_statement' || statement === 'comparative_balance_sheet'">
         <DateInput data-field="dateFrom" :label="t('Current period start')" v-model="dateFrom" type="date" required />
@@ -2714,6 +2852,114 @@ import DateInput from './DateInput.vue'
           </table>
         </div>
       </section>
+    <section v-if="cashFlowReport" class="panel table-panel approval-section">
+      <div class="row-actions" style="justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <div>
+          <h3 style="margin:0;">{{ t('Cash Flow Statement (IAS 7)') }}</h3>
+          <p class="muted" style="margin:2px 0 0;">{{ cashFlowReport.current?.start }} → {{ cashFlowReport.current?.end }}</p>
+        </div>
+        <button type="button" class="secondary" @click="downloadV224Csv('/api/accounting/reports/cash-flow', `cash_flow_${dateFrom}_${dateTo}.csv`)">{{ t('Export CSV') }}</button>
+      </div>
+      <div class="stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:12px;">
+        <div class="panel" style="padding:10px;margin:0;background:var(--subtle);"><div class="muted">{{ t('Operating cash flow') }}</div><strong>{{ cashFlowReport.current?.summary?.operating_cash_flow }}</strong></div>
+        <div class="panel" style="padding:10px;margin:0;background:var(--subtle);"><div class="muted">{{ t('Investing cash flow') }}</div><strong>{{ cashFlowReport.current?.summary?.investing_cash_flow }}</strong></div>
+        <div class="panel" style="padding:10px;margin:0;background:var(--subtle);"><div class="muted">{{ t('Financing cash flow') }}</div><strong>{{ cashFlowReport.current?.summary?.financing_cash_flow }}</strong></div>
+        <div class="panel" style="padding:10px;margin:0;background:var(--subtle);"><div class="muted">{{ t('Net change in cash') }}</div><strong>{{ cashFlowReport.current?.summary?.net_cash_change }}</strong></div>
+        <div class="panel" style="padding:10px;margin:0;background:var(--subtle);"><div class="muted">{{ t('Closing cash') }}</div><strong>{{ cashFlowReport.current?.summary?.closing_cash }}</strong></div>
+        <div class="panel" style="padding:10px;margin:0;background:var(--subtle);"><div class="muted">{{ t('Cash reconciliation') }}</div><strong>{{ cashFlowReport.current?.summary?.is_reconciled ? t('Reconciled') : (t('Variance') + ': ' + cashFlowReport.current?.summary?.reconciliation_variance) }}</strong></div>
+      </div>
+      <table>
+        <thead><tr><th>{{ t('Section') }}</th><th>{{ t('Code') }}</th><th>{{ t('Description') }}</th><th class="num">{{ t('Amount') }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(ln, idx) in (cashFlowReport.current?.operating?.lines ?? [])" :key="'op-'+idx"><td>{{ t('Operating') }}</td><td>{{ ln.code }}</td><td>{{ ln.label }}</td><td class="num">{{ ln.amount }}</td></tr>
+          <tr v-for="(ln, idx) in (cashFlowReport.current?.investing?.lines ?? [])" :key="'inv-'+idx"><td>{{ t('Investing') }}</td><td>{{ ln.code }}</td><td>{{ ln.label }}</td><td class="num">{{ ln.amount }}</td></tr>
+          <tr v-for="(ln, idx) in (cashFlowReport.current?.financing?.lines ?? [])" :key="'fin-'+idx"><td>{{ t('Financing') }}</td><td>{{ ln.code }}</td><td>{{ ln.label }}</td><td class="num">{{ ln.amount }}</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section v-if="vatReturnReport" class="panel table-panel approval-section">
+      <div class="row-actions" style="justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <div>
+          <h3 style="margin:0;">{{ t('VAT Return & Tax Audit Pack') }}</h3>
+          <p class="muted" style="margin:2px 0 0;">{{ vatReturnReport.start }} → {{ vatReturnReport.end }}</p>
+        </div>
+        <button type="button" class="secondary" @click="downloadV224Csv('/api/accounting/reports/vat-return', `vat_return_${dateFrom}_${dateTo}.csv`)">{{ t('Export CSV') }}</button>
+      </div>
+      <div class="stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:12px;">
+        <div class="panel" style="padding:10px;margin:0;background:var(--subtle);"><div class="muted">{{ t('Output VAT') }}</div><strong>{{ vatReturnReport.summary?.output_vat }}</strong></div>
+        <div class="panel" style="padding:10px;margin:0;background:var(--subtle);"><div class="muted">{{ t('Input VAT') }}</div><strong>{{ vatReturnReport.summary?.input_vat }}</strong></div>
+        <div class="panel" style="padding:10px;margin:0;background:var(--subtle);"><div class="muted">{{ t('Net VAT payable') }}</div><strong>{{ vatReturnReport.summary?.net_vat_payable }}</strong></div>
+      </div>
+      <table>
+        <thead><tr><th>{{ t('Box') }}</th><th>{{ t('Description') }}</th><th class="num">{{ t('Taxable base') }}</th><th class="num">{{ t('VAT amount') }}</th></tr></thead>
+        <tbody>
+          <tr v-for="b in (vatReturnReport.boxes ?? [])" :key="b.box"><td>{{ b.box }}</td><td>{{ b.label }}</td><td class="num">{{ b.taxable_base }}</td><td class="num">{{ b.vat_amount }}</td></tr>
+        </tbody>
+      </table>
+      <div class="panel" style="margin-top:14px;background:var(--subtle);">
+        <h4 style="margin:0 0 8px;">{{ t('File VAT Return') }}</h4>
+        <div class="row-actions" style="gap:8px;flex-wrap:wrap;align-items:flex-end;">
+          <div class="field-wrap"><label>{{ t('Filing reference') }}<input v-model="vatFilingRef" type="text" /></label></div>
+          <div class="field-wrap"><label>{{ t('Notes') }}<input v-model="vatFilingNotes" type="text" /></label></div>
+          <button type="button" class="secondary" :disabled="busy" @click="submitVatFiling(false)">{{ t('Save draft filing') }}</button>
+          <button type="button" :disabled="busy" @click="submitVatFiling(true)">{{ t('Mark as filed') }}</button>
+        </div>
+      </div>
+      <table v-if="vatFilings.length" style="margin-top:12px;">
+        <thead><tr><th>{{ t('Period') }}</th><th>{{ t('Status') }}</th><th>{{ t('Reference') }}</th><th class="num">{{ t('Output VAT') }}</th><th class="num">{{ t('Input VAT') }}</th><th class="num">{{ t('Net VAT') }}</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="f in vatFilings" :key="f.id">
+            <td>{{ f.date_from }} → {{ f.date_to }}</td>
+            <td>{{ t(f.status) }}</td>
+            <td>{{ f.reference || '—' }}</td>
+            <td class="num">{{ f.output_vat }}</td>
+            <td class="num">{{ f.input_vat }}</td>
+            <td class="num">{{ f.net_vat_payable }}</td>
+            <td><button v-if="f.status !== 'filed'" type="button" class="secondary" :disabled="busy" @click="finalizeVatFiling(f.id)">{{ t('Mark as filed') }}</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section v-if="consolidatedReport" class="panel table-panel approval-section">
+      <div class="row-actions" style="justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <div>
+          <h3 style="margin:0;">{{ t('Consolidated Statements (IFRS 10)') }}</h3>
+          <p class="muted" style="margin:2px 0 0;">{{ consolidatedReport.is_intercompany_reconciled ? t('Intercompany balances reconciled') : t('Intercompany variance detected') }}</p>
+        </div>
+        <button type="button" class="secondary" @click="downloadV224Csv('/api/accounting/reports/consolidated-statements', `consolidated_${consolidatedStatementKind}_${dateTo}.csv`, { statement: consolidatedStatementKind })">{{ t('Export CSV') }}</button>
+      </div>
+      <template v-for="(rows, secName) in (consolidatedReport.sections ?? {})" :key="String(secName)">
+        <h4 style="margin:12px 0 6px;text-transform:capitalize;">{{ t(String(secName)) }}</h4>
+        <table>
+          <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Account') }}</th><th class="num">{{ t('Combined') }}</th><th class="num">{{ t('Eliminations') }}</th><th class="num">{{ t('Consolidated') }}</th></tr></thead>
+          <tbody>
+            <tr v-for="r in rows" :key="r.code"><td>{{ r.code }}</td><td>{{ r.name }}</td><td class="num">{{ r.combined }}</td><td class="num">{{ r.eliminations }}</td><td class="num"><strong>{{ r.consolidated }}</strong></td></tr>
+          </tbody>
+        </table>
+      </template>
+      <div class="panel" style="margin-top:14px;background:var(--subtle);">
+        <h4 style="margin:0 0 8px;">{{ t('Intercompany Elimination Rules') }}</h4>
+        <div class="row-actions" style="gap:8px;flex-wrap:wrap;align-items:flex-end;">
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="newIcRule.code" type="text" /></label></div>
+          <div class="field-wrap"><label>{{ t('Name') }}<input v-model="newIcRule.name" type="text" /></label></div>
+          <div class="field-wrap"><label>{{ t('Kind') }}<select v-model="newIcRule.elimination_kind"><option value="income_statement">{{ t('Income Statement') }}</option><option value="balance_sheet">{{ t('Balance Sheet') }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('Source account') }}<select v-model="newIcRule.source_account_id"><option v-for="a in (config?.accounts ?? [])" :key="a.id" :value="a.id">{{ a.code }} · {{ a.name }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('Reciprocal account') }}<select v-model="newIcRule.reciprocal_account_id"><option v-for="a in (config?.accounts ?? [])" :key="a.id" :value="a.id">{{ a.code }} · {{ a.name }}</option></select></label></div>
+          <button type="button" :disabled="busy || !newIcRule.code || !newIcRule.source_account_id || !newIcRule.reciprocal_account_id" @click="createIntercompanyRule">{{ t('Add rule') }}</button>
+        </div>
+        <table v-if="intercompanyRules.length" style="margin-top:10px;">
+          <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Kind') }}</th><th>{{ t('Source account') }}</th><th>{{ t('Reciprocal account') }}</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="rl in intercompanyRules" :key="rl.id">
+              <td>{{ rl.code }}</td><td>{{ rl.name }}</td><td>{{ rl.elimination_kind }}</td><td>{{ rl.source_account_code }}</td><td>{{ rl.reciprocal_account_code }}</td>
+              <td><button type="button" class="secondary" :disabled="busy" @click="deleteIntercompanyRule(rl.id)">{{ t('Delete') }}</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
     </template>
   </template>
 </template>
