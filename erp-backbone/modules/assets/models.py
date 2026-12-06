@@ -1,7 +1,15 @@
+from decimal import Decimal
 from django.db import models
 
 
 class Asset(models.Model):
+    DEPRECIATION_NONE = "none"
+    DEPRECIATION_STRAIGHT_LINE = "straight_line"
+    DEPRECIATION_METHODS = [
+        (DEPRECIATION_NONE, "None"),
+        (DEPRECIATION_STRAIGHT_LINE, "Straight-Line"),
+    ]
+
     name = models.CharField(max_length=120)
     tag = models.CharField(max_length=60, unique=True)
     revision = models.PositiveIntegerField(default=1)
@@ -11,6 +19,14 @@ class Asset(models.Model):
     exchange_rate = models.DecimalField(max_digits=18, decimal_places=8, null=True, blank=True)
     base_purchase_cost = models.DecimalField(max_digits=17, decimal_places=2, null=True, blank=True)
     purchase_reference = models.CharField(max_length=120, blank=True)
+    depreciation_method = models.CharField(
+        max_length=24, choices=DEPRECIATION_METHODS, default=DEPRECIATION_NONE
+    )
+    useful_life_months = models.PositiveIntegerField(null=True, blank=True)
+    salvage_value = models.DecimalField(max_digits=17, decimal_places=2, default=Decimal("0.00"))
+    depreciation_start_date = models.DateField(null=True, blank=True)
+    accumulated_depreciation = models.DecimalField(max_digits=17, decimal_places=2, default=Decimal("0.00"))
+    last_depreciated_on = models.DateField(null=True, blank=True)
     site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True)
 
 

@@ -4,7 +4,22 @@ import {computed, ref, watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {allows,api,requestKey,type Workspace} from './api'
 import {message,t} from './i18n'
-type Money={purchased_on:string|null;purchase_cost:string;purchase_currency:string;exchange_rate:string;base_purchase_cost:string;ledger_currency:string;purchase_reference:string}
+type Money={
+  purchased_on:string|null
+  purchase_cost:string
+  purchase_currency:string
+  exchange_rate:string
+  base_purchase_cost:string
+  ledger_currency:string
+  purchase_reference:string
+  depreciation_method:'none'|'straight_line'|string
+  useful_life_months:number|null
+  salvage_value:string
+  depreciation_start_date:string|null
+  accumulated_depreciation:string
+  net_book_value:string
+  last_depreciated_on:string|null
+}
 type History={source_site__name:string|null;destination_site__name:string;transferred_on:string;recorded_at:string;reason:string;actor_id:number}
 type RecordData={id:number;name:string;tag:string;site_id:number|null;revision:number;financial?:Money;transfers:History[]}
 const {workspace}=defineProps<{workspace:Workspace}>()
@@ -57,6 +72,23 @@ import DateInput from './DateInput.vue'
         <div class="field-wrap"><label>{{t('Exchange rate')}}<input placeholder="1.00000000" v-model="row.financial.exchange_rate" inputmode="decimal" :readonly="!canCost"></label><FieldHint :label="t('Exchange rate')" :readonly="!canCost" /></div>
         <div class="field-wrap"><label>{{t('Base purchase cost')}}{{row.financial.ledger_currency ? ` (${row.financial.ledger_currency})` : ''}}<input :value="row.financial.base_purchase_cost" readonly></label><FieldHint :label="t('Base purchase cost')" readonly /></div>
         <div class="field-wrap"><label>{{t('Purchase reference')}}<input :placeholder="t('Enter {field}').replace('{field}', t('Purchase reference'))" v-model="row.financial.purchase_reference" maxlength="120" :readonly="!canCost"></label><FieldHint :label="t('Purchase reference')" :readonly="!canCost" /></div>
+        <h3>{{t('Depreciation schedule')}}</h3>
+        <div class="field-wrap">
+          <label>{{t('Depreciation method')}}
+            <select v-model="row.financial.depreciation_method" :disabled="!canCost">
+              <option value="none">{{t('None')}}</option>
+              <option value="straight_line">{{t('Straight-line')}}</option>
+            </select>
+          </label>
+        </div>
+        <template v-if="row.financial.depreciation_method === 'straight_line'">
+          <div class="field-wrap"><label>{{t('Useful life (months)')}}<input type="number" min="1" max="1200" step="1" placeholder="60" v-model.number="row.financial.useful_life_months" :required="row.financial.depreciation_method === 'straight_line'" :readonly="!canCost"></label><FieldHint :label="t('Useful life (months)')" required :readonly="!canCost" /></div>
+          <div class="field-wrap"><label>{{t('Salvage value')}}{{row.financial.ledger_currency ? ` (${row.financial.ledger_currency})` : ''}}<input placeholder="0.00" v-model="row.financial.salvage_value" inputmode="decimal" :readonly="!canCost"></label><FieldHint :label="t('Salvage value')" :readonly="!canCost" /></div>
+          <DateInput :label="t('Depreciation start date')" v-model="row.financial.depreciation_start_date" type="date" :readonly="!canCost" />
+        </template>
+        <div class="field-wrap"><label>{{t('Accumulated depreciation')}}{{row.financial.ledger_currency ? ` (${row.financial.ledger_currency})` : ''}}<input :value="row.financial.accumulated_depreciation" readonly></label><FieldHint :label="t('Accumulated depreciation')" readonly /></div>
+        <div class="field-wrap"><label>{{t('Net book value')}}{{row.financial.ledger_currency ? ` (${row.financial.ledger_currency})` : ''}}<input :value="row.financial.net_book_value" readonly></label><FieldHint :label="t('Net book value')" readonly /></div>
+        <div v-if="row.financial.last_depreciated_on" class="field-wrap"><label>{{t('Last depreciated on')}}<input :value="row.financial.last_depreciated_on" readonly></label></div>
       </template>
       <button v-if="canEdit" class="primary" :disabled="busy">{{t('Save')}}</button>
       <RouterLink v-if="row.site_id && allows(workspace,'maintenance.view',row.site_id) && allows(workspace,'workorders.view',row.site_id) && workspace.modules.some(m=>m.id==='workorders' && m.enabled)" :to="'/maintenance/assets/'+row.id">{{t('Maintenance')}}</RouterLink>

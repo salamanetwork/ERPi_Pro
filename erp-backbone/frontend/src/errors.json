@@ -228,5 +228,10 @@
   "site_inactive": "Site is inactive.",
   "supplier_unavailable": "Choose an active supplier.",
   "use_cost_center_setup": "Create site cost centers in Cost centers and budgets.",
-  "warehouse_has_open_records": "Warehouse holds stock or has draft receipts."
+  "warehouse_has_open_records": "Warehouse holds stock or has draft receipts.",
+  "invalid_depreciation_method": "Choose a valid depreciation method.",
+  "invalid_useful_life": "Useful life must be between 1 and 1,200 months.",
+  "invalid_salvage_value": "Salvage value must be zero or greater and cannot exceed the base purchase cost.",
+  "finance_depreciation_already_posted": "Asset depreciation has already been posted for this financial period.",
+  "finance_no_depreciable_assets": "No eligible depreciable assets were found for this financial period."
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## [v2.21.0] - 2026-12-06
+
+### Added
+- **Automated Fixed-Asset Straight-Line Depreciation Engine (`assets`, `accounting`):** Extended `Asset` with `depreciation_method`, `useful_life_months`, `salvage_value`, `depreciation_start_date`, `accumulated_depreciation`, and `last_depreciated_on` (`0005_asset_depreciation_fields`), plus `DepreciationRun` and `DepreciationRunLine` (`0030_depreciationrun_depreciationrunline_and_more`) with unique `(ledger, period)` enforcement and idempotent `once()` posting (`DEPR-EXP` / `ACCUM-DEPR` grouped by site).
+- **Period-Close Readiness Gate & Depreciation Endpoints (`accounting`):** Added `unposted_period_depreciation` check to `evaluate_period_close_readiness`, along with `GET /api/accounting/periods/<pk>/depreciation-preview`, `POST /api/accounting/periods/<pk>/depreciation-run`, and `GET /api/accounting/periods/<pk>/depreciation-runs`.
+- **Asset Depreciation UI, 14-Locale i18n & Integration Tests (`AssetDetailPage.vue`, `AccountingPage.vue`):** Added depreciation configuration and Net Book Value summary on `AssetDetailPage.vue`, batch preview/posting controls on `AccountingPage.vue`, synchronized all 14 locale JSON files and `errors.json`, and added end-to-end integration tests (`test_asset_depreciation_close.py`).
+
 ## [v2.20.22] - 2026-12-06
 
 ### Added

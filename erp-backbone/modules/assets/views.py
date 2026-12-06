@@ -77,6 +77,10 @@ def details(user, asset, include_history=True):
     if has_permission(user, "assets.cost.view", asset.site_id):
         from accounting.models import Ledger
         ledger_currency = Ledger.objects.filter(pk=1).values_list("currency", flat=True).first() or ""
+        from decimal import Decimal
+        base_cost = asset.base_purchase_cost or Decimal("0.00")
+        accum = asset.accumulated_depreciation or Decimal("0.00")
+        nbv = max(Decimal("0.00"), base_cost - accum) if asset.base_purchase_cost is not None else None
         data["financial"] = {
             "purchased_on": asset.purchased_on,
             "purchase_cost": str(asset.purchase_cost) if asset.purchase_cost is not None else "",
@@ -85,6 +89,13 @@ def details(user, asset, include_history=True):
             "base_purchase_cost": f"{asset.base_purchase_cost:.2f}" if asset.base_purchase_cost is not None else "",
             "ledger_currency": ledger_currency,
             "purchase_reference": asset.purchase_reference,
+            "depreciation_method": asset.depreciation_method or Asset.DEPRECIATION_NONE,
+            "useful_life_months": asset.useful_life_months,
+            "salvage_value": f"{(asset.salvage_value or Decimal('0.00')):.2f}",
+            "depreciation_start_date": asset.depreciation_start_date,
+            "accumulated_depreciation": f"{accum:.2f}",
+            "net_book_value": f"{nbv:.2f}" if nbv is not None else "",
+            "last_depreciated_on": asset.last_depreciated_on,
         }
     return data
 
@@ -138,6 +149,35 @@ def detail(request, pk):
                 row.exchange_rate = None
                 row.base_purchase_cost = None
             row.purchase_reference = string(values, "purchase_reference", 120, required=False)
+            if "depreciation_method" in values:
+                method = string(values, "depreciation_method", 24, required=False) or Asset.DEPRECIATION_NONE
+                if method not in (Asset.DEPRECIATION_NONE, Asset.DEPRECIATION_STRAIGHT_LINE):
+                    raise Problem("invalid_depreciation_method", field="depreciation_method")
+                row.depreciation_method = method
+            if "useful_life_months" in values:
+                raw_life = values.get("useful_life_months")
+                if raw_life in (None, ""):
+                    row.useful_life_months = None
+                else:
+                    life_val = identifier(raw_life, "useful_life_months")
+                    if life_val < 1 or life_val > 1200:
+                        raise Problem("invalid_useful_life", field="useful_life_months")
+                    row.useful_life_months = life_val
+            if "salvage_value" in values:
+                raw_salvage = string(values, "salvage_value", 20, required=False)
+                salvage_val = decimal_value(raw_salvage, 15, 2, "salvage_value") if raw_salvage else Decimal("0.00")
+                if salvage_val < Decimal("0.00"):
+                    raise Problem("invalid_salvage_value", field="salvage_value")
+                row.salvage_value = salvage_val
+            if "depreciation_start_date" in values:
+                row.depreciation_start_date = (
+                    day_field(values, "depreciation_start_date") if values.get("depreciation_start_date") else None
+                )
+            if row.depreciation_method == Asset.DEPRECIATION_STRAIGHT_LINE:
+                if not row.useful_life_months or row.useful_life_months < 1:
+                    raise Problem("invalid_useful_life", field="useful_life_months")
+                if row.base_purchase_cost is not None and (row.salvage_value or Decimal("0.00")) > row.base_purchase_cost:
+                    raise Problem("invalid_salvage_value", field="salvage_value")
         row.revision += 1
         row.save()
         audit(user, "asset.update", row.pk)
