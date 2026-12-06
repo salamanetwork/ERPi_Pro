@@ -92,7 +92,10 @@ def details(user, asset, include_history=True):
             "depreciation_method": asset.depreciation_method or Asset.DEPRECIATION_NONE,
             "useful_life_months": asset.useful_life_months,
             "salvage_value": f"{(asset.salvage_value or Decimal('0.00')):.2f}",
+            "available_for_use_date": asset.available_for_use_date,
             "depreciation_start_date": asset.depreciation_start_date,
+            "estimate_effective_date": asset.estimate_effective_date,
+            "remaining_useful_life_months": asset.remaining_useful_life_months,
             "accumulated_depreciation": f"{accum:.2f}",
             "net_book_value": f"{nbv:.2f}" if nbv is not None else "",
             "last_depreciated_on": asset.last_depreciated_on,
@@ -154,6 +157,8 @@ def detail(request, pk):
                 if method not in (Asset.DEPRECIATION_NONE, Asset.DEPRECIATION_STRAIGHT_LINE):
                     raise Problem("invalid_depreciation_method", field="depreciation_method")
                 row.depreciation_method = method
+            prev_life = row.useful_life_months
+            prev_salvage = row.salvage_value or Decimal("0.00")
             if "useful_life_months" in values:
                 raw_life = values.get("useful_life_months")
                 if raw_life in (None, ""):
@@ -169,6 +174,10 @@ def detail(request, pk):
                 if salvage_val < Decimal("0.00"):
                     raise Problem("invalid_salvage_value", field="salvage_value")
                 row.salvage_value = salvage_val
+            if "available_for_use_date" in values:
+                row.available_for_use_date = (
+                    day_field(values, "available_for_use_date") if values.get("available_for_use_date") else None
+                )
             if "depreciation_start_date" in values:
                 row.depreciation_start_date = (
                     day_field(values, "depreciation_start_date") if values.get("depreciation_start_date") else None
@@ -178,6 +187,33 @@ def detail(request, pk):
                     raise Problem("invalid_useful_life", field="useful_life_months")
                 if row.base_purchase_cost is not None and (row.salvage_value or Decimal("0.00")) > row.base_purchase_cost:
                     raise Problem("invalid_salvage_value", field="salvage_value")
+                accum_now = row.accumulated_depreciation or Decimal("0.00")
+                life_changed = prev_life is not None and row.useful_life_months != prev_life
+                salvage_changed = (row.salvage_value or Decimal("0.00")) != prev_salvage
+                if accum_now > Decimal("0.00") and (life_changed or salvage_changed):
+                    eff_day = (
+                        day_field(values, "estimate_effective_date")
+                        if values.get("estimate_effective_date")
+                        else timezone.localdate()
+                    )
+                    if "remaining_useful_life_months" in values and values.get("remaining_useful_life_months") not in (None, ""):
+                        rem_life = identifier(values.get("remaining_useful_life_months"), "remaining_useful_life_months")
+                    else:
+                        start_ref = row.depreciation_start_date or row.available_for_use_date or row.purchased_on
+                        if start_ref and row.last_depreciated_on and row.last_depreciated_on >= start_ref:
+                            elapsed = (row.last_depreciated_on.year - start_ref.year) * 12 + (row.last_depreciated_on.month - start_ref.month) + 1
+                        else:
+                            elapsed = 0
+                        rem_life = max(1, int(row.useful_life_months) - elapsed)
+                    if rem_life < 1 or rem_life > 1200:
+                        raise Problem("invalid_useful_life", field="remaining_useful_life_months")
+                    row.estimate_effective_date = eff_day
+                    row.remaining_useful_life_months = rem_life
+                    audit(
+                        user,
+                        "asset.depreciation.estimate_change",
+                        f"#{row.pk} / eff={eff_day.isoformat()} / life:{prev_life}->{row.useful_life_months} (rem={rem_life}) / salvage:{prev_salvage}->{row.salvage_value}",
+                    )
         row.revision += 1
         row.save()
         audit(user, "asset.update", row.pk)

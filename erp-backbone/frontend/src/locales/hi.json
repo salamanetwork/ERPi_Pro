@@ -2272,5 +2272,9 @@
   "Useful life must be between 1 and 1,200 months.": "Useful life must be between 1 and 1,200 months.",
   "Salvage value must be zero or greater and cannot exceed the base purchase cost.": "Salvage value must be zero or greater and cannot exceed the base purchase cost.",
   "Asset depreciation has already been posted for this financial period.": "Asset depreciation has already been posted for this financial period.",
-  "No eligible depreciable assets were found for this financial period.": "No eligible depreciable assets were found for this financial period."
+  "No eligible depreciable assets were found for this financial period.": "No eligible depreciable assets were found for this financial period.",
+  "Available for use date": "Available for use date",
+  "Estimate effective date": "Estimate effective date",
+  "Post supplementary depreciation": "Post supplementary depreciation",
+  "finance_depreciation_account_kind_mismatch": "Depreciation account kind in the chart of accounts does not match the required classification."
 }

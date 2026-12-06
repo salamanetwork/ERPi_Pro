@@ -2272,5 +2272,9 @@
   "Useful life must be between 1 and 1,200 months.": "يجب أن يتراوح العمر الإنتاجي بين 1 و 1,200 شهر.",
   "Salvage value must be zero or greater and cannot exceed the base purchase cost.": "يجب أن تكون قيمة الخردة صفراً أو أكبر وألا تتجاوز تكلفة الشراء الأساسية.",
   "Asset depreciation has already been posted for this financial period.": "تم ترحيل إهلاك الأصول لهذه الفترة المالية مسبقاً.",
-  "No eligible depreciable assets were found for this financial period.": "لا توجد أصول مستحقة للإهلاك في هذه الفترة المالية."
+  "No eligible depreciable assets were found for this financial period.": "لا توجد أصول مستحقة للإهلاك في هذه الفترة المالية.",
+  "Available for use date": "تاريخ الجاهزية للاستخدام",
+  "Estimate effective date": "تاريخ سريان التقدير",
+  "Post supplementary depreciation": "ترحيل إهلاك تكميلي",
+  "finance_depreciation_account_kind_mismatch": "نوع حساب الإهلاك في دليل الحسابات غير مطابق للتصنيف المطلوب."
 }

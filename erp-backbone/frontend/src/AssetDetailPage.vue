@@ -15,7 +15,10 @@ type Money={
   depreciation_method:'none'|'straight_line'|string
   useful_life_months:number|null
   salvage_value:string
+  available_for_use_date:string|null
   depreciation_start_date:string|null
+  estimate_effective_date:string|null
+  remaining_useful_life_months:number|null
   accumulated_depreciation:string
   net_book_value:string
   last_depreciated_on:string|null
@@ -84,7 +87,9 @@ import DateInput from './DateInput.vue'
         <template v-if="row.financial.depreciation_method === 'straight_line'">
           <div class="field-wrap"><label>{{t('Useful life (months)')}}<input type="number" min="1" max="1200" step="1" placeholder="60" v-model.number="row.financial.useful_life_months" :required="row.financial.depreciation_method === 'straight_line'" :readonly="!canCost"></label><FieldHint :label="t('Useful life (months)')" required :readonly="!canCost" /></div>
           <div class="field-wrap"><label>{{t('Salvage value')}}{{row.financial.ledger_currency ? ` (${row.financial.ledger_currency})` : ''}}<input placeholder="0.00" v-model="row.financial.salvage_value" inputmode="decimal" :readonly="!canCost"></label><FieldHint :label="t('Salvage value')" :readonly="!canCost" /></div>
+          <DateInput :label="t('Available for use date')" v-model="row.financial.available_for_use_date" type="date" :readonly="!canCost" />
           <DateInput :label="t('Depreciation start date')" v-model="row.financial.depreciation_start_date" type="date" :readonly="!canCost" />
+          <DateInput v-if="Number(row.financial.accumulated_depreciation || 0) > 0" :label="t('Estimate effective date')" v-model="row.financial.estimate_effective_date" type="date" :readonly="!canCost" />
         </template>
         <div class="field-wrap"><label>{{t('Accumulated depreciation')}}{{row.financial.ledger_currency ? ` (${row.financial.ledger_currency})` : ''}}<input :value="row.financial.accumulated_depreciation" readonly></label><FieldHint :label="t('Accumulated depreciation')" readonly /></div>
         <div class="field-wrap"><label>{{t('Net book value')}}{{row.financial.ledger_currency ? ` (${row.financial.ledger_currency})` : ''}}<input :value="row.financial.net_book_value" readonly></label><FieldHint :label="t('Net book value')" readonly /></div>
