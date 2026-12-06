@@ -16,7 +16,7 @@
    - Added `IntercompanyEliminationRule` (`0033_taxreturnfiling_intercompanyeliminationrule`), rule management endpoints (`GET/POST /api/accounting/intercompany-rules`, `DELETE /api/accounting/intercompany-rules/<pk>`), and 3-column consolidated reporting (`GET /api/accounting/reports/consolidation`: **Combined / Eliminations / Consolidated**) across Income Statement and Balance Sheet with reciprocal balance checks and `UTF-8-SIG` CSV export.
 4. **Frontend UI, 14-Locale i18n, Bilingual Media & Full Verification (`AccountingPage.vue`, `test_v224_ias7_vat_consolidation.py`):**
    - Integrated **Cash Flow Statement (IAS 7)**, **VAT Return & Filing**, and **Multi-Entity Consolidation (IFRS 10)** views in `AccountingPage.vue`.
-   - Verified `2,409` paired translation keys across all `14` locales, clean `vue-tsc --noEmit` + `vite build`, refreshed bilingual guide screenshots (`capture_module_docs` + `collectstatic`), and passed **74/74** accounting tests (**89/89** cross-module + contract tests, `32/32` module contracts).
+   - Verified `2,409` paired translation keys across all `14` locales, clean `vue-tsc --noEmit` + `vite build`, refreshed bilingual guide screenshots (`capture_module_docs` + `collectstatic`), and passed **74/74** accounting tests (**91/91** cross-module + contract tests, `32/32` module contracts).
 
 ## Standard Verification Commands
 - **Accounting Suite:** `cd erp-backbone && set -a && source .env && set +a && python3 manage.py test accounting -v 2`

@@ -17,7 +17,7 @@
    - Added `GET/POST /api/accounting/intercompany-rules`, `DELETE /api/accounting/intercompany-rules/<pk>`, and `GET /api/accounting/reports/consolidation` generating 3-column statements (**Combined / Eliminations / Consolidated**) across Income Statement and Balance Sheet, reciprocal balance checks (`intercompany_balance_check`), `site_ids` scoping, and `UTF-8-SIG` CSV export.
 4. **Frontend UI, 14-Locale Parity, Bilingual Media & Verification (`AccountingPage.vue`, `test_v224_ias7_vat_consolidation.py`):**
    - Added **Cash Flow Statement (IAS 7)**, **VAT Return & Filing**, and **Multi-Entity Consolidation (IFRS 10)** workspaces in `AccountingPage.vue`.
-   - Synchronized `2,409` paired translation keys across all `14` locales (`check:i18n`, `vue-tsc --noEmit`, and `vite build` clean), refreshed bilingual guide screenshots, and verified **74/74** accounting tests (`89/89` cross-module + contract tests, `32/32` module contracts).
+   - Synchronized `2,409` paired translation keys across all `14` locales (`check:i18n`, `vue-tsc --noEmit`, and `vite build` clean), refreshed bilingual guide screenshots, and verified **74/74** accounting tests (`91/91` cross-module + contract tests, `32/32` module contracts).
 
 ## أبرز التحسينات (العربية)
 1. **قائمة التدفقات النقدية وفق معيار IAS 7 (الطريقة غير المباشرة):**
@@ -32,5 +32,5 @@
 
 ## Verification Summary
 - Accounting Test Suite (`manage.py test accounting -v 2`): **74/74 tests passed (`OK`)**
-- Full Cross-Module & Contract Suite (`accounting assets sales backbone.test_module_contract`): **89/89 tests passed (`OK`)**, `32/32` module contracts verified
+- Full Cross-Module & Contract Suite (`accounting assets sales backbone.test_module_contract`): **91/91 tests passed (`OK`)**, `32/32` module contracts verified
 - Frontend Production Build (`npm run check:i18n && vue-tsc --noEmit && vite build`): **2,409 paired keys across 14 locales**, clean production bundle

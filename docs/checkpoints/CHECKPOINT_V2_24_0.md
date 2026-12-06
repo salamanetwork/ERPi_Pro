@@ -23,5 +23,5 @@
 
 ## Verification Suite Results (2026-12-06)
 1. **Accounting Tests (`manage.py test accounting -v 2`):** **74/74 tests passed (`OK`)**.
-2. **Accounting, Assets, Sales & Contract Suite:** **89/89 tests passed (`OK`)**; `manage.py audit_modules` -> **32 contracts passed**.
+2. **Accounting, Assets, Sales & Contract Suite:** **91/91 tests passed (`OK`)**; `manage.py audit_modules` -> **32 contracts passed**.
 3. **Frontend i18n, TypeCheck & Production Build:** **2,409 paired keys across 14 locales**, clean production bundle.
