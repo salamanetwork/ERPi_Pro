@@ -426,7 +426,7 @@ function saveConfig(path: string, payload: object, reset?: () => void) {
   })
 }
 function openPeriod() {
-  if (periodStart.value) { saveConfig('periods', {start: periodStart.value}); void loadGovernanceSummary() }
+  if (periodStart.value) { saveConfig('periods', {start: periodStart.value}); void loadGovernanceSummary(); void loadGovernancePolicy() }
 }
 async function loadPeriodAuditLogs(periodId: number) {
   periodAuditLoading.value = true
@@ -462,6 +462,43 @@ async function loadGovernanceSummary() {
     governanceSummary.value = null
   } finally {
     governanceLoading.value = false
+  }
+}
+type GovernancePolicy = {
+  require_override_reason: boolean
+  min_governance_reason_length: number
+  enforce_reopen_sod: boolean
+  emit_governance_outbox_alerts: boolean
+}
+const governancePolicy = ref<GovernancePolicy>({
+  require_override_reason: true,
+  min_governance_reason_length: 8,
+  enforce_reopen_sod: false,
+  emit_governance_outbox_alerts: true,
+})
+const governancePolicySaving = ref(false)
+async function loadGovernancePolicy() {
+  try {
+    governancePolicy.value = await api<GovernancePolicy>('/accounting/periods/governance-policy')
+  } catch {
+    // Keep defaults if unavailable
+  }
+}
+async function saveGovernancePolicy() {
+  governancePolicySaving.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    governancePolicy.value = await api<GovernancePolicy>(
+      '/accounting/periods/governance-policy',
+      'POST',
+      governancePolicy.value
+    )
+    notice.value = 'Governance policy updated.'
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    governancePolicySaving.value = false
   }
 }
 async function loadPeriodReadiness(explicitId?: number) {
@@ -524,9 +561,17 @@ function closePeriodWithCheck(periodId: number) {
     )
     if (!ok) return
     acknowledgeWarnings = true
-    const note = window.prompt(t('Optional override note for audit log:'), '')
+    const minLen = governancePolicy.value.min_governance_reason_length || 3
+    const promptLabel = governancePolicy.value.require_override_reason
+      ? t('Mandatory override justification for audit log:')
+      : t('Optional override note for audit log:')
+    const note = window.prompt(promptLabel, '')
     if (note === null) return
     reason = note.trim()
+    if (governancePolicy.value.require_override_reason && reason.length < minLen) {
+      error.value = t('Override justification must meet the minimum governance length.') + ` (${minLen})`
+      return
+    }
   }
   void run(async () => {
     await api('/accounting/periods/' + periodId + '/close', 'POST', {
@@ -553,8 +598,9 @@ function reopenPeriodWithReason(periodId: number) {
   const input = window.prompt(t('Enter reason for reopening this financial period:'))
   if (input === null) return
   const reason = input.trim()
-  if (reason.length < 3) {
-    error.value = t('Enter a reason (at least 3 characters) to reopen this closed financial period.')
+  const minLen = Math.max(3, governancePolicy.value.min_governance_reason_length || 3)
+  if (reason.length < minLen) {
+    error.value = t('Enter a reason (at least 3 characters) to reopen this closed financial period.') + ` (${minLen})`
     return
   }
   void run(async () => {
@@ -562,6 +608,7 @@ function reopenPeriodWithReason(periodId: number) {
     await getSetup()
     await loadPeriodReadiness(periodId)
     await loadGovernanceSummary()
+    void loadGovernancePolicy()
     notice.value = 'Period reopened.'
   })
 }
@@ -1245,6 +1292,49 @@ import DateInput from './DateInput.vue'
         </label><FieldHint :label="t('Financial year')" required /></div>
         <button class="primary" :disabled="busy">{{ t('Open period') }}</button>
       </form>
+
+      <section v-if="config" class="panel" style="margin-block: 14px;">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 10px;">
+          <div>
+            <h3 style="margin: 0;">{{ t('Period close governance policies') }}</h3>
+            <p style="margin: 4px 0 0; opacity: 0.8;">{{ t('Configure mandatory override justification, reopen segregation of duties (SoD), and outbox escalation alerts.') }}</p>
+          </div>
+          <button
+            v-if="permissions('setup')"
+            type="button"
+            class="primary"
+            :disabled="governancePolicySaving"
+            @click="saveGovernancePolicy()"
+          >
+            {{ governancePolicySaving ? t('Saving...') : t('Save governance policy') }}
+          </button>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; align-items: center;">
+          <label style="display: inline-flex; align-items: center; gap: 8px;">
+            <input v-model="governancePolicy.require_override_reason" type="checkbox" :disabled="!permissions('setup')" />
+            <span>{{ t('Require reason when overriding close warnings') }}</span>
+          </label>
+          <label style="display: inline-flex; align-items: center; gap: 8px;">
+            <span>{{ t('Minimum justification length') }}</span>
+            <input
+              v-model.number="governancePolicy.min_governance_reason_length"
+              type="number"
+              min="3"
+              max="200"
+              style="width: 76px;"
+              :disabled="!permissions('setup')"
+            />
+          </label>
+          <label style="display: inline-flex; align-items: center; gap: 8px;">
+            <input v-model="governancePolicy.enforce_reopen_sod" type="checkbox" :disabled="!permissions('setup')" />
+            <span>{{ t('Enforce reopen Segregation of Duties (SoD)') }}</span>
+          </label>
+          <label style="display: inline-flex; align-items: center; gap: 8px;">
+            <input v-model="governancePolicy.emit_governance_outbox_alerts" type="checkbox" :disabled="!permissions('setup')" />
+            <span>{{ t('Emit outbox escalation alerts') }}</span>
+          </label>
+        </div>
+      </section>
 
       <section v-if="config?.periods?.length" class="panel" style="margin-block: 14px;">
         <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-block-end: 12px;">

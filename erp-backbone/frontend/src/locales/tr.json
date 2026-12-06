@@ -2235,5 +2235,18 @@
   "Clean closes": "Uyarısız kapanışlar",
   "Exception rate": "İstisna oranı",
   "of closes": "kapanışlardan",
-  "of events": "olaylardan"
+  "of events": "olaylardan",
+  "Period close governance policies": "Period close governance policies",
+  "Configure mandatory override justification, reopen segregation of duties (SoD), and outbox escalation alerts.": "Configure mandatory override justification, reopen segregation of duties (SoD), and outbox escalation alerts.",
+  "Save governance policy": "Save governance policy",
+  "Require reason when overriding close warnings": "Require reason when overriding close warnings",
+  "Minimum justification length": "Minimum justification length",
+  "Enforce reopen Segregation of Duties (SoD)": "Enforce reopen Segregation of Duties (SoD)",
+  "Emit outbox escalation alerts": "Emit outbox escalation alerts",
+  "Mandatory override justification for audit log:": "Mandatory override justification for audit log:",
+  "Override justification must meet the minimum governance length.": "Override justification must meet the minimum governance length.",
+  "Governance policy updated.": "Governance policy updated.",
+  "Provide a justification meeting the minimum governance length when overriding warnings or reopening a period.": "Provide a justification meeting the minimum governance length when overriding warnings or reopening a period.",
+  "Saving...": "Saving...",
+  "Segregation of duties prevents the user who closed this period from reopening it.": "Segregation of duties prevents the user who closed this period from reopening it."
 }
