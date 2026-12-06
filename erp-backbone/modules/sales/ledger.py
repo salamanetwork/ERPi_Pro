@@ -263,8 +263,31 @@ def sales_lines(ledger, doc):
                 prior_tx, prior_base = _prior_invoice_settlements(inv, doc.pk, inv_rate)
                 rem_tx = inv.amount - prior_tx
                 rem_base = inv_base_total - prior_base
+                alloc_row = CustomerPrepaymentAllocation.objects.filter(
+                    prepayment=deposit, invoice=inv
+                ).first()
+                reserved_rem_tx = (
+                    max(ZERO, alloc_row.transaction_amount - alloc_row.consumed_transaction_amount)
+                    if alloc_row is not None
+                    else ZERO
+                )
                 if alloc_tx == rem_tx:
                     inv_alloc_base = rem_base
+                elif alloc_tx <= reserved_rem_tx and dep_alloc_base <= rem_base:
+                    # IFRIC 22: Allocated slice was measured at this prepayment's historical rate at invoice posting.
+                    inv_alloc_base = dep_alloc_base
+                elif reserved_rem_tx > ZERO and alloc_tx > reserved_rem_tx and dep_alloc_base <= rem_base:
+                    # Split between reserved historical slice and unreserved remainder.
+                    covered_part = convert_to_base(reserved_rem_tx, dep_rate)
+                    unreserved_tx = alloc_tx - reserved_rem_tx
+                    rem_unreserved_tx = rem_tx - reserved_rem_tx
+                    rem_unreserved_base = rem_base - covered_part
+                    unreserved_base = (
+                        rem_unreserved_base
+                        if unreserved_tx == rem_unreserved_tx
+                        else (rem_unreserved_base * unreserved_tx / rem_unreserved_tx).quantize(Decimal("0.01"))
+                    )
+                    inv_alloc_base = covered_part + unreserved_base
                 elif dep_alloc_base <= rem_base and (rem_base - dep_alloc_base) == convert_to_base(rem_tx - alloc_tx, inv_rate):
                     inv_alloc_base = dep_alloc_base
                 else:
