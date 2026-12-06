@@ -140,7 +140,7 @@ class SalesTests(PurchaseOrderFixture, TransactionTestCase):
         self.assertEqual(Posting.objects.filter(sale__document__kind="delivery", state="posted").count(), 1)
 
     def test_closed_period_and_dependent_posting_retry(self):
-        self.assertEqual(self.post(f"/api/accounting/periods/{self.period}/close", {}).status_code, 200)
+        self.assertEqual(self.post(f"/api/accounting/periods/{self.period}/close", {"acknowledge_warnings": True, "reason": "Closed period retry test"}).status_code, 200)
         shipped = self.dispatch(self.order("closed", "2"), "2", "closed-delivery").json()
         self.assertEqual(shipped["posting"]["error"], "finance_period_closed")
         billed = self.child("invoice", shipped, "2", "closed-invoice")
@@ -651,3 +651,120 @@ class SalesTests(PurchaseOrderFixture, TransactionTestCase):
         )
         self.assertEqual(app_b_ok.status_code, 201, app_b_ok.content)
         self.assertEqual(app_b_ok.json()["posting"]["state"], "posted")
+
+
+    def test_ifric22_multi_rate_prepayment_classifies_to_revenue_not_fx_realized(self):
+        from decimal import Decimal
+        from django.db.models import Sum
+        from accounting.models import Currency, Line, Posting
+        from sales.models import Document
+
+        from accounting.models import Account, Ledger
+        Currency.objects.update_or_create(code="USD", defaults={"name": "US Dollar", "symbol": "$", "active": True})
+        ledger = Ledger.objects.first()
+        Account.objects.get_or_create(
+            ledger=ledger,
+            code="FX-REALIZED",
+            defaults={"name": "Realized FX", "kind": "expense", "detail": True, "control": True, "active": True},
+        )
+
+        # 1. Create USD quote & order for 10 units @ 100 = $1,000.00 USD
+        quote = self.make(
+            "quote", "ifric22-multi-q", site_id=self.east.pk, customer_id=self.customer,
+            currency="USD", exchange_rate="3.67",
+            expires=(self.today + timedelta(days=10)).isoformat(),
+            lines=[{"item_id": self.item.pk, "quantity": "10", "price": "100"}],
+        )
+        self.assertEqual(quote.status_code, 201, quote.content)
+        accepted = self.action(self.action(quote.json(), "send"), "accept")
+        order_res = self.make("order", "ifric22-multi-o", source_id=accepted["id"], currency="USD", exchange_rate="3.67")
+        self.assertEqual(order_res.status_code, 201, order_res.content)
+        order = self.action(order_res.json(), "confirm")
+        order_id = order["id"]
+
+        # 2. Two customer prepayments at different historical rates: $400 @ 3.65 and $300 @ 3.68
+        dep1 = self.make(
+            "prepayment", "ifric22-dep1", site_id=self.east.pk, customer_id=self.customer,
+            order_id=order_id, currency="USD", exchange_rate="3.65", amount="400.00",
+        )
+        self.assertEqual(dep1.status_code, 201, dep1.content)
+        self.assertEqual(dep1.json()["posting"]["state"], "posted")
+
+        dep2 = self.make(
+            "prepayment", "ifric22-dep2", site_id=self.east.pk, customer_id=self.customer,
+            order_id=order_id, currency="USD", exchange_rate="3.68", amount="300.00",
+        )
+        self.assertEqual(dep2.status_code, 201, dep2.content)
+        self.assertEqual(dep2.json()["posting"]["state"], "posted")
+
+        # 3. Delivery for full $1,000 @ 3.67 (3,670.00 AED)
+        shipped_res = self.make(
+            "delivery", "ifric22-del", source_id=order_id, currency="USD", exchange_rate="3.67",
+            lines=[{"line_id": 1, "quantity": "10", "location_id": self.location.pk}],
+        )
+        self.assertEqual(shipped_res.status_code, 201, shipped_res.content)
+        shipped = shipped_res.json()
+        self.assertEqual(shipped["posting"]["state"], "posted")
+
+        # 4. Invoice for full $1,000 @ 3.70 -> $700 covered (1,460 + 1,104 = 2,564) + $300 uncovered @ 3.70 (1,110) = 3,674.00 AED
+        billed = self.child("invoice", shipped, "10", "ifric22-inv", currency="USD", exchange_rate="3.70")
+        self.assertEqual(billed["posting"]["state"], "posted", billed["posting"])
+
+        inv_doc = Document.objects.get(pk=billed["id"])
+        self.assertEqual(inv_doc.snapshot["ifric22_covered_fc"], "700.00")
+        self.assertEqual(inv_doc.snapshot["ifric22_base_total"], "3674.00")
+
+        # Verify ledger entries across delivery + invoice (IFRIC 22 multi-rate split):
+        # - Covered $700: 1,460 + 1,104 = 2,564.00 AED vs delivery 700*3.67 = 2,569.00 -> -5.00 AED adjusts Revenue (NOT FX-REALIZED)
+        # - Uncovered $300: 300*3.70 = 1,110.00 AED vs delivery 300*3.67 = 1,101.00 -> +9.00 AED is FX-REALIZED (Cr = -9.00)
+        # - Total Revenue across delivery + invoice = 3,670.00 - 5.00 = 3,665.00 AED (Cr = -3,665.00)
+        doc_ids = [shipped["id"], billed["id"]]
+        entry_ids = list(
+            Posting.objects.filter(sale__document_id__in=doc_ids, state="posted")
+            .values_list("entry_id", flat=True)
+        )
+        fx_sum = (
+            Line.objects.filter(entry_id__in=entry_ids, account__code="FX-REALIZED")
+            .aggregate(total=Sum("amount"))["total"]
+            or Decimal("0.00")
+        )
+        self.assertEqual(fx_sum, Decimal("-9.00"))
+
+        rev_sum = (
+            Line.objects.filter(entry_id__in=entry_ids, account__kind="revenue")
+            .aggregate(total=Sum("amount"))["total"]
+            or Decimal("0.00")
+        )
+        self.assertEqual(rev_sum, Decimal("-3665.00"))
+
+        # 5. Apply both prepayments ($400 + $300 = $700) -> proportional AR carrying base cleared (2,571.80), remaining open SALES-AR = 1,102.20 AED
+        app1 = self.make(
+            "prepay_apply", "ifric22-app1", site_id=self.east.pk, customer_id=self.customer,
+            source_id=dep1.json()["id"], currency="USD",
+            lines=[{"invoice_id": billed["id"], "amount": "400.00"}],
+        )
+        self.assertEqual(app1.status_code, 201, app1.content)
+        self.assertEqual(app1.json()["posting"]["state"], "posted")
+
+        app2 = self.make(
+            "prepay_apply", "ifric22-app2", site_id=self.east.pk, customer_id=self.customer,
+            source_id=dep2.json()["id"], currency="USD",
+            lines=[{"invoice_id": billed["id"], "amount": "300.00"}],
+        )
+        self.assertEqual(app2.status_code, 201, app2.content)
+        self.assertEqual(app2.json()["posting"]["state"], "posted")
+
+        all_entry_ids = list(
+            Posting.objects.filter(
+                sale__document_id__in=[shipped["id"], billed["id"], app1.json()["id"], app2.json()["id"]],
+                state="posted",
+            ).values_list("entry_id", flat=True)
+        )
+        ar_net = (
+            Line.objects.filter(
+                entry_id__in=all_entry_ids,
+                account__code="SALES-AR",
+            ).aggregate(total=Sum("amount"))["total"]
+            or Decimal("0.00")
+        )
+        self.assertEqual(ar_net, Decimal("1102.20"))

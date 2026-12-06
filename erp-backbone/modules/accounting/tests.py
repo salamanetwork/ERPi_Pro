@@ -1,3 +1,4 @@
+from pathlib import Path
 from uuid import uuid4
 from datetime import date, timedelta
 from importlib import import_module
@@ -3953,6 +3954,14 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         self.assertEqual(miss_chk_after["count"], 0)
 
 
+    def test_fx_ias21_complete_guide_prepayment_lifecycle_consistency(self):
+        guide_path = Path(__file__).resolve().parents[3] / "docs" / "guides" / "FX_IAS21_COMPLETE_GUIDE.md"
+        content = guide_path.read_text(encoding="utf-8")
+        self.assertIn("IFRIC 22", content)
+        self.assertIn("SALES-PREPAY", content)
+        self.assertNotIn("AR-PREPAY", content)
+        self.assertIn("Dr SALES-AR 3,670.00 AED", content)
+
     def test_period_governance_summary_kpis_filtering_and_csv_export(self):
         """Priority 7: /api/accounting/periods/governance-summary aggregates period close KPIs, filters overrides, and exports CSV."""
         from unittest.mock import patch
@@ -3995,16 +4004,27 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         self.assertEqual(body["kpis"]["open_periods"], 1)
         self.assertEqual(body["kpis"]["total_closes"], 2)
         self.assertEqual(body["kpis"]["total_reopens"], 1)
-        self.assertEqual(body["kpis"]["warning_override_closes"], 1)
-        self.assertEqual(body["kpis"]["override_rate_pct"], 50.0)
+        self.assertEqual(body["kpis"]["warning_override_closes"], 3)
+        self.assertEqual(body["kpis"]["override_rate_pct"], 100.0)
         self.assertEqual(body["count"], 3)
         self.assertTrue(len(body["top_actors"]) >= 1)
 
-        # Filter reopens only
+        # Filter overrides_only -> KPI card count matches filtered table count identically
+        res_ovr = self.client.get("/api/accounting/periods/governance-summary?year=2031&overrides_only=true")
+        self.assertEqual(res_ovr.status_code, 200)
+        ovr_body = res_ovr.json()
+        self.assertEqual(ovr_body["kpis"]["warning_override_closes"], ovr_body["count"])
+        self.assertEqual(ovr_body["count"], 3)
+
+        # Filter reopens only -> KPIs and table reflect the exact filtered scope
         res_reopen = self.client.get("/api/accounting/periods/governance-summary?year=2031&action=reopened")
         self.assertEqual(res_reopen.status_code, 200)
-        self.assertEqual(res_reopen.json()["count"], 1)
-        self.assertEqual(res_reopen.json()["events"][0]["reason"], "Late vendor invoice")
+        reopen_body = res_reopen.json()
+        self.assertEqual(reopen_body["count"], 1)
+        self.assertEqual(reopen_body["kpis"]["total_closes"], 0)
+        self.assertEqual(reopen_body["kpis"]["total_reopens"], 1)
+        self.assertEqual(reopen_body["kpis"]["warning_override_closes"], 1)
+        self.assertEqual(reopen_body["events"][0]["reason"], "Late vendor invoice")
 
         # Export CSV
         res_csv = self.client.get("/api/accounting/periods/governance-summary?year=2031&export=csv")

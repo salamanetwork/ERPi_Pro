@@ -196,7 +196,17 @@ def sales_lines(ledger, doc):
             (rule.offset, invoice_ar_base, tx_val),
             (original.offset, -base_source, -tx_val),
         ]
-        fx_diff = invoice_ar_base - base_source
+        if is_fx and covered_fc:
+            # IFRIC 22: Covered non-monetary slice adjusts Revenue measurement, never FX-REALIZED.
+            covered_source_base = convert_to_base(covered_fc, source_rate)
+            revenue_adj = covered_base - covered_source_base
+            if revenue_adj:
+                lines.append(((original.revenue or rule.revenue), -revenue_adj, ZERO))
+            uncovered_source_base = base_source - covered_source_base
+            uncovered_inv_base = invoice_ar_base - covered_base
+            fx_diff = uncovered_inv_base - uncovered_source_base
+        else:
+            fx_diff = invoice_ar_base - base_source
         if fx_diff:
             fx_realized = control(ledger, "FX-REALIZED", "expense")
             lines.append((fx_realized, -fx_diff, ZERO))
