@@ -209,3 +209,5 @@ SimpleJWT، PostgreSQL FTS، Django FileSystemStorage مع محولات django-s
 - **Canonical Reference Docs:** `AI_HANDOFF.md`, `CHECKPOINT_V2_19_0.md`, `FX_IAS21_COMPLETE_GUIDE.md`, and `ACCEPTANCE_V2_19_0_AR.md`.
 
 - **[Completed — `v2.20.22` (2026-12-06)] Priority 8 — Period Close Governance Policies, Reopen SoD & Outbox Escalation Alerts:** Ledger-level governance policies (`GET/POST /api/accounting/periods/governance-policy`), mandatory justification enforcement, reopen SoD checks, `OutboxEvent` alerts, and `AccountingPage.vue` policy controls.
+
+- **[Completed — `v2.21.0` (2026-12-06)] Priority 9 — Automated Fixed-Asset Straight-Line Depreciation Engine & Period-Close Readiness Gate:** Asset straight-line depreciation fields (`assets` `0005`), `DepreciationRun` & `DepreciationRunLine` (`accounting` `0030`), `depreciation-preview` / idempotent `depreciation-run` / `depreciation-runs` endpoints, `unposted_period_depreciation` 8th period-close readiness gate, `AssetDetailPage.vue` & `AccountingPage.vue` UI across 14 locales, and `66/66` accounting/assets/contract tests passing.

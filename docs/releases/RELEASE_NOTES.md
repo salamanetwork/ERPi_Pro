@@ -1,5 +1,11 @@
 # Release Notes — `v2.20.22` (2026-12-06)
 
+## `v2.21.0` (2026-12-06)
+- **Milestone:** Priority 9 — Automated Fixed-Asset Straight-Line Depreciation Engine & Period-Close Readiness Gate.
+- **Asset Depreciation Setup (`assets` `0005`):** Extended `Asset` with `depreciation_method`, `useful_life_months`, `salvage_value`, `depreciation_start_date`, `accumulated_depreciation`, and `last_depreciated_on`.
+- **Batch Period Depreciation Engine (`accounting` `0030`):** Added `DepreciationRun` / `DepreciationRunLine`, `depreciation-preview`, idempotent `depreciation-run` (`DEPR-EXP` / `ACCUM-DEPR` grouped by site), `depreciation-runs`, and `unposted_period_depreciation` readiness check.
+- **UI, i18n & Tests:** Added `AssetDetailPage.vue` & `AccountingPage.vue` controls across 14 locales, with **66/66** accounting/assets/contract tests and **32/32** module contracts passing (`RELEASE_NOTES_V2_21_0.md`).
+
 - **Branch:** `master`
 - **Release Tag:** `v2.20.22`
 - **Milestone:** Priority 8 — Period Close Governance Policies, Reopen Segregation of Duties (SoD) & Outbox Escalation Alerts

@@ -128,3 +128,5 @@ In development the scheduler and Celery worker use the existing notifications qu
   - `docs/releases/RELEASE_NOTES_V2_20_18.md`
 
 - **[Completed — `v2.20.22` (2026-12-06)] Priority 8 — Period Close Governance Policies, Reopen SoD & Outbox Escalation Alerts:** Ledger-level governance policy settings (`0029_period_governance_policies`), `GET/POST /api/accounting/periods/governance-policy`, SoD enforcement (`403 finance_reopen_sod_violation`), `OutboxEvent` escalation alerts, UI policy controls, and `62/62` accounting tests.
+
+- **[Completed — `v2.21.0` (2026-12-06)] Priority 9 — Automated Fixed-Asset Straight-Line Depreciation Engine & Period-Close Readiness Gate:** Asset straight-line depreciation fields (`assets` `0005`), `DepreciationRun` & `DepreciationRunLine` (`accounting` `0030`), `depreciation-preview` / idempotent `depreciation-run` / `depreciation-runs` endpoints, `unposted_period_depreciation` 8th period-close readiness gate, `AssetDetailPage.vue` & `AccountingPage.vue` UI across 14 locales, and `66/66` accounting/assets/contract tests passing.

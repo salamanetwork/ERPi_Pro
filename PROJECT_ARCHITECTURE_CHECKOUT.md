@@ -85,3 +85,5 @@ npm --prefix erp-backbone/frontend run build
 ```
 
 - **Latest Verified Baseline (`v2.20.22` — 2026-12-06):** Priority 8 Period Close Governance Policies, Reopen SoD (`finance_reopen_sod_violation`), Override Justification Enforcement (`finance_override_reason_required`), and `OutboxEvent` Escalation Alerts (`62/62` accounting tests, `2,250` i18n keys across `14` locales).
+
+- **Latest Verified Baseline (`v2.21.0` — 2026-12-06):** Priority 9 Automated Fixed-Asset Straight-Line Depreciation Engine (`assets` `0005`, `accounting` `0030`, `depreciation-preview` / `depreciation-run` / `depreciation-runs`), `unposted_period_depreciation` 8th period-close readiness gate, `AssetDetailPage.vue` & `AccountingPage.vue` UI across `14` locales (`66/66` accounting/assets/contract tests, `32/32` module contracts).
