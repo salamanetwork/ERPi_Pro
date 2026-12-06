@@ -2231,5 +2231,9 @@
   "Top governance actors": "Top governance actors",
   "Overrides": "Overrides",
   "Override": "Override",
-  "No governance events match the selected filters.": "No governance events match the selected filters."
+  "No governance events match the selected filters.": "No governance events match the selected filters.",
+  "Clean closes": "Cierres limpios",
+  "Exception rate": "Tasa de excepciones",
+  "of closes": "de cierres",
+  "of events": "de eventos"
 }

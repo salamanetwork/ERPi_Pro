@@ -2231,5 +2231,9 @@
   "Top governance actors": "Top governance actors",
   "Overrides": "Overrides",
   "Override": "Override",
-  "No governance events match the selected filters.": "No governance events match the selected filters."
+  "No governance events match the selected filters.": "No governance events match the selected filters.",
+  "Clean closes": "स्वच्छ समापन",
+  "Exception rate": "अपवाद दर",
+  "of closes": "समापन में से",
+  "of events": "घटनाओं में से"
 }

@@ -4003,18 +4003,27 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         self.assertEqual(body["kpis"]["closed_periods"], 1)
         self.assertEqual(body["kpis"]["open_periods"], 1)
         self.assertEqual(body["kpis"]["total_closes"], 2)
+        self.assertEqual(body["kpis"]["clean_closes"], 1)
+        self.assertEqual(body["kpis"]["noted_clean_closes"], 1)
         self.assertEqual(body["kpis"]["total_reopens"], 1)
-        self.assertEqual(body["kpis"]["warning_override_closes"], 3)
-        self.assertEqual(body["kpis"]["override_rate_pct"], 100.0)
+        self.assertEqual(body["kpis"]["warning_override_closes"], 1)
+        self.assertEqual(body["kpis"]["exception_events"], 2)
+        self.assertEqual(body["kpis"]["warning_override_rate_pct"], 50.0)
+        self.assertEqual(body["kpis"]["clean_close_rate_pct"], 50.0)
+        self.assertEqual(body["kpis"]["reopen_rate_pct"], 33.3)
+        self.assertEqual(body["kpis"]["override_rate_pct"], 66.7)
         self.assertEqual(body["count"], 3)
         self.assertTrue(len(body["top_actors"]) >= 1)
 
-        # Filter overrides_only -> KPI card count matches filtered table count identically
+        # Filter overrides_only -> returns only real governance exceptions (warning overrides + reopens), excluding noted clean closes
         res_ovr = self.client.get("/api/accounting/periods/governance-summary?year=2031&overrides_only=true")
         self.assertEqual(res_ovr.status_code, 200)
         ovr_body = res_ovr.json()
-        self.assertEqual(ovr_body["kpis"]["warning_override_closes"], ovr_body["count"])
-        self.assertEqual(ovr_body["count"], 3)
+        self.assertEqual(ovr_body["kpis"]["exception_events"], ovr_body["count"])
+        self.assertEqual(ovr_body["kpis"]["warning_override_closes"], 1)
+        self.assertEqual(ovr_body["kpis"]["total_reopens"], 1)
+        self.assertEqual(ovr_body["kpis"]["clean_closes"], 0)
+        self.assertEqual(ovr_body["count"], 2)
 
         # Filter reopens only -> KPIs and table reflect the exact filtered scope
         res_reopen = self.client.get("/api/accounting/periods/governance-summary?year=2031&action=reopened")
@@ -4022,8 +4031,10 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         reopen_body = res_reopen.json()
         self.assertEqual(reopen_body["count"], 1)
         self.assertEqual(reopen_body["kpis"]["total_closes"], 0)
+        self.assertEqual(reopen_body["kpis"]["clean_closes"], 0)
         self.assertEqual(reopen_body["kpis"]["total_reopens"], 1)
-        self.assertEqual(reopen_body["kpis"]["warning_override_closes"], 1)
+        self.assertEqual(reopen_body["kpis"]["warning_override_closes"], 0)
+        self.assertEqual(reopen_body["kpis"]["exception_events"], 1)
         self.assertEqual(reopen_body["events"][0]["reason"], "Late vendor invoice")
 
         # Export CSV

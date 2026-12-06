@@ -2231,5 +2231,9 @@
   "Top governance actors": "Top governance actors",
   "Overrides": "Overrides",
   "Override": "Override",
-  "No governance events match the selected filters.": "No governance events match the selected filters."
+  "No governance events match the selected filters.": "No governance events match the selected filters.",
+  "Clean closes": "警告なし締め",
+  "Exception rate": "例外率",
+  "of closes": "締め処理中",
+  "of events": "全イベント中"
 }

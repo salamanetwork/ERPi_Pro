@@ -357,13 +357,18 @@ def period_governance_summary(request):
         from django.db.models import Q
         logs_qs = logs_qs.filter(Q(period__start__year=year_filter) | Q(period__end__year=year_filter))
 
-    def _is_override(item):
-        return (
-            item.action == PeriodCloseAuditLog.ACTION_REOPENED
-            or item.warnings_acknowledged
-            or item.warnings_count > 0
-            or bool((item.reason or "").strip())
+    def _is_warning_override(item):
+        return item.action == PeriodCloseAuditLog.ACTION_CLOSED and (
+            item.warnings_acknowledged or item.warnings_count > 0
         )
+
+    def _is_clean_close(item):
+        return item.action == PeriodCloseAuditLog.ACTION_CLOSED and not (
+            item.warnings_acknowledged or item.warnings_count > 0
+        )
+
+    def _is_exception_event(item):
+        return _is_warning_override(item) or item.action == PeriodCloseAuditLog.ACTION_REOPENED
 
     filtered_logs = list(logs_qs)
     if action_filter:
@@ -374,23 +379,47 @@ def period_governance_summary(request):
             if actor_filter in getattr(item.actor, "username", str(item.actor_id)).lower()
         ]
     if overrides_only:
-        filtered_logs = [item for item in filtered_logs if _is_override(item)]
+        filtered_logs = [item for item in filtered_logs if _is_exception_event(item)]
 
     total_closes = sum(1 for item in filtered_logs if item.action == PeriodCloseAuditLog.ACTION_CLOSED)
     total_reopens = sum(1 for item in filtered_logs if item.action == PeriodCloseAuditLog.ACTION_REOPENED)
-    warning_override_closes = sum(1 for item in filtered_logs if _is_override(item))
-    override_rate_pct = round((warning_override_closes / len(filtered_logs)) * 100, 1) if filtered_logs else 0.0
+    clean_closes = sum(1 for item in filtered_logs if _is_clean_close(item))
+    noted_clean_closes = sum(
+        1 for item in filtered_logs if _is_clean_close(item) and bool((item.reason or "").strip())
+    )
+    warning_override_closes = sum(1 for item in filtered_logs if _is_warning_override(item))
+    exception_events = warning_override_closes + total_reopens
+
+    warning_override_rate_pct = round((warning_override_closes / total_closes) * 100, 1) if total_closes else 0.0
+    clean_close_rate_pct = round((clean_closes / total_closes) * 100, 1) if total_closes else 0.0
+    reopen_rate_pct = round((total_reopens / len(filtered_logs)) * 100, 1) if filtered_logs else 0.0
+    override_rate_pct = round((exception_events / len(filtered_logs)) * 100, 1) if filtered_logs else 0.0
 
     actor_counts = {}
     for item in filtered_logs:
         uname = getattr(item.actor, "username", str(item.actor_id))
-        rec = actor_counts.setdefault(uname, {"actor_username": uname, "closes": 0, "reopens": 0, "overrides": 0, "total": 0})
+        rec = actor_counts.setdefault(
+            uname,
+            {
+                "actor_username": uname,
+                "closes": 0,
+                "clean_closes": 0,
+                "warning_overrides": 0,
+                "reopens": 0,
+                "overrides": 0,
+                "total": 0,
+            },
+        )
         rec["total"] += 1
         if item.action == PeriodCloseAuditLog.ACTION_CLOSED:
             rec["closes"] += 1
+            if _is_warning_override(item):
+                rec["warning_overrides"] += 1
+            else:
+                rec["clean_closes"] += 1
         elif item.action == PeriodCloseAuditLog.ACTION_REOPENED:
             rec["reopens"] += 1
-        if _is_override(item):
+        if _is_exception_event(item):
             rec["overrides"] += 1
 
     top_actors = sorted(actor_counts.values(), key=lambda x: (-x["total"], x["actor_username"]))[:5]
@@ -461,8 +490,14 @@ def period_governance_summary(request):
             "open_periods": open_periods,
             "closed_periods": closed_periods,
             "total_closes": total_closes,
+            "clean_closes": clean_closes,
+            "noted_clean_closes": noted_clean_closes,
             "total_reopens": total_reopens,
             "warning_override_closes": warning_override_closes,
+            "exception_events": exception_events,
+            "warning_override_rate_pct": warning_override_rate_pct,
+            "clean_close_rate_pct": clean_close_rate_pct,
+            "reopen_rate_pct": reopen_rate_pct,
             "override_rate_pct": override_rate_pct,
         },
         "top_actors": top_actors,
