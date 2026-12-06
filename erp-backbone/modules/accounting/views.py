@@ -357,31 +357,15 @@ def period_governance_summary(request):
         from django.db.models import Q
         logs_qs = logs_qs.filter(Q(period__start__year=year_filter) | Q(period__end__year=year_filter))
 
-    all_logs = list(logs_qs)
-    total_closes = sum(1 for item in all_logs if item.action == PeriodCloseAuditLog.ACTION_CLOSED)
-    total_reopens = sum(1 for item in all_logs if item.action == PeriodCloseAuditLog.ACTION_REOPENED)
-    warning_override_closes = sum(
-        1
-        for item in all_logs
-        if item.action == PeriodCloseAuditLog.ACTION_CLOSED and (item.warnings_acknowledged or item.warnings_count > 0)
-    )
-    override_rate_pct = round((warning_override_closes / total_closes) * 100, 1) if total_closes else 0.0
+    def _is_override(item):
+        return (
+            item.action == PeriodCloseAuditLog.ACTION_REOPENED
+            or item.warnings_acknowledged
+            or item.warnings_count > 0
+            or bool((item.reason or "").strip())
+        )
 
-    actor_counts = {}
-    for item in all_logs:
-        uname = getattr(item.actor, "username", str(item.actor_id))
-        rec = actor_counts.setdefault(uname, {"actor_username": uname, "closes": 0, "reopens": 0, "overrides": 0, "total": 0})
-        rec["total"] += 1
-        if item.action == PeriodCloseAuditLog.ACTION_CLOSED:
-            rec["closes"] += 1
-            if item.warnings_acknowledged or item.warnings_count > 0:
-                rec["overrides"] += 1
-        elif item.action == PeriodCloseAuditLog.ACTION_REOPENED:
-            rec["reopens"] += 1
-
-    top_actors = sorted(actor_counts.values(), key=lambda x: (-x["total"], x["actor_username"]))[:5]
-
-    filtered_logs = all_logs
+    filtered_logs = list(logs_qs)
     if action_filter:
         filtered_logs = [item for item in filtered_logs if item.action == action_filter]
     if actor_filter:
@@ -390,13 +374,26 @@ def period_governance_summary(request):
             if actor_filter in getattr(item.actor, "username", str(item.actor_id)).lower()
         ]
     if overrides_only:
-        filtered_logs = [
-            item for item in filtered_logs
-            if item.action == PeriodCloseAuditLog.ACTION_REOPENED
-            or item.warnings_acknowledged
-            or item.warnings_count > 0
-            or bool((item.reason or "").strip())
-        ]
+        filtered_logs = [item for item in filtered_logs if _is_override(item)]
+
+    total_closes = sum(1 for item in filtered_logs if item.action == PeriodCloseAuditLog.ACTION_CLOSED)
+    total_reopens = sum(1 for item in filtered_logs if item.action == PeriodCloseAuditLog.ACTION_REOPENED)
+    warning_override_closes = sum(1 for item in filtered_logs if _is_override(item))
+    override_rate_pct = round((warning_override_closes / len(filtered_logs)) * 100, 1) if filtered_logs else 0.0
+
+    actor_counts = {}
+    for item in filtered_logs:
+        uname = getattr(item.actor, "username", str(item.actor_id))
+        rec = actor_counts.setdefault(uname, {"actor_username": uname, "closes": 0, "reopens": 0, "overrides": 0, "total": 0})
+        rec["total"] += 1
+        if item.action == PeriodCloseAuditLog.ACTION_CLOSED:
+            rec["closes"] += 1
+        elif item.action == PeriodCloseAuditLog.ACTION_REOPENED:
+            rec["reopens"] += 1
+        if _is_override(item):
+            rec["overrides"] += 1
+
+    top_actors = sorted(actor_counts.values(), key=lambda x: (-x["total"], x["actor_username"]))[:5]
 
     rows = [
         {

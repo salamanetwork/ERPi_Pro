@@ -24,10 +24,10 @@
 
 ## 3. Journal Entry Blueprints (`v2.19.0`)
 
-### 3.1 Customer Prepayment Lifecycle (`IAS 21.16`)
-1. **Receive Customer Prepayment (`USD 1,000 @ 3.67 = AED 3,670.00`):** `Dr Bank 3,670.00 AED` / `Cr AR-PREPAY 3,670.00 AED`
-2. **Issue Customer Invoice (`USD 1,000 @ 3.70 = AED 3,700.00`):** `Dr AR Control 3,700.00 AED` / `Cr Revenue 3,700.00 AED`
-3. **Apply Prepayment to Invoice (`USD 1,000 @ 3.67`):** `Dr AR-PREPAY 3,670.00 AED` / `Cr AR Control 3,670.00 AED` (zero FX gain/loss).
+### 3.1 Customer Prepayment Lifecycle (`IAS 21.16` & `IFRIC 22`)
+1. **Receive Customer Prepayment (`USD 1,000 @ 3.67 = AED 3,670.00`):** `Dr Bank 3,670.00 AED` / `Cr SALES-PREPAY 3,670.00 AED`
+2. **Issue Customer Invoice (`USD 1,000` covered by prepayment @ historical `3.67` = `AED 3,670.00`, even if invoice spot is `3.70`):** `Dr SALES-AR 3,670.00 AED` / `Cr SALES-REV 3,670.00 AED` (IFRIC 22 locks covered revenue at prepayment rate; zero `FX-REALIZED`).
+3. **Apply Prepayment to Invoice (`USD 1,000 @ 3.67`):** `Dr SALES-PREPAY 3,670.00 AED` / `Cr SALES-AR 3,670.00 AED` (balances `SALES-AR` to `0.00 AED` with zero FX gain/loss).
 
 ### 3.2 Supplier Prepayment Lifecycle (`IAS 21.16`)
 1. **Pay Supplier Prepayment (`EUR 1,000 @ 4.00 = AED 4,000.00`):** `Dr AP-PREPAY 4,000.00 AED` / `Cr Bank 4,000.00 AED`
