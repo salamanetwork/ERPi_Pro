@@ -11,3 +11,13 @@
 | `FX-UNREALIZED-LOSS` | `expense` | IAS 21.28 | `FX-UNREALIZED` |
 
 > **Measurement Rule (IFRIC 22):** Non-monetary customer and supplier prepayments are translated at the historical exchange rate on initial recognition (`IAS 21.16`). When the related revenue or expense/asset is recognized, the covered portion is measured at that historical prepayment rate (`IFRIC 22 para 8–9`), ensuring zero orphaned base-currency residuals upon settlement.
+
+## Fixed-Asset Control & Disposal Accounts (`IAS 16` — `v2.22.0`)
+
+| Canonical Code | Kind | IFRS / IAS Reference | Role |
+| :--- | :--- | :--- | :--- |
+| `FIXED-ASSETS` | `asset` | IAS 16.15 / IAS 16.73(e) | Historical acquisition cost of property, plant, and equipment |
+| `ACCUM-DEPR` | `asset` | IAS 16.50 / IAS 16.73(e) | Contra-asset accumulated depreciation balance |
+| `DEPR-EXP` | `expense` | IAS 16.48 | Periodic straight-line depreciation expense |
+| `ASSET-DISPOSAL-GAIN` | `income` | IAS 16.68 / IAS 16.71 | Net gain recognized upon derecognition (`proceeds > NBV`) |
+| `ASSET-DISPOSAL-LOSS` | `expense` | IAS 16.68 / IAS 16.71 | Net loss recognized upon derecognition or scrap (`proceeds < NBV`) |

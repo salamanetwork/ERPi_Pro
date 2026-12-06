@@ -1,5 +1,18 @@
 # Changelog
 
+## [v2.22.0] - 2026-12-06
+**Commit:** `dfcac28` (`90c6d6d`) | **Focus:** Fixed-Asset Disposal & Derecognition (`IAS 16.67–72`) and Register Roll-Forward (`IAS 16.73(e)`)
+
+### English
+- **Fixed-Asset Disposal & Derecognition (`IAS 16.67–72`, `assets.0007`):** Added disposal fields on `Asset` and idempotent `POST /api/assets/<pk>/dispose` posting composite `asset_disposal` journal entries clearing `ACCUM-DEPR` and `FIXED-ASSETS`, recording proceeds and `ASSET-DISPOSAL-GAIN` / `ASSET-DISPOSAL-LOSS`, retiring `AssetProfile`, and enforcing unposted-depreciation guardrails (`409 finance_asset_unposted_depreciation_before_disposal`).
+- **Fixed-Asset Register & Roll-Forward Schedule (`IAS 16.73(e)`):** Added `GET /api/accounting/reports/asset-register` computing opening/closing cost and accumulated depreciation roll-forwards, closing NBV, automated GL reconciliation (`FIXED-ASSETS`, `ACCUM-DEPR`), and `UTF-8-SIG` CSV export.
+- **Frontend, i18n & Quality Gate:** Updated `AssetDetailPage.vue` and `AccountingPage.vue` across 14 locales (`2,312` paired keys), verified with clean `vite build`, `86/86` tests passing, and `32` module contracts verified.
+
+### العربية
+- **استبعاد الأصول الثابتة وإلغاء الاعتراف المحاسبي (`IAS 16.67–72`):** إضافة حقول الاستبعاد ونقطة النهاية `POST /api/assets/<pk>/dispose` لترحيل قيود `asset_disposal` المركبة وتصفية `ACCUM-DEPR` و`FIXED-ASSETS` وإثبات الربح أو الخسارة (`ASSET-DISPOSAL-GAIN` / `ASSET-DISPOSAL-LOSS`) وتقاعد ملف الأصل مع فرض ضوابط منع الاستبعاد قبل ترحيل الإهلاك السابق.
+- **سجل الأصول الثابتة وجدول الحركة (`IAS 16.73(e)`):** إضافة تقرير `GET /api/accounting/reports/asset-register` لحساب حركة التكلفة ومجمع الإهلاك وصافي القيمة الدفترية والمطابقة التلقائية مع الأستاذ العام وتصدير `CSV (UTF-8-SIG)`.
+- **الواجهة والترجمة وضمان الجودة:** تحديث `AssetDetailPage.vue` و`AccountingPage.vue` عبر 14 لغة (`2,312` مفتاحاً متطابقاً)، واجتياز `86/86` اختباراً و`32` عقد وحدة.
+
 ## [v2.21.1] - 2026-12-06
 **Commit:** `d6dc782` (`93cea87`) | **Focus:** Automated Depreciation Engine Hardening & IAS 16 Period-Close Gate
 

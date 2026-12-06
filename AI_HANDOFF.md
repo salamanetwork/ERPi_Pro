@@ -2,12 +2,12 @@
 
 > **AI Agent Rule:** This is the ONLY canonical handoff file in the repository. Do not look for duplicates in `docs/` or `erp-backbone/`.
 
-## 1. Current Verified Release (`v2.21.1` — 2026-12-06)
-- **Branch:** `master` (tagged `v2.21.1` at `d6dc782`)
-- **Official Release Tag:** `v2.21.1` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.21.1`)
-- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_21_1.md`
-- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_21_1_AR.md`
-- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_21_1.md`
+## 1. Current Verified Release (`v2.22.0` — 2026-12-06)
+- **Branch:** `master` (tagged `v2.22.0` at `dfcac28`, implementation `90c6d6d`)
+- **Official Release Tag:** `v2.22.0` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.22.0`)
+- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_22_0.md`
+- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_22_0_AR.md`
+- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_22_0.md`
 
 ## 2. Canonical Monorepo Structure
 - **Backend (Django + DRF):** `erp-backbone/` (Python 3.11 venv: `.venv/bin/python`)
@@ -15,16 +15,17 @@
 - **Canonical Handoff & Checkpoint Files:**
   - `AI_HANDOFF.md` (Root — Architecture, verified baseline, release timeline)
   - `SESSION_HANDOFF.md` (Root — Active session state & next priority)
-  - `docs/checkpoints/CHECKPOINT_V2_21_1.md` (Latest verified checkpoint)
-  - `docs/acceptance/ACCEPTANCE_V2_21_1_AR.md` (Latest Arabic acceptance report)
-  - `docs/releases/RELEASE_NOTES_V2_21_1.md` (Latest release notes)
+  - `docs/checkpoints/CHECKPOINT_V2_22_0.md` (Latest verified checkpoint)
+  - `docs/acceptance/ACCEPTANCE_V2_22_0_AR.md` (Latest Arabic acceptance report)
+  - `docs/releases/RELEASE_NOTES_V2_22_0.md` (Latest release notes)
   - `docs/guides/erpi_pro_master_handoff_roadmap.md` (Master feature roadmap)
 
-## 3. Verified Quality Gates (`v2.21.1`)
-- **Accounting, Assets, Sales & Contract Tests:** `manage.py test accounting assets sales backbone.test_module_contract -v 2` -> `84/84 tests passed (OK)`; `manage.py audit_modules` -> `32 contracts passed`
-- **Frontend i18n & Build:** `npm run check:i18n` + `vite build` across `14` locales (`2,278` paired keys across `AssetDetailPage.vue`, `AccountingPage.vue`, `errors.json`) -> Clean
+## 3. Verified Quality Gates (`v2.22.0`)
+- **Accounting, Assets, Sales & Contract Tests:** `manage.py test accounting assets sales backbone.test_module_contract -v 2` -> `86/86 tests passed (OK)`; `manage.py audit_modules` -> `32 contracts passed`
+- **Frontend i18n & Build:** `npm run check:i18n` + `npx vue-tsc --noEmit` + `vite build` across `14` locales (`2,312` paired keys across `AssetDetailPage.vue`, `AccountingPage.vue`, `errors.json`) -> Clean
 
 ## 4. Recent Release Timeline (LIFO)
+- **`v2.22.0` (2026-12-06, `dfcac28`):** Priority 10 — Fixed-Asset Disposal & Derecognition (`IAS 16.67–72`, `assets` migration `0007`, idempotent `POST /api/assets/<pk>/dispose`, composite `asset_disposal` journal posting, `ASSET-DISPOSAL-GAIN` / `ASSET-DISPOSAL-LOSS`, unposted-depreciation guardrails) and Fixed-Asset Register & Roll-Forward Schedule (`IAS 16.73(e)`, `GET /api/accounting/reports/asset-register`, GL reconciliation, `UTF-8-SIG` CSV export), `AssetDetailPage.vue` & `AccountingPage.vue` across 14 locales (`2,312` paired keys), `86/86` tests and `32/32` module contracts verified.
 - **`v2.21.1` (2026-12-06, `d6dc782`):** Automated Depreciation Engine Hardening & IAS 16 Period-Close Gate — supplementary delta runs (`run_sequence`, `accounting` migration `0031`), `WARN` downgrade on `unposted_period_depreciation` for late-added assets, strict `Account.kind` validation (`409 finance_depreciation_account_kind_mismatch`), final-month rounding absorption to `salvage_value`, `available_for_use_date` commencement (`assets` migration `0006`, IAS 16.55), prospective estimate recalculation preserving historical entries (IAS 16.61), `AssetDetailPage.vue` & `AccountingPage.vue` updates across 14 locales (`2,278` paired keys), `84/84` tests passing and `32/32` module contracts verified.
 - **`v2.21.0` (2026-12-06, `7364b90`):** Priority 9 — Automated Fixed-Asset Straight-Line Depreciation Engine & Period-Close Readiness Gate (`assets` migration `0005`, `accounting` migration `0030`, `depreciation-preview`, idempotent `depreciation-run`, `depreciation-runs`, `unposted_period_depreciation` 8th readiness check, `66/66` tests and `32/32` module contracts passing).
 - **`v2.20.22` (2026-12-06, `a7355b5`):** Priority 8 — Period Close Governance Policies, Reopen Segregation of Duties (SoD) & Outbox Escalation Alerts (`GET/POST /api/accounting/periods/governance-policy`, migration `0029`, `finance_override_reason_required` & `finance_reopen_sod_violation` enforcement, async `OutboxEvent` alerts, `62/62` accounting tests passing).

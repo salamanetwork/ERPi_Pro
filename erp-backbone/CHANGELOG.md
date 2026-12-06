@@ -1,5 +1,11 @@
 # Changelog
 
+## [v2.22.0] - 2026-12-06
+
+### Added
+- **Fixed-Asset Disposal & Derecognition (`IAS 16.67–72`, `assets.0007`, `POST /api/assets/<pk>/dispose`):** Added disposal tracking fields (`disposal_date`, `disposal_type`, `disposal_proceeds`, `disposal_gain_loss`, `disposal_entry_id`, `disposal_notes`), idempotent composite `asset_disposal` journal posting (`ACCUM-DEPR`, `FIXED-ASSETS`, `ASSET-DISPOSAL-GAIN` / `ASSET-DISPOSAL-LOSS`), `AssetProfile.state = "retired"` transition, and pre-disposal unposted depreciation guardrails (`409 finance_asset_unposted_depreciation_before_disposal`).
+- **Fixed-Asset Register & Roll-Forward Schedule (`IAS 16.73(e)`, `GET /api/accounting/reports/asset-register`):** Added per-asset and grouped (`site` / `category`) cost and accumulated depreciation roll-forward schedule, automated General Ledger reconciliation against `FIXED-ASSETS` and `ACCUM-DEPR`, and `UTF-8-SIG` CSV export (`86/86` tests and `32/32` contracts passing).
+
 ## [v2.21.1] - 2026-12-06
 
 ### Added

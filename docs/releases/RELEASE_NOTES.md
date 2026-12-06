@@ -1,3 +1,17 @@
+# Release Notes — `v2.22.0` (2026-12-06)
+
+- **Branch:** `master`
+- **Release Tag:** `v2.22.0` (`dfcac28`, implementation `90c6d6d`)
+- **Milestone:** Priority 10 — Fixed-Asset Disposal & Derecognition (`IAS 16.67–72`) and Fixed-Asset Register & Roll-Forward Schedule (`IAS 16.73(e)`)
+- **Details:** See `RELEASE_NOTES_V2_22_0.md` and `CHECKPOINT_V2_22_0.md`.
+
+## Highlights
+1. **Fixed-Asset Disposal & Derecognition (`assets.0007`, `POST /api/assets/<pk>/dispose`):** Composite `asset_disposal` journal entries clearing `ACCUM-DEPR` and `FIXED-ASSETS`, recording proceeds and `ASSET-DISPOSAL-GAIN` / `ASSET-DISPOSAL-LOSS`, retiring `AssetProfile`, and enforcing unposted-depreciation guardrails (`409 finance_asset_unposted_depreciation_before_disposal`).
+2. **Fixed-Asset Register & Roll-Forward Schedule (`GET /api/accounting/reports/asset-register`):** Full `IAS 16.73(e)` roll-forward table (Opening Cost, Additions, Disposals, Closing Cost, Accum. Depr. Roll-Forward, Closing NBV) with automated GL reconciliation and `UTF-8-SIG` CSV export.
+3. **Frontend, 14-Locale i18n & Quality Gate:** Updated `AssetDetailPage.vue` and `AccountingPage.vue` across 14 locales (`2,312` paired keys), `86/86` tests passing, and `32/32` module contracts verified.
+
+---
+
 # Release Notes — `v2.21.1` (2026-12-06)
 
 - **Branch:** `master`
