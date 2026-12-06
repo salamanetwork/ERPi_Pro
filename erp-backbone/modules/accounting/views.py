@@ -220,21 +220,36 @@ def close(request, pk):
             readiness = evaluate_period_close_readiness(django_apps, period)
             if not readiness.get("can_close") or readiness.get("status") == "BLOCKED":
                 raise Problem("finance_period_blocked", 409)
-            if int(readiness.get("warnings_count") or 0) > 0 and not acknowledge_warnings:
+            warnings_cnt = int(readiness.get("warnings_count") or 0)
+            if warnings_cnt > 0 and not acknowledge_warnings:
                 raise Problem("finance_period_warnings_unacknowledged", 409)
+            min_len = max(3, int(ledger.min_governance_reason_length or 3))
+            if warnings_cnt > 0 and ledger.require_override_reason and len(reason) < min_len:
+                raise Problem("finance_override_reason_required", 400)
             period.closed_at = timezone.now()
             period.save(update_fields=["closed_at"])
-            PeriodCloseAuditLog.objects.create(
+            is_override = bool(acknowledge_warnings and warnings_cnt > 0)
+            audit_log = PeriodCloseAuditLog.objects.create(
                 period=period,
                 action=PeriodCloseAuditLog.ACTION_CLOSED,
                 actor=request.user,
                 readiness_status=str(readiness.get("status") or ""),
-                warnings_count=int(readiness.get("warnings_count") or 0),
+                warnings_count=warnings_cnt,
                 blocking_count=int(readiness.get("blocking_count") or 0),
-                warnings_acknowledged=bool(acknowledge_warnings and int(readiness.get("warnings_count") or 0) > 0),
+                warnings_acknowledged=is_override,
                 reason=reason,
                 readiness_snapshot=readiness,
             )
+            if is_override and ledger.emit_governance_outbox_alerts:
+                from backbone.models import OutboxEvent
+                OutboxEvent.objects.get_or_create(
+                    key=f"accounting:period-override:{audit_log.pk}",
+                    defaults={
+                        "module": MODULE,
+                        "object_id": period.pk,
+                        "event": "period.warning_override",
+                    },
+                )
             audit(request.user, "accounting.period.close", period.start.isoformat())
         return {"closed_at": period.closed_at}
 
@@ -485,6 +500,12 @@ def period_governance_summary(request):
         return resp
 
     return {
+        "policy": {
+            "require_override_reason": bool(ledger.require_override_reason),
+            "min_governance_reason_length": int(ledger.min_governance_reason_length or 3),
+            "enforce_reopen_sod": bool(ledger.enforce_reopen_sod),
+            "emit_governance_outbox_alerts": bool(ledger.emit_governance_outbox_alerts),
+        },
         "kpis": {
             "total_periods": total_periods,
             "open_periods": open_periods,
@@ -1010,22 +1031,44 @@ def reopen_period(request, pk):
     require_finance(request.user, "close")
     data = body(request) if request.body else {}
     reason = str(data.get("reason") or "").strip()[:1000]
-    if len(reason) < 3:
-        raise Problem("finance_reopen_reason_required", 400)
     with transaction.atomic():
         ledger = ledger_lock()
+        min_len = max(3, int(ledger.min_governance_reason_length or 3)) if ledger.require_override_reason else 3
+        if len(reason) < min_len:
+            raise Problem("finance_reopen_reason_required", 400)
         period = find(Period, ledger, pk)
         if Period.objects.filter(ledger=ledger, start__gt=period.start, closed_at__isnull=False).exists():
             raise Problem("finance_newer_period_closed", 409)
         if period.closed_at:
+            if ledger.enforce_reopen_sod:
+                last_close = (
+                    PeriodCloseAuditLog.objects.filter(
+                        period=period,
+                        action=PeriodCloseAuditLog.ACTION_CLOSED,
+                    )
+                    .order_by("-created_at", "-id")
+                    .first()
+                )
+                if last_close and last_close.actor_id == request.user.id:
+                    raise Problem("finance_reopen_sod_violation", 403)
             period.closed_at = None
             period.save(update_fields=["closed_at"])
-            PeriodCloseAuditLog.objects.create(
+            reopen_log = PeriodCloseAuditLog.objects.create(
                 period=period,
                 action=PeriodCloseAuditLog.ACTION_REOPENED,
                 actor=request.user,
                 reason=reason,
             )
+            if ledger.emit_governance_outbox_alerts:
+                from backbone.models import OutboxEvent
+                OutboxEvent.objects.get_or_create(
+                    key=f"accounting:period-reopen:{reopen_log.pk}",
+                    defaults={
+                        "module": MODULE,
+                        "object_id": period.pk,
+                        "event": "period.reopened",
+                    },
+                )
             audit(request.user, "accounting.period.reopen", period.start.isoformat())
         return {"closed_at": None}
 
@@ -1297,3 +1340,45 @@ def fx_adjustment_links(request):
         return resp
 
     return {"count": len(links), "links": links}
+
+
+@endpoint("GET", "POST", module=MODULE)
+def period_governance_policy(request):
+    if request.method == "POST":
+        require_finance(request.user, "setup")
+        data = body(request) if request.body else {}
+        with transaction.atomic():
+            ledger = ledger_lock()
+            update_fields = []
+            if "require_override_reason" in data:
+                ledger.require_override_reason = bool(data["require_override_reason"])
+                update_fields.append("require_override_reason")
+            if "min_governance_reason_length" in data:
+                try:
+                    val = int(data["min_governance_reason_length"])
+                except (TypeError, ValueError):
+                    raise Problem("invalid_governance_reason_length", 400)
+                if val < 3 or val > 500:
+                    raise Problem("invalid_governance_reason_length", 400)
+                ledger.min_governance_reason_length = val
+                update_fields.append("min_governance_reason_length")
+            if "enforce_reopen_sod" in data:
+                ledger.enforce_reopen_sod = bool(data["enforce_reopen_sod"])
+                update_fields.append("enforce_reopen_sod")
+            if "emit_governance_outbox_alerts" in data:
+                ledger.emit_governance_outbox_alerts = bool(data["emit_governance_outbox_alerts"])
+                update_fields.append("emit_governance_outbox_alerts")
+            if update_fields:
+                ledger.save(update_fields=update_fields)
+                audit(request.user, "accounting.governance.policy.update", ",".join(update_fields))
+    else:
+        require_finance(request.user, "view")
+        with transaction.atomic():
+            ledger = ledger_lock()
+
+    return {
+        "require_override_reason": bool(ledger.require_override_reason),
+        "min_governance_reason_length": int(ledger.min_governance_reason_length or 3),
+        "enforce_reopen_sod": bool(ledger.enforce_reopen_sod),
+        "emit_governance_outbox_alerts": bool(ledger.emit_governance_outbox_alerts),
+    }

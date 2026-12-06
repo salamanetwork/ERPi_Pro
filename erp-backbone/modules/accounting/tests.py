@@ -4044,3 +4044,106 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         csv_text = res_csv.content.decode("utf-8-sig")
         self.assertIn("period_start,period_end,action,actor,timestamp", csv_text)
         self.assertIn("Late vendor invoice", csv_text)
+
+
+    def test_period_governance_policies_sod_and_outbox_alerts(self):
+        """Priority 8: Governance policies enforce override reasons, reopen SoD, and emit OutboxEvent alerts."""
+        from datetime import date
+        from unittest.mock import patch
+        from django.contrib.auth import get_user_model
+        from django.utils import timezone
+        from accounting.models import Ledger, Period, PeriodCloseAuditLog
+        from backbone.models import OutboxEvent, Assignment
+
+        ledger = Ledger.objects.first()
+        p_pol = Period.objects.create(
+            ledger=ledger,
+            start=date(2034, 1, 1),
+            end=date(2034, 1, 31),
+        )
+        Period.objects.filter(ledger=ledger, start__lt=p_pol.start, closed_at__isnull=True).update(closed_at=timezone.now())
+        actor = get_user_model().objects.first()
+
+        warn_readiness = {
+            "status": "WARN",
+            "can_close": True,
+            "warnings_count": 1,
+            "blocking_count": 0,
+            "checks": [],
+        }
+
+        # 1. Update governance policy via POST /api/accounting/periods/governance-policy
+        res_pol = self.client.post(
+            "/api/accounting/periods/governance-policy",
+            data='{"require_override_reason": true, "min_governance_reason_length": 12, "enforce_reopen_sod": true, "emit_governance_outbox_alerts": true}',
+            content_type="application/json",
+        )
+        self.assertEqual(res_pol.status_code, 200)
+        self.assertEqual(res_pol.json()["min_governance_reason_length"], 12)
+        self.assertTrue(res_pol.json()["enforce_reopen_sod"])
+
+        with patch("accounting.prepayment_audit.evaluate_period_close_readiness", return_value=warn_readiness):
+            # 2. Closing with warnings acknowledged but short reason (< 12 chars) fails with 400 finance_override_reason_required
+            res_short = self.client.post(
+                f"/api/accounting/periods/{p_pol.pk}/close",
+                data='{"acknowledge_warnings": true, "reason": "short"}',
+                content_type="application/json",
+            )
+            self.assertEqual(res_short.status_code, 400)
+            self.assertIn("finance_override_reason_required", str(res_short.json()))
+
+            # 3. Closing with valid 12+ char reason succeeds and emits OutboxEvent period.warning_override
+            res_ok = self.client.post(
+                f"/api/accounting/periods/{p_pol.pk}/close",
+                data='{"acknowledge_warnings": true, "reason": "Approved FX variance below threshold"}',
+                content_type="application/json",
+            )
+            self.assertEqual(res_ok.status_code, 200)
+
+        close_log = PeriodCloseAuditLog.objects.filter(period=p_pol, action="closed").first()
+        self.assertIsNotNone(close_log)
+        self.assertTrue(
+            OutboxEvent.objects.filter(
+                key=f"accounting:period-override:{close_log.pk}",
+                module="accounting",
+                event="period.warning_override",
+            ).exists()
+        )
+
+        # 4. Same user attempting to reopen is blocked by SoD with 403 finance_reopen_sod_violation
+        res_sod = self.client.post(
+            f"/api/accounting/periods/{p_pol.pk}/reopen",
+            data='{"reason": "Valid 12+ character reopen justification"}',
+            content_type="application/json",
+        )
+        self.assertEqual(res_sod.status_code, 403)
+        self.assertIn("finance_reopen_sod_violation", str(res_sod.json()))
+
+        # 5. A second authorized finance closer can reopen and emits OutboxEvent period.reopened
+        User = get_user_model()
+        from backbone.mfa import VERIFIED, stamp
+        from backbone.models import Authenticator
+        second_closer = User.objects.create_user(username="finance_reviewer_sod", password="x", is_staff=actor.is_staff, is_superuser=actor.is_superuser)
+        for a in Assignment.objects.filter(user=actor):
+            Assignment.objects.create(user=second_closer, role=a.role, site=a.site)
+        self.client.force_login(second_closer)
+        device2 = Authenticator.objects.create(user=second_closer, encrypted_key="test-session-only-2")
+        sess2 = self.client.session
+        sess2[VERIFIED] = stamp(device2)
+        sess2.save()
+
+        res_reopen = self.client.post(
+            f"/api/accounting/periods/{p_pol.pk}/reopen",
+            data='{"reason": "Reviewer approved post-close adjustment"}',
+            content_type="application/json",
+        )
+        self.assertEqual(res_reopen.status_code, 200)
+        reopen_log = PeriodCloseAuditLog.objects.filter(period=p_pol, action="reopened").first()
+        self.assertIsNotNone(reopen_log)
+        self.assertTrue(
+            OutboxEvent.objects.filter(
+                key=f"accounting:period-reopen:{reopen_log.pk}",
+                module="accounting",
+                event="period.reopened",
+            ).exists()
+        )

@@ -2235,5 +2235,18 @@
   "Clean closes": "إقفالات نظيفة",
   "Exception rate": "معدل الاستثناءات",
   "of closes": "من الإقفالات",
-  "of events": "من الأحداث"
+  "of events": "من الأحداث",
+  "Period close governance policies": "سياسات حوكمة إقفال الفترات المالية",
+  "Configure mandatory override justification, reopen segregation of duties (SoD), and outbox escalation alerts.": "ضبط إلزامية تبرير تجاوز التحذيرات، وفصل المهام (SoD) عند إعادة الفتح، وتنبيهات التصعيد عبر صندوق الصادر.",
+  "Save governance policy": "حفظ سياسة الحوكمة",
+  "Require reason when overriding close warnings": "إلزام إدخال سبب عند تجاوز تحذيرات الإقفال",
+  "Minimum justification length": "الحد الأدنى لطول التبرير",
+  "Enforce reopen Segregation of Duties (SoD)": "تطبيق فصل المهام (SoD) عند إعادة الفتح",
+  "Emit outbox escalation alerts": "إرسال تنبيهات تصعيد عبر صندوق الصادر",
+  "Mandatory override justification for audit log:": "تبرير تجاوز التحذيرات الإلزامي لسجل التدقيق:",
+  "Override justification must meet the minimum governance length.": "يجب أن يستوفي تبرير التجاوز الحد الأدنى للطول المحدد في سياسة الحوكمة.",
+  "Governance policy updated.": "تم تحديث سياسة الحوكمة.",
+  "Provide a justification meeting the minimum governance length when overriding warnings or reopening a period.": "يرجى تقديم تبرير يستوفي الحد الأدنى لطول الحوكمة عند تجاوز التحذيرات أو إعادة فتح الفترة.",
+  "Saving...": "جارٍ الحفظ...",
+  "Segregation of duties prevents the user who closed this period from reopening it.": "يمنع مبدأ فصل المهام (SoD) المستخدم الذي أغلق هذه الفترة من إعادة فتحها."
 }

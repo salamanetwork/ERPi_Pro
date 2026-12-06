@@ -55,6 +55,10 @@ class Ledger(models.Model):
     cutoff = models.DateField(null=True)
     activated_at = models.DateTimeField(null=True)
     activated_by = models.CharField(max_length=150, blank=True)
+    require_override_reason = models.BooleanField(default=True)
+    min_governance_reason_length = models.PositiveSmallIntegerField(default=3)
+    enforce_reopen_sod = models.BooleanField(default=False)
+    emit_governance_outbox_alerts = models.BooleanField(default=True)
 
 
 class Period(models.Model):
