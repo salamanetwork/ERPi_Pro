@@ -6,8 +6,8 @@
 - **Branch:** `master` (synced with `origin/master` at `a97e2e3`)
 - **Official Release Tag:** `v2.20.19` (`[https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.20.19](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.20.19)`)
 - **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_20_19.md`
-- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_20_18_AR.md`
-- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_20_18.md`
+- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_20_19_AR.md`
+- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_20_19.md`
 
 ## 2. Canonical Monorepo Structure
 - **Backend (Django + DRF):** `erp-backbone/` (Python 3.11 venv: `.venv/bin/python`)
