@@ -1577,3 +1577,358 @@ def asset_register_report(request):
         return resp
 
     return payload
+
+
+@endpoint("GET", "POST", module=MODULE)
+def amortization_schedules(request):
+    from .models import AmortizationSchedule
+    from .amortization import resolve_schedule_accounts, serialize_schedule
+
+    if request.method == "GET":
+        require_finance(request.user, "view")
+        with transaction.atomic():
+            ledger = ledger_lock()
+        allowed_sites = scopes(request.user, "accounting.view")
+        qs = (
+            AmortizationSchedule.objects.filter(ledger=ledger)
+            .select_related("deferral_account", "recognition_account")
+            .order_by("code", "id")
+        )
+        if None not in allowed_sites:
+            scoped = [s for s in allowed_sites if s is not None]
+            qs = qs.filter(Q(site_id__in=scoped) | Q(site_id__isnull=True))
+        status_filter = (request.GET.get("status") or "").strip().lower()
+        if status_filter in ("active", "completed", "cancelled"):
+            qs = qs.filter(status=status_filter)
+        type_filter = (request.GET.get("schedule_type") or "").strip().lower()
+        if type_filter in ("prepaid_expense", "deferred_revenue"):
+            qs = qs.filter(schedule_type=type_filter)
+        return {"items": [serialize_schedule(r) for r in qs]}
+
+    require_finance(request.user, "post")
+    data = body(request)
+    code = string(data, "code", 48).strip().upper()
+    name = string(data, "name", 160).strip()
+    schedule_type = string(data, "schedule_type", 24).strip().lower()
+    if schedule_type not in (
+        AmortizationSchedule.TYPE_PREPAID_EXPENSE,
+        AmortizationSchedule.TYPE_DEFERRED_REVENUE,
+    ):
+        raise Problem("invalid_schedule_type")
+    start_date = day_field(data, "start_date")
+    try:
+        total_months = int(data.get("total_months"))
+    except (TypeError, ValueError):
+        raise Problem("invalid_total_months")
+    if total_months < 1 or total_months > 360:
+        raise Problem("invalid_total_months")
+    try:
+        total_amount = Decimal(str(data.get("total_amount"))).quantize(Decimal("0.01"))
+    except Exception:
+        raise Problem("invalid_total_amount")
+    if total_amount <= Decimal("0.00"):
+        raise Problem("invalid_total_amount")
+
+    reference_number = string(data, "reference_number", 80, required=False) or ""
+    notes = string(data, "notes", 1000, required=False) or ""
+    deferral_id = _parse_optional_id(str(data.get("deferral_account_id") or ""), "invalid_deferral_account")
+    recognition_id = _parse_optional_id(str(data.get("recognition_account_id") or ""), "invalid_recognition_account")
+    site_id = _parse_optional_id(str(data.get("site_id") or ""), "invalid_site")
+    center_id = _parse_optional_id(str(data.get("cost_center_id") or ""), "invalid_cost_center")
+
+    def create():
+        with transaction.atomic():
+            ledger = ledger_lock()
+            if AmortizationSchedule.objects.filter(ledger=ledger, code=code).exists():
+                raise Problem("duplicate_schedule_code", 409)
+            def_acct, rec_acct = resolve_schedule_accounts(ledger, schedule_type, deferral_id, recognition_id)
+            center = find(Reference, ledger, center_id) if center_id else None
+            username = request.user.get_username() if hasattr(request.user, "get_username") else str(request.user)
+            row = AmortizationSchedule.objects.create(
+                ledger=ledger,
+                code=code,
+                name=name,
+                schedule_type=schedule_type,
+                reference_number=reference_number,
+                start_date=start_date,
+                total_months=total_months,
+                total_amount=total_amount,
+                deferral_account=def_acct,
+                recognition_account=rec_acct,
+                site_id=site_id,
+                cost_center=center,
+                notes=notes,
+                created_by=username,
+            )
+            audit(request.user, "accounting.amortization.create", row)
+            return serialize_schedule(row)
+
+    return once(request, "accounting.amortization.create", {"code": code}, create)
+
+
+@endpoint("POST", module=MODULE)
+def amortization_schedule_cancel(request, pk):
+    from .models import AmortizationSchedule
+    from .amortization import serialize_schedule
+
+    require_finance(request.user, "post")
+    data = body(request) if request.body else {}
+    reason = string(data, "reason", 300, required=False) or ""
+    with transaction.atomic():
+        ledger = ledger_lock()
+        row = find(AmortizationSchedule, ledger, pk)
+        if row.status == AmortizationSchedule.STATUS_COMPLETED:
+            raise Problem("finance_schedule_already_completed", 409)
+        if row.status == AmortizationSchedule.STATUS_CANCELLED:
+            return serialize_schedule(row)
+        row.status = AmortizationSchedule.STATUS_CANCELLED
+        row.cancelled_on = timezone.localdate()
+        row.cancel_reason = reason
+        row.save(update_fields=["status", "cancelled_on", "cancel_reason"])
+        audit(request.user, "accounting.amortization.cancel", row, reason=reason)
+        return serialize_schedule(row)
+
+
+@endpoint("GET", module=MODULE)
+def period_amortization_preview(request, pk):
+    from .amortization import preview_period_amortization
+
+    require_finance(request.user, "view")
+    allowed_sites = scopes(request.user, "accounting.view")
+    site_filter = _parse_optional_id(request.GET.get("site_id"))
+    with transaction.atomic():
+        ledger = ledger_lock()
+        period = find(Period, ledger, pk)
+    return preview_period_amortization(ledger, period, allowed_sites=allowed_sites, site_filter=site_filter)
+
+
+@endpoint("POST", module=MODULE)
+def period_amortization_run(request, pk):
+    from .amortization import run_period_amortization
+
+    require_finance(request.user, "post")
+
+    def run():
+        with transaction.atomic():
+            ledger = ledger_lock()
+            period = find(Period, ledger, pk)
+            return run_period_amortization(ledger, period, request.user)
+
+    return once(request, "accounting.amortization.run", {"period": pk}, run)
+
+
+@endpoint("GET", module=MODULE)
+def amortization_runs(request):
+    from .models import AmortizationRun
+
+    require_finance(request.user, "view")
+    with transaction.atomic():
+        ledger = ledger_lock()
+    qs = (
+        AmortizationRun.objects.filter(ledger=ledger)
+        .select_related("period", "entry")
+        .prefetch_related("lines")
+        .order_by("-run_date", "-id")[:50]
+    )
+    items = []
+    for r in qs:
+        items.append({
+            "id": r.id,
+            "period_id": r.period_id,
+            "period_start": r.period.start.isoformat(),
+            "period_end": r.period.end.isoformat(),
+            "run_sequence": r.run_sequence,
+            "run_date": r.run_date.isoformat(),
+            "schedules_count": r.schedules_count,
+            "prepaid_total": str(r.prepaid_total),
+            "deferred_revenue_total": str(r.deferred_revenue_total),
+            "total_amount": str(r.total_amount),
+            "entry_id": r.entry_id,
+            "entry_number": r.entry.number,
+            "created_by": r.created_by,
+            "lines": [
+                {
+                    "id": ln.id,
+                    "schedule_id": ln.schedule_id,
+                    "schedule_code": ln.schedule_code,
+                    "schedule_name": ln.schedule_name,
+                    "schedule_type": ln.schedule_type,
+                    "month_number": ln.month_number,
+                    "amount": str(ln.amount),
+                    "amortized_after": str(ln.amortized_after),
+                    "remaining_after": str(ln.remaining_after),
+                }
+                for ln in r.lines.all()
+            ],
+        })
+    return {"items": items}
+
+
+@endpoint("GET", module=MODULE)
+def amortization_schedule_report(request):
+    import csv
+    import io
+    from django.http import HttpResponse
+    from .models import AmortizationSchedule
+    from .amortization import serialize_schedule
+
+    require_finance(request.user, "view")
+    with transaction.atomic():
+        ledger = ledger_lock()
+    allowed_sites = scopes(request.user, "accounting.view")
+    site_filter = _parse_optional_id(request.GET.get("site_id"))
+    qs = (
+        AmortizationSchedule.objects.filter(ledger=ledger)
+        .select_related("deferral_account", "recognition_account")
+        .order_by("code", "id")
+    )
+    if None not in allowed_sites:
+        scoped = [s for s in allowed_sites if s is not None]
+        qs = qs.filter(Q(site_id__in=scoped) | Q(site_id__isnull=True))
+    if site_filter is not None:
+        qs = qs.filter(site_id=site_filter)
+
+    rows = [serialize_schedule(r) for r in qs]
+    prepaid_rem = sum((Decimal(r["remaining_amount"]) for r in rows if r["schedule_type"] == "prepaid_expense"), Decimal("0.00"))
+    deferred_rem = sum((Decimal(r["remaining_amount"]) for r in rows if r["schedule_type"] == "deferred_revenue"), Decimal("0.00"))
+    payload = {
+        "currency": ledger.currency,
+        "summary": {
+            "total_schedules": len(rows),
+            "prepaid_remaining_total": str(prepaid_rem.quantize(Decimal("0.01"))),
+            "deferred_revenue_remaining_total": str(deferred_rem.quantize(Decimal("0.01"))),
+        },
+        "items": rows,
+    }
+    if (request.GET.get("format") or "").strip().lower() == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "Code", "Name", "Type", "Reference", "Start Date", "Total Months",
+            "Months Recognized", "Total Amount", "Amortized Amount", "Remaining Amount",
+            "Deferral Account", "Recognition Account", "Status",
+        ])
+        for r in rows:
+            writer.writerow([
+                r["code"], r["name"], r["schedule_type"], r["reference_number"], r["start_date"],
+                r["total_months"], r["months_recognized"], r["total_amount"], r["amortized_amount"],
+                r["remaining_amount"], r["deferral_account_code"], r["recognition_account_code"], r["status"],
+            ])
+        csv_bytes = ("﻿" + buf.getvalue()).encode("utf-8")
+        resp = HttpResponse(csv_bytes, content_type="text/csv; charset=utf-8")
+        resp["Content-Disposition"] = 'attachment; filename="amortization_schedules.csv"'
+        return resp
+    return payload
+
+
+@endpoint("GET", module=MODULE)
+def comparative_statement_report(request):
+    import csv
+    import io
+    from datetime import timedelta
+    from django.http import HttpResponse
+    from .comparative_statements import (
+        build_comparative_balance_sheet,
+        build_comparative_income_statement,
+    )
+
+    require_finance(request.user, "view")
+    ledger = Ledger.objects.get(pk=1)
+    allowed_sites = scopes(request.user, "accounting.view")
+    site_filter = _parse_optional_id(request.GET.get("site_id"))
+    if site_filter is not None and None not in allowed_sites and site_filter not in allowed_sites:
+        raise Problem("forbidden", 403)
+    center_filter = _parse_optional_id(request.GET.get("cost_center_id"))
+    statement = (request.GET.get("statement") or "income_statement").strip().lower()
+    if statement in ("profit_loss", "pnl"):
+        statement = "income_statement"
+
+    if statement == "income_statement":
+        start = day_field(request.GET, "start")
+        end = day_field(request.GET, "end")
+        compare_mode = (request.GET.get("compare_mode") or "prior_period").strip().lower()
+        compare_start = None
+        compare_end = None
+        if compare_mode == "prior_period":
+            if request.GET.get("compare_start") and request.GET.get("compare_end"):
+                compare_start = day_field(request.GET, "compare_start")
+                compare_end = day_field(request.GET, "compare_end")
+            else:
+                span_days = (end - start).days + 1
+                compare_end = start - timedelta(days=1)
+                compare_start = compare_end - timedelta(days=span_days - 1)
+        payload = build_comparative_income_statement(
+            ledger,
+            start=start,
+            end=end,
+            compare_mode=compare_mode,
+            compare_start=compare_start,
+            compare_end=compare_end,
+            allowed_sites=allowed_sites,
+            site_filter=site_filter,
+            cost_center_id=center_filter,
+        )
+        if (request.GET.get("format") or "").strip().lower() == "csv":
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow([
+                "Section", "Account Code", "Account Name",
+                f"Current ({start.isoformat()}..{end.isoformat()})",
+                f"Comparative ({payload['comparative_period']['label']})",
+                "Variance", "Variance %",
+            ])
+            for sec_key in ("revenue", "expenses"):
+                for r in payload["sections"][sec_key]:
+                    writer.writerow([
+                        sec_key.upper(), r["code"], r["name"],
+                        r["current"], r["comparative"], r["variance"], r["variance_pct"] or "",
+                    ])
+            tot = payload["totals"]["net_income"]
+            writer.writerow([
+                "NET_INCOME", "", "Net Income",
+                tot["current"], tot["comparative"], tot["variance"], tot["variance_pct"] or "",
+            ])
+            csv_bytes = ("﻿" + buf.getvalue()).encode("utf-8")
+            resp = HttpResponse(csv_bytes, content_type="text/csv; charset=utf-8")
+            resp["Content-Disposition"] = f'attachment; filename="comparative_income_statement_{start.isoformat()}_{end.isoformat()}.csv"'
+            return resp
+        return payload
+
+    if statement == "balance_sheet":
+        as_of = day_field(request.GET, "as_of") if request.GET.get("as_of") else day_field(request.GET, "end")
+        if request.GET.get("compare_as_of"):
+            compare_as_of = day_field(request.GET, "compare_as_of")
+        elif request.GET.get("compare_end"):
+            compare_as_of = day_field(request.GET, "compare_end")
+        else:
+            compare_as_of = as_of.replace(day=1) - timedelta(days=1)
+        payload = build_comparative_balance_sheet(
+            ledger,
+            as_of=as_of,
+            compare_as_of=compare_as_of,
+            allowed_sites=allowed_sites,
+            site_filter=site_filter,
+            cost_center_id=center_filter,
+        )
+        if (request.GET.get("format") or "").strip().lower() == "csv":
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow([
+                "Section", "Account Code", "Account Name",
+                f"As Of {as_of.isoformat()}",
+                f"Comparative As Of {compare_as_of.isoformat()}",
+                "Variance", "Variance %",
+            ])
+            for sec_key in ("assets", "liabilities", "equity"):
+                for r in payload["sections"][sec_key]:
+                    writer.writerow([
+                        sec_key.upper(), r["code"], r["name"],
+                        r["current"], r["comparative"], r["variance"], r["variance_pct"] or "",
+                    ])
+            csv_bytes = ("﻿" + buf.getvalue()).encode("utf-8")
+            resp = HttpResponse(csv_bytes, content_type="text/csv; charset=utf-8")
+            resp["Content-Disposition"] = f'attachment; filename="comparative_balance_sheet_{as_of.isoformat()}.csv"'
+            return resp
+        return payload
+
+    raise Problem("invalid_statement_type")
