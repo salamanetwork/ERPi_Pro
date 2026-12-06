@@ -2030,5 +2030,9 @@
   "Top governance actors": "أكثر المستخدمين نشاطاً في الحوكمة",
   "Overrides": "تجاوزات",
   "Override": "تجاوز",
-  "No governance events match the selected filters.": "لا توجد أحداث حوكمة تطابق معايير التصفية المحددة."
+  "No governance events match the selected filters.": "لا توجد أحداث حوكمة تطابق معايير التصفية المحددة.",
+  "Clean closes": "إقفالات نظيفة",
+  "Exception rate": "معدل الاستثناءات",
+  "of closes": "من الإقفالات",
+  "of events": "من الأحداث"
 }

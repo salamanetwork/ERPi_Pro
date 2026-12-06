@@ -2231,5 +2231,9 @@
   "Top governance actors": "Top governance actors",
   "Overrides": "Overrides",
   "Override": "Override",
-  "No governance events match the selected filters.": "No governance events match the selected filters."
+  "No governance events match the selected filters.": "No governance events match the selected filters.",
+  "Clean closes": "无警告结账",
+  "Exception rate": "异常率",
+  "of closes": "占结账数",
+  "of events": "占事件数"
 }

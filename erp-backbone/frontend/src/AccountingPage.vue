@@ -170,8 +170,14 @@ type GovernanceSummaryReport = {
     closed_periods: number
     open_periods: number
     total_closes: number
+    clean_closes: number
+    noted_clean_closes: number
     total_reopens: number
     warning_override_closes: number
+    exception_events: number
+    warning_override_rate_pct: number
+    clean_close_rate_pct: number
+    reopen_rate_pct: number
     override_rate_pct: number
   }
   top_actors: GovernanceActorStat[]
@@ -1576,20 +1582,32 @@ import DateInput from './DateInput.vue'
             </div>
           </div>
           <div class="panel" style="padding: 10px 12px;">
-            <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Total closes') }}</div>
-            <div style="font-size: 1.35rem; font-weight: 700;">{{ governanceSummary.kpis.total_closes }}</div>
-          </div>
-          <div class="panel" style="padding: 10px 12px;">
-            <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Total reopens') }}</div>
-            <div style="font-size: 1.35rem; font-weight: 700;">{{ governanceSummary.kpis.total_reopens }}</div>
+            <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Clean closes') }}</div>
+            <div style="font-size: 1.35rem; font-weight: 700;">{{ governanceSummary.kpis.clean_closes }}</div>
+            <div style="font-size: 0.8rem; opacity: 0.8;">
+              {{ governanceSummary.kpis.clean_close_rate_pct }}% · {{ t('Total closes') }}: {{ governanceSummary.kpis.total_closes }}
+            </div>
           </div>
           <div class="panel" style="padding: 10px 12px;">
             <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Warning override closes') }}</div>
             <div style="font-size: 1.35rem; font-weight: 700;">{{ governanceSummary.kpis.warning_override_closes }}</div>
+            <div style="font-size: 0.8rem; opacity: 0.8;">
+              {{ governanceSummary.kpis.warning_override_rate_pct }}% {{ t('of closes') }}
+            </div>
           </div>
           <div class="panel" style="padding: 10px 12px;">
-            <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Override rate') }}</div>
+            <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Total reopens') }}</div>
+            <div style="font-size: 1.35rem; font-weight: 700;">{{ governanceSummary.kpis.total_reopens }}</div>
+            <div style="font-size: 0.8rem; opacity: 0.8;">
+              {{ governanceSummary.kpis.reopen_rate_pct }}% {{ t('of events') }}
+            </div>
+          </div>
+          <div class="panel" style="padding: 10px 12px;">
+            <div style="font-size: 0.8rem; opacity: 0.75;">{{ t('Exception rate') }}</div>
             <div style="font-size: 1.35rem; font-weight: 700;">{{ governanceSummary.kpis.override_rate_pct }}%</div>
+            <div style="font-size: 0.8rem; opacity: 0.8;">
+              {{ governanceSummary.kpis.exception_events }} / {{ governanceSummary.count }}
+            </div>
           </div>
         </div>
 
