@@ -99,7 +99,17 @@ def details(user, asset, include_history=True):
             "accumulated_depreciation": f"{accum:.2f}",
             "net_book_value": f"{nbv:.2f}" if nbv is not None else "",
             "last_depreciated_on": asset.last_depreciated_on,
+            "disposal_date": asset.disposal_date,
+            "disposal_type": asset.disposal_type or "",
+            "disposal_proceeds": f"{asset.disposal_proceeds:.2f}" if asset.disposal_proceeds is not None else "",
+            "disposal_gain_loss": f"{asset.disposal_gain_loss:.2f}" if asset.disposal_gain_loss is not None else "",
+            "disposal_entry_id": asset.disposal_entry_id,
+            "disposal_entry_number": f"JE-{asset.disposal_entry_id:06d}" if asset.disposal_entry_id else "",
+            "disposal_notes": asset.disposal_notes or "",
         }
+    data["disposed"] = bool(asset.disposal_date)
+    data["disposal_date"] = asset.disposal_date
+    data["disposal_type"] = asset.disposal_type or ""
     return data
 
 
@@ -121,6 +131,8 @@ def detail(request, pk):
         check_revision(row, data)
         row.name = string(data, "name", 120)
         if "financial" in data:
+            if row.disposal_date is not None:
+                raise Problem("asset_already_disposed", 409)
             require(user, "assets.cost.view", row.site_id)
             require(user, "assets.cost.edit", row.site_id)
             values = data["financial"]
@@ -262,3 +274,71 @@ def transfer(request, pk):
             return {"id": row.pk, "transfer_id": movement.pk, "site_id": destination, "revision": row.revision}
 
     return once(request, "asset.transfer", {"asset": pk, **data}, create)
+
+
+@endpoint("POST", module="assets")
+def dispose(request, pk):
+    from django.apps import apps as django_apps
+    from accounting.depreciation import dispose_asset
+    from accounting.services import ledger_lock, period_for
+    from accounting.views import day_field, require_finance
+    from purchasing.money import decimal_value
+
+    user = request.user
+    data = body(request)
+    current = asset_for(user, pk)
+    require(user, "assets.edit", current.site_id)
+    require(user, "assets.cost.view", current.site_id)
+    require(user, "assets.cost.edit", current.site_id)
+    require_finance(user, "post")
+
+    disposal_date = day_field(data, "disposal_date")
+    disposal_type = (string(data, "disposal_type", 16, required=False) or "sale").strip().lower()
+    proceeds_raw = data.get("proceeds_amount", data.get("disposal_proceeds", "0"))
+    proceeds_amount = decimal_value(proceeds_raw if proceeds_raw not in (None, "") else "0", 15, 2, "proceeds_amount")
+    proceeds_account = string(data, "proceeds_account", 24, required=False) or ""
+    asset_cost_account = string(data, "asset_cost_account", 24, required=False) or "FIXED-ASSETS"
+    accumulated_account = string(data, "accumulated_account", 24, required=False) or "ACCUM-DEPR"
+    gain_account = string(data, "gain_account", 24, required=False) or "ASSET-DISPOSAL-GAIN"
+    loss_account = string(data, "loss_account", 24, required=False) or "ASSET-DISPOSAL-LOSS"
+    notes = string(data, "notes", 500, required=False) or ""
+    allow_unposted = bool(data.get("allow_unposted_prior_depreciation", False))
+
+    def run():
+        with transaction.atomic():
+            row = asset_for(user, pk, lock=True)
+            check_revision(row, data)
+            if row.site_id is not None:
+                require_active_site(row.site_id)
+            ledger = ledger_lock()
+            period = period_for(ledger, disposal_date)
+            return dispose_asset(
+                django_apps,
+                ledger,
+                period,
+                row,
+                user,
+                disposal_date=disposal_date,
+                disposal_type=disposal_type,
+                proceeds_amount=proceeds_amount,
+                proceeds_account_code=proceeds_account,
+                asset_cost_account_code=asset_cost_account,
+                accumulated_account_code=accumulated_account,
+                gain_account_code=gain_account,
+                loss_account_code=loss_account,
+                notes=notes,
+                allow_unposted_prior_depreciation=allow_unposted,
+            )
+
+    return once(
+        request,
+        "asset.dispose",
+        {
+            "asset": pk,
+            "disposal_date": disposal_date.isoformat(),
+            "disposal_type": disposal_type,
+            "proceeds_amount": str(proceeds_amount),
+            "proceeds_account": proceeds_account,
+        },
+        run,
+    )

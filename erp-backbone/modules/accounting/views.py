@@ -1453,3 +1453,127 @@ def depreciation_runs(request):
         .order_by("-run_date", "-id")[:50]
     )
     return {"items": [serialize_depreciation_run(r, include_lines=True) for r in qs]}
+
+
+@endpoint("GET", module=MODULE)
+def asset_register_report(request):
+    import csv
+    import io
+    from datetime import date as py_date
+    from django.apps import apps as django_apps
+    from django.http import HttpResponse
+    from django.utils import timezone
+    from backbone.access import visible
+    from backbone.registry import enabled_modules
+    from .depreciation import build_asset_register_report
+
+    require_finance(request.user, "view")
+    today = timezone.localdate()
+    default_from = py_date(today.year, 1, 1)
+
+    raw_from = (request.GET.get("date_from") or "").strip()
+    raw_to = (request.GET.get("date_to") or "").strip()
+    try:
+        date_from = py_date.fromisoformat(raw_from) if raw_from else default_from
+    except ValueError:
+        raise Problem("invalid_date", field="date_from")
+    try:
+        date_to = py_date.fromisoformat(raw_to) if raw_to else today
+    except ValueError:
+        raise Problem("invalid_date", field="date_to")
+    if date_from > date_to:
+        raise Problem("invalid_date_range", field="date_from")
+
+    site_id = None
+    raw_site = (request.GET.get("site_id") or "").strip()
+    if raw_site:
+        site_id = identifier(raw_site, "site_id")
+
+    status_filter = (request.GET.get("status") or "all").strip().lower()
+    if status_filter not in ("all", "active", "disposed", "fully_depreciated"):
+        raise Problem("invalid_status", field="status")
+
+    group_by = (request.GET.get("group_by") or "none").strip().lower()
+    if group_by not in ("none", "site", "status"):
+        raise Problem("invalid_group_by", field="group_by")
+
+    cost_code = (request.GET.get("cost_account") or "FIXED-ASSETS").strip().upper()
+    accum_code = (request.GET.get("accumulated_account") or "ACCUM-DEPR").strip().upper()
+
+    visible_qs = None
+    if "assets" in enabled_modules():
+        AssetModel = django_apps.get_model("assets", "Asset")
+        visible_qs = visible(AssetModel.objects.all(), request.user, "assets.view")
+
+    with transaction.atomic():
+        ledger = ledger_lock()
+
+    payload = build_asset_register_report(
+        django_apps,
+        ledger,
+        date_from=date_from,
+        date_to=date_to,
+        site_id=site_id,
+        status_filter=status_filter,
+        group_by=group_by,
+        cost_account_code=cost_code,
+        accumulated_account_code=accum_code,
+        visible_qs=visible_qs,
+    )
+
+    if (request.GET.get("format") or "").strip().lower() == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "Asset Tag",
+            "Asset Name",
+            "Site",
+            "Status",
+            "Purchased On",
+            "Available For Use",
+            "Useful Life (Months)",
+            "Salvage Value",
+            "Opening Cost",
+            "Additions",
+            "Disposals Cost",
+            "Closing Cost",
+            "Opening Accum. Depr.",
+            "Period Depreciation",
+            "Disposals Accum. Depr.",
+            "Closing Accum. Depr.",
+            "Closing NBV",
+            "Disposal Date",
+            "Disposal Type",
+            "Disposal Proceeds",
+            "Disposal Gain/Loss",
+        ])
+        for r in payload["rows"]:
+            writer.writerow([
+                r["asset_tag"],
+                r["asset_name"],
+                r["site_name"],
+                r["status"],
+                r["purchased_on"],
+                r["available_for_use_date"],
+                r["useful_life_months"] or "",
+                r["salvage_value"],
+                r["opening_cost"],
+                r["additions"],
+                r["disposals_cost"],
+                r["closing_cost"],
+                r["opening_accumulated_depreciation"],
+                r["period_depreciation"],
+                r["disposals_accumulated_depreciation"],
+                r["closing_accumulated_depreciation"],
+                r["closing_net_book_value"],
+                r["disposal_date"],
+                r["disposal_type"],
+                r["disposal_proceeds"],
+                r["disposal_gain_loss"],
+            ])
+        csv_bytes = ("﻿" + buf.getvalue()).encode("utf-8")
+        resp = HttpResponse(csv_bytes, content_type="text/csv; charset=utf-8")
+        resp["Content-Disposition"] = f'attachment; filename="asset_register_{date_from.isoformat()}_{date_to.isoformat()}.csv"'
+        return resp
+
+    return payload

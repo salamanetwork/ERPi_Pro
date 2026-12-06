@@ -22,17 +22,27 @@ type Money={
   accumulated_depreciation:string
   net_book_value:string
   last_depreciated_on:string|null
+  disposal_date?:string|null
+  disposal_type?:string
+  disposal_proceeds?:string
+  disposal_gain_loss?:string
+  disposal_entry_id?:number|null
+  disposal_entry_number?:string
+  disposal_notes?:string
 }
 type History={source_site__name:string|null;destination_site__name:string;transferred_on:string;recorded_at:string;reason:string;actor_id:number}
-type RecordData={id:number;name:string;tag:string;site_id:number|null;revision:number;financial?:Money;transfers:History[]}
+type RecordData={id:number;name:string;tag:string;site_id:number|null;revision:number;disposed?:boolean;disposal_date?:string|null;disposal_type?:string;financial?:Money;transfers:History[]}
 const {workspace}=defineProps<{workspace:Workspace}>()
 const route=useRoute(), row=ref<RecordData>(), error=ref(''), notice=ref(''), busy=ref(false)
 const target=ref<number>(), reason=ref(''), day=ref('')
+const disposalDate=ref(''), disposalType=ref<'sale'|'scrap'>('sale'), proceedsAmount=ref('0.00'), proceedsAccount=ref(''), assetCostAccount=ref('FIXED-ASSETS'), accumulatedAccount=ref('ACCUM-DEPR'), disposalNotes=ref('')
 const destination=computed(()=>workspace.sites.filter(s=>s.active && s.id!==row.value?.site_id && allows(workspace,'assets.view',s.id) && allows(workspace,'assets.transfer',s.id)))
 const canEdit=computed(()=>row.value && allows(workspace,'assets.edit',row.value.site_id))
-const canCost=computed(()=>canEdit.value && row.value?.financial && allows(workspace,'assets.cost.edit',row.value.site_id))
+const canCost=computed(()=>canEdit.value && row.value?.financial && !row.value?.disposed && allows(workspace,'assets.cost.edit',row.value.site_id))
+const canDispose=computed(()=>Boolean(canCost.value && row.value?.financial?.base_purchase_cost && allows(workspace,'accounting.post')))
 let seq=0
 let transferKey='', transferPayload=''
+let disposeKey='', disposePayload=''
 async function load(){
   const token=++seq
   try{const record=await api<RecordData>('/assets/'+route.params.id+'?history=paged'); if(token===seq)row.value=record}
@@ -55,6 +65,29 @@ async function submit(transfer:boolean){
       row.value=await api<RecordData>('/assets/'+current.id,'PATCH',{name:current.name,revision:current.revision,...(canCost.value?{financial:current.financial}:{})})
     }
     notice.value='Changes saved.'
+  }catch(e){error.value=message(e)}finally{busy.value=false}
+}
+async function submitDisposal(){
+  const current=row.value
+  if(!current || busy.value || !canDispose.value)return
+  busy.value=true;error.value='';notice.value=''
+  try{
+    const payload={
+      disposal_date:disposalDate.value,
+      disposal_type:disposalType.value,
+      proceeds_amount:disposalType.value==='scrap'?'0.00':(proceedsAmount.value||'0.00'),
+      proceeds_account:disposalType.value==='scrap'?'':proceedsAccount.value,
+      asset_cost_account:assetCostAccount.value||'FIXED-ASSETS',
+      accumulated_account:accumulatedAccount.value||'ACCUM-DEPR',
+      notes:disposalNotes.value,
+      revision:current.revision,
+    }
+    const keyStr=JSON.stringify([current.id,payload])
+    if(keyStr!==disposePayload){disposePayload=keyStr;disposeKey=requestKey()}
+    await api('/assets/'+current.id+'/dispose','POST',payload,disposeKey)
+    disposalNotes.value=''
+    await load()
+    notice.value='Asset disposed.'
   }catch(e){error.value=message(e)}finally{busy.value=false}
 }
 import DateInput from './DateInput.vue'
@@ -98,7 +131,34 @@ import DateInput from './DateInput.vue'
       <button v-if="canEdit" class="primary" :disabled="busy">{{t('Save')}}</button>
       <RouterLink v-if="row.site_id && allows(workspace,'maintenance.view',row.site_id) && allows(workspace,'workorders.view',row.site_id) && workspace.modules.some(m=>m.id==='workorders' && m.enabled)" :to="'/maintenance/assets/'+row.id">{{t('Maintenance')}}</RouterLink>
     </form>
-    <form v-validated-form v-if="allows(workspace,'assets.transfer',row.site_id) && destination.length" class="panel record-form" @submit.prevent="submit(true)">
+    <section v-if="row.disposed && row.financial" class="panel record-form">
+      <h2>{{t('Asset disposal summary')}}</h2>
+      <p><strong>{{t('Disposal date')}}:</strong> {{row.financial.disposal_date}} · <strong>{{t('Disposal type')}}:</strong> {{row.financial.disposal_type === 'scrap' ? t('Scrap / Write-off') : t('Sale')}}</p>
+      <p><strong>{{t('Disposal proceeds')}}:</strong> {{row.financial.disposal_proceeds}} {{row.financial.ledger_currency}} · <strong>{{t('Disposal gain / loss')}}:</strong> {{row.financial.disposal_gain_loss}} {{row.financial.ledger_currency}}</p>
+      <p v-if="row.financial.disposal_entry_number"><strong>{{t('Journal entry')}}:</strong> {{row.financial.disposal_entry_number}}</p>
+      <p v-if="row.financial.disposal_notes"><strong>{{t('Notes')}}:</strong> {{row.financial.disposal_notes}}</p>
+    </section>
+    <form v-validated-form v-if="canDispose" class="panel record-form" @submit.prevent="submitDisposal()">
+      <h2>{{t('Dispose asset')}}</h2>
+      <div class="field-wrap">
+        <label>{{t('Disposal type')}}
+          <select v-model="disposalType" required>
+            <option value="sale">{{t('Sale')}}</option>
+            <option value="scrap">{{t('Scrap / Write-off')}}</option>
+          </select>
+        </label>
+      </div>
+      <DateInput :label="t('Disposal date')" v-model="disposalDate" type="date" required />
+      <template v-if="disposalType === 'sale'">
+        <div class="field-wrap"><label>{{t('Disposal proceeds')}}{{row.financial?.ledger_currency ? ` (${row.financial.ledger_currency})` : ''}}<input v-model="proceedsAmount" inputmode="decimal" placeholder="0.00"></label></div>
+        <div class="field-wrap"><label>{{t('Proceeds account')}}<input v-model="proceedsAccount" placeholder="BANK" maxlength="24" :required="Number(proceedsAmount || 0) > 0"></label></div>
+      </template>
+      <div class="field-wrap"><label>{{t('Asset cost account')}}<input v-model="assetCostAccount" placeholder="FIXED-ASSETS" maxlength="24" required></label></div>
+      <div class="field-wrap"><label>{{t('Accumulated depreciation account')}}<input v-model="accumulatedAccount" placeholder="ACCUM-DEPR" maxlength="24" required></label></div>
+      <div class="field-wrap"><label>{{t('Notes')}}<input v-model="disposalNotes" maxlength="500"></label></div>
+      <button class="primary" :disabled="busy">{{t('Dispose asset')}}</button>
+    </form>
+    <form v-validated-form v-if="!row.disposed && allows(workspace,'assets.transfer',row.site_id) && destination.length" class="panel record-form" @submit.prevent="submit(true)">
       <h2>{{t('Transfer asset')}}</h2>
       <div class="field-wrap"><label>{{t('Destination site')}}<select data-field="target" v-model="target" required><option v-for="site in destination" :key="site.id" :value="site.id">{{site.name}}</option></select></label><FieldHint :label="t('Destination site')" required /></div>
       <DateInput data-field="day" :label="t('Transfer date')" v-model="day" type="date" required />

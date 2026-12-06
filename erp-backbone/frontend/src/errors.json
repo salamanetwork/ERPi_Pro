@@ -233,5 +233,12 @@
   "invalid_useful_life": "Useful life must be between 1 and 1,200 months.",
   "invalid_salvage_value": "Salvage value must be zero or greater and cannot exceed the base purchase cost.",
   "finance_depreciation_already_posted": "Asset depreciation has already been posted for this financial period.",
-  "finance_no_depreciable_assets": "No eligible depreciable assets were found for this financial period."
+  "finance_no_depreciable_assets": "No eligible depreciable assets were found for this financial period.",
+  "asset_already_disposed": "This asset has already been disposed.",
+  "asset_missing_purchase_cost": "Asset purchase cost is required before disposal.",
+  "invalid_disposal_type": "Invalid asset disposal type.",
+  "invalid_disposal_date": "Disposal date cannot precede purchase or last depreciation date.",
+  "invalid_disposal_proceeds": "Invalid disposal proceeds amount.",
+  "finance_asset_unposted_depreciation_before_disposal": "Post prior-period depreciation before disposing of this asset.",
+  "finance_proceeds_account_required": "A proceeds asset account is required when disposal proceeds are greater than zero."
 }

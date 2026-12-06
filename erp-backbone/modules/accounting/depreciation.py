@@ -85,6 +85,7 @@ def compute_eligible_depreciation_items(
         depreciation_method="straight_line",
         base_purchase_cost__isnull=False,
         useful_life_months__gte=1,
+        disposal_date__isnull=True,
     ).order_by("tag", "id")
     if excluded:
         qs = qs.exclude(pk__in=excluded)
@@ -402,3 +403,444 @@ def execute_period_depreciation(
         .get()
     )
     return serialize_depreciation_run(run, include_lines=True)
+
+
+def dispose_asset(
+    apps_registry,
+    ledger,
+    period,
+    asset,
+    user,
+    *,
+    disposal_date,
+    disposal_type,
+    proceeds_amount=ZERO,
+    proceeds_account_code="",
+    asset_cost_account_code="FIXED-ASSETS",
+    accumulated_account_code="ACCUM-DEPR",
+    gain_account_code="ASSET-DISPOSAL-GAIN",
+    loss_account_code="ASSET-DISPOSAL-LOSS",
+    notes="",
+    allow_unposted_prior_depreciation=False,
+):
+    from .models import Period
+
+    if getattr(asset, "disposal_date", None) is not None:
+        raise Problem("asset_already_disposed", 409)
+
+    base_cost = Decimal(asset.base_purchase_cost or ZERO).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if base_cost <= ZERO:
+        raise Problem("asset_missing_purchase_cost", 409)
+
+    clean_type = (disposal_type or "").strip().lower()
+    if clean_type not in ("sale", "scrap"):
+        raise Problem("invalid_disposal_type", 400, field="disposal_type")
+
+    if asset.purchased_on and disposal_date < asset.purchased_on:
+        raise Problem("invalid_disposal_date", 400, field="disposal_date")
+    if asset.last_depreciated_on and disposal_date < asset.last_depreciated_on:
+        raise Problem("invalid_disposal_date", 400, field="disposal_date")
+
+    proceeds = Decimal(proceeds_amount or ZERO).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if clean_type == "scrap":
+        if proceeds != ZERO:
+            raise Problem("invalid_disposal_proceeds", 400, field="proceeds_amount")
+    else:
+        if proceeds < ZERO:
+            raise Problem("invalid_disposal_proceeds", 400, field="proceeds_amount")
+
+    # Guardrail: check if an earlier ended period has unposted depreciation for this asset
+    if (
+        not allow_unposted_prior_depreciation
+        and getattr(asset, "depreciation_method", "none") == "straight_line"
+        and getattr(asset, "useful_life_months", None)
+    ):
+        eff_start = (
+            getattr(asset, "depreciation_start_date", None)
+            or getattr(asset, "available_for_use_date", None)
+            or getattr(asset, "purchased_on", None)
+        )
+        salvage = Decimal(getattr(asset, "salvage_value", None) or ZERO)
+        accum_now = Decimal(getattr(asset, "accumulated_depreciation", None) or ZERO)
+        if eff_start and (base_cost - salvage - accum_now) > ZERO:
+            prior_periods = Period.objects.filter(
+                ledger=ledger,
+                end__lt=disposal_date,
+                end__gte=eff_start,
+            ).order_by("end")
+            for prior_p in prior_periods:
+                if asset.last_depreciated_on is None or asset.last_depreciated_on < prior_p.end:
+                    raise Problem("finance_asset_unposted_depreciation_before_disposal", 409)
+
+    accum = Decimal(asset.accumulated_depreciation or ZERO).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if accum < ZERO or accum > base_cost:
+        raise Problem("invalid_accumulated_depreciation", 409)
+
+    nbv = (base_cost - accum).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    gain_loss = (proceeds - nbv).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    cost_acct = _ensure_depreciation_account(
+        ledger,
+        asset_cost_account_code or "FIXED-ASSETS",
+        "Fixed Assets",
+        "asset",
+    )
+    accum_acct = _ensure_depreciation_account(
+        ledger,
+        accumulated_account_code or "ACCUM-DEPR",
+        "Accumulated Depreciation",
+        "asset",
+    )
+
+    site_id = getattr(asset, "site_id", None)
+    journal_values = []
+    if proceeds > ZERO:
+        clean_proc_code = (proceeds_account_code or "").strip().upper()
+        if not clean_proc_code:
+            raise Problem("finance_proceeds_account_required", 400, field="proceeds_account")
+        proc_acct = Account.objects.filter(ledger=ledger, code=clean_proc_code).first()
+        if proc_acct is None or not proc_acct.active or not proc_acct.detail:
+            raise Problem("finance_account_unavailable", 409)
+        if proc_acct.kind != "asset":
+            raise Problem("finance_depreciation_account_kind_mismatch", 409)
+        journal_values.append((proc_acct, proceeds, site_id, None))
+
+    if accum > ZERO:
+        journal_values.append((accum_acct, accum, site_id, None))
+
+    if gain_loss > ZERO:
+        gain_acct = _ensure_depreciation_account(
+            ledger,
+            gain_account_code or "ASSET-DISPOSAL-GAIN",
+            "Gain on Asset Disposal",
+            "income",
+        )
+        journal_values.append((gain_acct, -gain_loss, site_id, None))
+    elif gain_loss < ZERO:
+        loss_acct = _ensure_depreciation_account(
+            ledger,
+            loss_account_code or "ASSET-DISPOSAL-LOSS",
+            "Loss on Asset Disposal",
+            "expense",
+        )
+        journal_values.append((loss_acct, abs(gain_loss), site_id, None))
+
+    journal_values.append((cost_acct, -base_cost, site_id, None))
+
+    memo = f"Asset disposal ({clean_type}): {asset.tag} - {asset.name} on {disposal_date.isoformat()}"
+    entry = posted_entry(
+        ledger,
+        period,
+        disposal_date,
+        user.get_username(),
+        memo,
+        "asset_disposal",
+        journal_values,
+        source_date=disposal_date,
+    )
+
+    asset.disposal_date = disposal_date
+    asset.disposal_type = clean_type
+    asset.disposal_proceeds = proceeds
+    asset.disposal_gain_loss = gain_loss
+    asset.disposal_entry_id = entry.pk
+    asset.disposal_notes = (notes or "").strip()[:500]
+    asset.revision = int(getattr(asset, "revision", 1) or 1) + 1
+    asset.save(
+        update_fields=[
+            "disposal_date",
+            "disposal_type",
+            "disposal_proceeds",
+            "disposal_gain_loss",
+            "disposal_entry_id",
+            "disposal_notes",
+            "revision",
+        ]
+    )
+
+    try:
+        AssetProfile = apps_registry.get_model("assets", "AssetProfile")
+        AssetProfile.objects.update_or_create(asset_id=asset.pk, defaults={"state": "retired"})
+    except LookupError:
+        pass
+
+    audit(
+        user,
+        "asset.dispose",
+        f"{asset.tag} ({clean_type}) / {disposal_date.isoformat()} / proceeds={proceeds:.2f} / nbv={nbv:.2f} / gl={gain_loss:.2f} / JE-{entry.pk:06d}",
+    )
+    return {
+        "asset_id": asset.pk,
+        "asset_tag": asset.tag,
+        "asset_name": asset.name,
+        "disposal_date": disposal_date.isoformat(),
+        "disposal_type": clean_type,
+        "base_purchase_cost": f"{base_cost:.2f}",
+        "accumulated_depreciation": f"{accum:.2f}",
+        "net_book_value": f"{nbv:.2f}",
+        "disposal_proceeds": f"{proceeds:.2f}",
+        "disposal_gain_loss": f"{gain_loss:.2f}",
+        "disposal_entry_id": entry.pk,
+        "disposal_entry_number": f"JE-{entry.pk:06d}",
+        "disposal_notes": asset.disposal_notes,
+        "revision": asset.revision,
+    }
+
+
+def build_asset_register_report(
+    apps_registry,
+    ledger,
+    *,
+    date_from,
+    date_to,
+    site_id=None,
+    status_filter="all",
+    group_by="none",
+    cost_account_code="FIXED-ASSETS",
+    accumulated_account_code="ACCUM-DEPR",
+    visible_qs=None,
+):
+    from django.db.models import Sum
+    from .models import Line
+
+    AssetModel = _asset_model(apps_registry)
+    if AssetModel is None:
+        return {
+            "date_from": date_from.isoformat(),
+            "date_to": date_to.isoformat(),
+            "currency": ledger.currency,
+            "summary": {},
+            "groups": [],
+            "rows": [],
+            "reconciliation": {"is_reconciled": True},
+        }
+
+    qs = visible_qs if visible_qs is not None else AssetModel.objects.all()
+    qs = qs.select_related("site").order_by("tag", "id")
+    if site_id is not None:
+        qs = qs.filter(site_id=site_id)
+
+    assets_list = list(qs)
+    asset_ids = [a.pk for a in assets_list]
+
+    # Map posted depreciation lines before date_from and within [date_from, date_to]
+    prior_depr_map = defaultdict(lambda: ZERO)
+    period_depr_map = defaultdict(lambda: ZERO)
+    if asset_ids:
+        lines_qs = DepreciationRunLine.objects.filter(
+            run__ledger=ledger,
+            run__status=DepreciationRun.STATUS_POSTED,
+            asset_id__in=asset_ids,
+            run__period__end__lte=date_to,
+        ).values("asset_id", "run__period__end", "depreciation_amount")
+        for ln in lines_qs:
+            aid = ln["asset_id"]
+            amt = Decimal(ln["depreciation_amount"] or ZERO)
+            p_end = ln["run__period__end"]
+            if p_end < date_from:
+                prior_depr_map[aid] += amt
+            else:
+                period_depr_map[aid] += amt
+
+    rows = []
+    totals = {
+        "assets_count": 0,
+        "opening_cost": ZERO,
+        "additions": ZERO,
+        "disposals_cost": ZERO,
+        "closing_cost": ZERO,
+        "opening_accumulated_depreciation": ZERO,
+        "period_depreciation": ZERO,
+        "disposals_accumulated_depreciation": ZERO,
+        "closing_accumulated_depreciation": ZERO,
+        "closing_net_book_value": ZERO,
+        "period_disposal_proceeds": ZERO,
+        "period_disposal_gain_loss": ZERO,
+    }
+
+    for asset in assets_list:
+        acq_date = asset.purchased_on or asset.available_for_use_date or asset.depreciation_start_date
+        disp_date = getattr(asset, "disposal_date", None)
+
+        # Exclude assets acquired after date_to or disposed strictly before date_from
+        if acq_date and acq_date > date_to:
+            continue
+        if disp_date and disp_date < date_from:
+            continue
+
+        base_cost = Decimal(asset.base_purchase_cost or ZERO).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        salvage = Decimal(asset.salvage_value or ZERO).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        is_addition_in_period = bool(acq_date and date_from <= acq_date <= date_to)
+        is_disposed_in_period = bool(disp_date and date_from <= disp_date <= date_to)
+
+        opening_cost = ZERO if is_addition_in_period else base_cost
+        additions = base_cost if is_addition_in_period else ZERO
+        disposals_cost = base_cost if is_disposed_in_period else ZERO
+        closing_cost = (opening_cost + additions - disposals_cost).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        prior_depr = prior_depr_map[asset.pk].quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        period_depr = period_depr_map[asset.pk].quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        # Fallback if asset had pre-existing accumulated depreciation without run lines before date_from
+        recorded_accum = Decimal(asset.accumulated_depreciation or ZERO).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if prior_depr == ZERO and recorded_accum > period_depr and not is_addition_in_period:
+            prior_depr = (recorded_accum - period_depr).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        opening_accum = ZERO if is_addition_in_period else prior_depr
+        disposals_accum = (opening_accum + period_depr).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if is_disposed_in_period else ZERO
+        closing_accum = (opening_accum + period_depr - disposals_accum).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        closing_nbv = max(ZERO, closing_cost - closing_accum).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        disp_proceeds = Decimal(getattr(asset, "disposal_proceeds", None) or ZERO).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if is_disposed_in_period else ZERO
+        disp_gl = Decimal(getattr(asset, "disposal_gain_loss", None) or ZERO).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if is_disposed_in_period else ZERO
+
+        if is_disposed_in_period or (disp_date and disp_date <= date_to):
+            row_status = "disposed"
+        elif closing_cost > ZERO and closing_nbv <= salvage:
+            row_status = "fully_depreciated"
+        else:
+            row_status = "active"
+
+        if status_filter and status_filter != "all" and row_status != status_filter:
+            continue
+
+        row_data = {
+            "asset_id": asset.pk,
+            "asset_tag": asset.tag,
+            "asset_name": asset.name,
+            "site_id": asset.site_id,
+            "site_name": asset.site.name if asset.site else "",
+            "purchased_on": asset.purchased_on.isoformat() if asset.purchased_on else "",
+            "available_for_use_date": asset.available_for_use_date.isoformat() if asset.available_for_use_date else "",
+            "depreciation_method": asset.depreciation_method or "none",
+            "useful_life_months": asset.useful_life_months,
+            "salvage_value": f"{salvage:.2f}",
+            "status": row_status,
+            "disposal_date": disp_date.isoformat() if disp_date else "",
+            "disposal_type": getattr(asset, "disposal_type", "") or "",
+            "opening_cost": f"{opening_cost:.2f}",
+            "additions": f"{additions:.2f}",
+            "disposals_cost": f"{disposals_cost:.2f}",
+            "closing_cost": f"{closing_cost:.2f}",
+            "opening_accumulated_depreciation": f"{opening_accum:.2f}",
+            "period_depreciation": f"{period_depr:.2f}",
+            "disposals_accumulated_depreciation": f"{disposals_accum:.2f}",
+            "closing_accumulated_depreciation": f"{closing_accum:.2f}",
+            "closing_net_book_value": f"{closing_nbv:.2f}",
+            "disposal_proceeds": f"{disp_proceeds:.2f}",
+            "disposal_gain_loss": f"{disp_gl:.2f}",
+            "_num": {
+                "opening_cost": opening_cost,
+                "additions": additions,
+                "disposals_cost": disposals_cost,
+                "closing_cost": closing_cost,
+                "opening_accumulated_depreciation": opening_accum,
+                "period_depreciation": period_depr,
+                "disposals_accumulated_depreciation": disposals_accum,
+                "closing_accumulated_depreciation": closing_accum,
+                "closing_net_book_value": closing_nbv,
+                "period_disposal_proceeds": disp_proceeds,
+                "period_disposal_gain_loss": disp_gl,
+            },
+        }
+        rows.append(row_data)
+        totals["assets_count"] += 1
+        for k, v in row_data["_num"].items():
+            totals[k] += v
+
+    groups = []
+    if group_by in ("site", "status"):
+        grouped = defaultdict(lambda: {
+            "assets_count": 0,
+            "opening_cost": ZERO,
+            "additions": ZERO,
+            "disposals_cost": ZERO,
+            "closing_cost": ZERO,
+            "opening_accumulated_depreciation": ZERO,
+            "period_depreciation": ZERO,
+            "disposals_accumulated_depreciation": ZERO,
+            "closing_accumulated_depreciation": ZERO,
+            "closing_net_book_value": ZERO,
+            "period_disposal_proceeds": ZERO,
+            "period_disposal_gain_loss": ZERO,
+        })
+        labels = {}
+        for r in rows:
+            if group_by == "site":
+                g_key = str(r["site_id"] or "unassigned")
+                labels[g_key] = r["site_name"] or "Unassigned"
+            else:
+                g_key = r["status"]
+                labels[g_key] = r["status"]
+            bucket = grouped[g_key]
+            bucket["assets_count"] += 1
+            for k, v in r["_num"].items():
+                bucket[k] += v
+        for g_key, bucket in grouped.items():
+            groups.append({
+                "key": g_key,
+                "label": labels[g_key],
+                "assets_count": bucket["assets_count"],
+                **{k: f"{v:.2f}" for k, v in bucket.items() if k != "assets_count"},
+            })
+
+    for r in rows:
+        r.pop("_num", None)
+
+    # GL Reconciliation against control accounts up to date_to
+    clean_cost_code = (cost_account_code or "FIXED-ASSETS").strip().upper()
+    clean_accum_code = (accumulated_account_code or "ACCUM-DEPR").strip().upper()
+    cost_acct = Account.objects.filter(ledger=ledger, code=clean_cost_code).first()
+    accum_acct = Account.objects.filter(ledger=ledger, code=clean_accum_code).first()
+
+    gl_cost_balance = ZERO
+    if cost_acct is not None:
+        raw_cost = Line.objects.filter(
+            entry__ledger=ledger,
+            entry__posted_at__isnull=False,
+            entry__date__lte=date_to,
+            account=cost_acct,
+        ).aggregate(total=Sum("amount"))["total"] or ZERO
+        gl_cost_balance = Decimal(raw_cost).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    gl_accum_balance = ZERO
+    if accum_acct is not None:
+        raw_accum = Line.objects.filter(
+            entry__ledger=ledger,
+            entry__posted_at__isnull=False,
+            entry__date__lte=date_to,
+            account=accum_acct,
+        ).aggregate(total=Sum("amount"))["total"] or ZERO
+        # Accumulated depreciation has normal credit balance (negative signed amount in Line)
+        gl_accum_balance = (-Decimal(raw_accum)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    cost_variance = (totals["closing_cost"] - gl_cost_balance).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    accum_variance = (totals["closing_accumulated_depreciation"] - gl_accum_balance).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    return {
+        "date_from": date_from.isoformat(),
+        "date_to": date_to.isoformat(),
+        "currency": ledger.currency,
+        "group_by": group_by,
+        "status_filter": status_filter,
+        "summary": {
+            "assets_count": totals["assets_count"],
+            **{k: f"{v:.2f}" for k, v in totals.items() if k != "assets_count"},
+        },
+        "groups": groups,
+        "rows": rows,
+        "reconciliation": {
+            "cost_account_code": clean_cost_code,
+            "cost_account_exists": cost_acct is not None,
+            "register_closing_cost": f"{totals['closing_cost']:.2f}",
+            "gl_cost_balance": f"{gl_cost_balance:.2f}",
+            "cost_variance": f"{cost_variance:.2f}",
+            "accumulated_account_code": clean_accum_code,
+            "accumulated_account_exists": accum_acct is not None,
+            "register_closing_accumulated": f"{totals['closing_accumulated_depreciation']:.2f}",
+            "gl_accumulated_balance": f"{gl_accum_balance:.2f}",
+            "accumulated_variance": f"{accum_variance:.2f}",
+            "is_reconciled": bool(cost_acct and accum_acct and cost_variance == ZERO and accum_variance == ZERO),
+        },
+    }
