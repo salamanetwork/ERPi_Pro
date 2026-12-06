@@ -29,7 +29,20 @@ class Asset(models.Model):
     estimate_effective_date = models.DateField(null=True, blank=True)
     remaining_useful_life_months = models.PositiveIntegerField(null=True, blank=True)
     accumulated_depreciation = models.DecimalField(max_digits=17, decimal_places=2, default=Decimal("0.00"))
+    DISPOSAL_SALE = "sale"
+    DISPOSAL_SCRAP = "scrap"
+    DISPOSAL_TYPES = [
+        (DISPOSAL_SALE, "Sale"),
+        (DISPOSAL_SCRAP, "Scrap / Write-off"),
+    ]
+
     last_depreciated_on = models.DateField(null=True, blank=True)
+    disposal_date = models.DateField(null=True, blank=True)
+    disposal_type = models.CharField(max_length=16, choices=DISPOSAL_TYPES, blank=True)
+    disposal_proceeds = models.DecimalField(max_digits=17, decimal_places=2, null=True, blank=True)
+    disposal_gain_loss = models.DecimalField(max_digits=17, decimal_places=2, null=True, blank=True)
+    disposal_entry_id = models.PositiveIntegerField(null=True, blank=True)
+    disposal_notes = models.CharField(max_length=500, blank=True)
     site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True)
 
 

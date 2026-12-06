@@ -72,6 +72,25 @@ type Posting = {id: number; movement_id: number | null; sale_number?: string; en
 type FxExposureRow = {currency: string; spot_rate: string | null; missing_rate: boolean; ar_open_tx: string; ar_carrying_base: string; ar_revalued_base: string; ap_open_tx: string; ap_carrying_base: string; ap_revalued_base: string; net_open_tx: string; net_carrying_base: string; net_revalued_base: string; unrealized_fx_gain_loss: string}
 type FxExposureReport = {base_currency: string; as_of_date: string; start_date: string | null; by_currency: FxExposureRow[]; fx_summary: {realized_gain: string; realized_loss: string; net_realized_fx: string; posted_unrealized_fx: string}; totals: {ar_carrying_base: string; ar_revalued_base: string; ap_carrying_base: string; ap_revalued_base: string; net_carrying_base: string; net_revalued_base: string; unrealized_fx_gain_loss: string}}
 type Report = {opening?: string; items: Record<string, string | number | null>[]}
+type AssetRegisterRow = {
+  asset_id: number; asset_tag: string; asset_name: string; site_id: number | null; site_name: string;
+  purchased_on: string; available_for_use_date: string; depreciation_method: string; useful_life_months: number | null;
+  salvage_value: string; status: string; disposal_date: string; disposal_type: string;
+  opening_cost: string; additions: string; disposals_cost: string; closing_cost: string;
+  opening_accumulated_depreciation: string; period_depreciation: string; disposals_accumulated_depreciation: string;
+  closing_accumulated_depreciation: string; closing_net_book_value: string; disposal_proceeds: string; disposal_gain_loss: string;
+}
+type AssetRegisterReport = {
+  date_from: string; date_to: string; currency: string; group_by: string; status_filter: string;
+  summary: Record<string, string | number>;
+  groups: Record<string, string | number>[];
+  rows: AssetRegisterRow[];
+  reconciliation: {
+    cost_account_code: string; register_closing_cost: string; gl_cost_balance: string; cost_variance: string;
+    accumulated_account_code: string; register_closing_accumulated: string; gl_accumulated_balance: string; accumulated_variance: string;
+    is_reconciled: boolean;
+  };
+}
 type ProvenanceRecord = {application_id: number; entry_id: number; entry_number: string; prepayment_id: number; prepayment_number: string; invoice_id: number; invoice_number: string; currency: string; transaction_amount: string; invoice_base_amount: string; carrying_amount: string; recomputed_reference: string; candidate_line_ids: number[]; source: string; is_exception: boolean}
 type ProvenanceReport = {status: string; site_id: number | null; total_applications: number; filtered_total: number; summary: {direct_gl_line: number; proportional_allocation: number; ambiguous_gl_lines: number; recomputed_fallback: number}; exceptions_count: number; records: ProvenanceRecord[]}
 type FxAdjustmentLinkRow = {id: number; entry_id: number; entry_number: string; entry_date: string | null; entry_description: string; prepayment_id: number; prepayment_number: string; refund_id: number | null; refund_number: string | null; application_id?: number | null; target_type: string; base_amount: string; source: string; notes: string}
@@ -98,6 +117,9 @@ const retryReason = ref('')
 const statement = ref('trial')
 const report = ref<Report>()
 const fxExposure = ref<FxExposureReport>()
+const assetRegisterReport = ref<AssetRegisterReport>()
+const assetRegisterStatus = ref<'all' | 'active' | 'disposed' | 'fully_depreciated'>('all')
+const assetRegisterGroupBy = ref<'none' | 'site' | 'status'>('none')
 const fxCurrencyFilter = ref('')
 const reportSiteId = ref<number | ''>('')
 const provenanceReport = ref<ProvenanceReport>()
@@ -757,8 +779,43 @@ function retry() {
     await postings()
   })
 }
+function buildAssetRegisterQuery(): URLSearchParams {
+  const q = new URLSearchParams()
+  if (dateFrom.value) q.set('date_from', dateFrom.value)
+  if (dateTo.value) q.set('date_to', dateTo.value)
+  if (reportSiteId.value !== '') q.set('site_id', String(reportSiteId.value))
+  if (assetRegisterStatus.value && assetRegisterStatus.value !== 'all') q.set('status', assetRegisterStatus.value)
+  if (assetRegisterGroupBy.value && assetRegisterGroupBy.value !== 'none') q.set('group_by', assetRegisterGroupBy.value)
+  return q
+}
+async function downloadAssetRegisterCsv() {
+  const q = buildAssetRegisterQuery()
+  q.set('format', 'csv')
+  const response = await fetch('/api/accounting/reports/asset-register?' + q.toString())
+  if (!response.ok) {
+    let errMsg = 'Export failed.'
+    try {
+      const body = await response.json()
+      errMsg = body.error || body.detail || errMsg
+    } catch {}
+    throw new Error(errMsg)
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `asset_register_${dateFrom.value || 'start'}_${dateTo.value || 'end'}.csv`
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 function loadReport() {
   void run(async () => {
+    if (statement.value === 'asset-register') {
+      const q = buildAssetRegisterQuery()
+      assetRegisterReport.value = await api<AssetRegisterReport>('/accounting/reports/asset-register?' + q.toString())
+      fxExposure.value = undefined
+      report.value = undefined
+      return
+    }
     if (statement.value === 'fx_exposure') {
       const query = new URLSearchParams({as_of: dateTo.value})
       if (dateFrom.value) query.set('start', dateFrom.value)
@@ -1114,9 +1171,28 @@ import DateInput from './DateInput.vue'
 
   <template v-if="tab === 'Reports'">
     <form v-validated-form class="panel record-form" @submit.prevent="loadReport">
-      <div class="field-wrap"><label>{{ t('Report') }}<select data-field="statement" v-model="statement" @change="report = undefined; fxExposure = undefined; fxCurrencyFilter = ''">
-        <option value="trial">{{ t('Trial Balance') }}</option><option value="ledger">{{ t('General Ledger') }}</option><option value="grni">{{ t('GRNI reconciliation') }}</option><option value="fx_exposure">{{ t('FX exposure') }}</option><option value="prepayment_provenance">{{ t('Prepayment provenance & FX links') }}</option>
+      <div class="field-wrap"><label>{{ t('Report') }}<select data-field="statement" v-model="statement" @change="report = undefined; fxExposure = undefined; assetRegisterReport = undefined; fxCurrencyFilter = ''">
+        <option value="trial">{{ t('Trial Balance') }}</option><option value="ledger">{{ t('General Ledger') }}</option><option value="grni">{{ t('GRNI reconciliation') }}</option><option value="fx_exposure">{{ t('FX exposure') }}</option><option value="prepayment_provenance">{{ t('Prepayment provenance & FX links') }}</option><option value="asset-register">{{ t('Fixed-Asset Register & Roll-Forward') }}</option>
       </select></label><FieldHint :label="t('Report')" /></div>
+      <template v-if="statement === 'asset-register'">
+        <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" required />
+        <DateInput data-field="dateTo" :label="t('To date')" v-model="dateTo" type="date" required />
+        <div class="field-wrap"><label>{{ t('Site') }}<select data-field="reportSiteId" v-model="reportSiteId">
+          <option value="">{{ t('All sites') }}</option>
+          <option v-for="s in workspace.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select></label><FieldHint :label="t('Site')" /></div>
+        <div class="field-wrap"><label>{{ t('Status') }}<select v-model="assetRegisterStatus">
+          <option value="all">{{ t('All') }}</option>
+          <option value="active">{{ t('Active') }}</option>
+          <option value="disposed">{{ t('Disposed') }}</option>
+          <option value="fully_depreciated">{{ t('Fully depreciated') }}</option>
+        </select></label></div>
+        <div class="field-wrap"><label>{{ t('Group by') }}<select v-model="assetRegisterGroupBy">
+          <option value="none">{{ t('None') }}</option>
+          <option value="site">{{ t('Site') }}</option>
+          <option value="status">{{ t('Status') }}</option>
+        </select></label></div>
+      </template>
       <template v-if="statement === 'fx_exposure'">
         <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" />
         <DateInput data-field="dateTo" :label="t('As of')" v-model="dateTo" type="date" required />
@@ -1149,13 +1225,134 @@ import DateInput from './DateInput.vue'
         </label>
         <button type="button" class="secondary" :disabled="busy" @click="resetProvenanceFilters">{{ t('Reset') }}</button>
       </template>
-      <template v-else-if="statement !== 'grni'">
+      <template v-else-if="statement !== 'grni' && statement !== 'asset-register'">
         <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" required />
         <DateInput data-field="dateTo" :label="t('To date')" v-model="dateTo" type="date" required />
       </template>
       <div class="field-wrap" v-if="statement === 'ledger'"><label>{{ t('Account') }}<EntityAutocomplete v-model="accountId" lookup="accounts" :local-items="(config?.accounts ?? []).filter(a => a.detail).map(a => ({ id: a.id, label: a.code + ' · ' + a.name }))" data-field="accountId" required /></label><FieldHint :label="t('Account')" required /></div>
       <button class="primary" :disabled="busy">{{ t('Run report') }}</button>
     </form>
+    <template v-if="statement === 'asset-register' && assetRegisterReport">
+      <section class="panel table-panel approval-section">
+        <div class="actions" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-block-end: 0.75rem;">
+          <div>
+            <strong>{{ t('Fixed-Asset Register & Roll-Forward') }} ({{ assetRegisterReport.date_from }} → {{ assetRegisterReport.date_to }})</strong>
+            <span style="margin-inline-start: 0.75rem; padding: 2px 8px; border-radius: 4px; font-size: 0.85rem;" :style="{ background: assetRegisterReport.reconciliation.is_reconciled ? '#dcfce7' : '#fef3c7', color: assetRegisterReport.reconciliation.is_reconciled ? '#166534' : '#92400e' }">
+              {{ assetRegisterReport.reconciliation.is_reconciled ? t('GL Reconciled') : t('GL Variance Detected') }}
+            </span>
+          </div>
+          <div class="actions" style="align-items: center; gap: 0.5rem;">
+            <span>{{ t('Assets') }}: {{ assetRegisterReport.summary.assets_count }}</span>
+            <button type="button" class="secondary" :disabled="busy" @click="run(() => downloadAssetRegisterCsv())">{{ t('Export CSV') }}</button>
+          </div>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 0.75rem; margin-block-end: 1rem;">
+          <div class="panel" style="padding: 0.65rem;">
+            <div style="font-size: 0.82rem; opacity: 0.85;">{{ t('Opening cost') }}</div>
+            <strong>{{ assetRegisterReport.summary.opening_cost }} {{ assetRegisterReport.currency }}</strong>
+          </div>
+          <div class="panel" style="padding: 0.65rem;">
+            <div style="font-size: 0.82rem; opacity: 0.85;">{{ t('Additions') }}</div>
+            <strong>{{ assetRegisterReport.summary.additions }} {{ assetRegisterReport.currency }}</strong>
+          </div>
+          <div class="panel" style="padding: 0.65rem;">
+            <div style="font-size: 0.82rem; opacity: 0.85;">{{ t('Disposals cost') }}</div>
+            <strong>{{ assetRegisterReport.summary.disposals_cost }} {{ assetRegisterReport.currency }}</strong>
+          </div>
+          <div class="panel" style="padding: 0.65rem;">
+            <div style="font-size: 0.82rem; opacity: 0.85;">{{ t('Closing cost') }}</div>
+            <strong>{{ assetRegisterReport.summary.closing_cost }} {{ assetRegisterReport.currency }}</strong>
+          </div>
+          <div class="panel" style="padding: 0.65rem;">
+            <div style="font-size: 0.82rem; opacity: 0.85;">{{ t('Period depreciation') }}</div>
+            <strong>{{ assetRegisterReport.summary.period_depreciation }} {{ assetRegisterReport.currency }}</strong>
+          </div>
+          <div class="panel" style="padding: 0.65rem;">
+            <div style="font-size: 0.82rem; opacity: 0.85;">{{ t('Closing accum. depr.') }}</div>
+            <strong>{{ assetRegisterReport.summary.closing_accumulated_depreciation }} {{ assetRegisterReport.currency }}</strong>
+          </div>
+          <div class="panel" style="padding: 0.65rem; border-inline-start: 4px solid #2563eb;">
+            <div style="font-size: 0.82rem; opacity: 0.85;">{{ t('Closing net book value') }}</div>
+            <strong>{{ assetRegisterReport.summary.closing_net_book_value }} {{ assetRegisterReport.currency }}</strong>
+          </div>
+          <div class="panel" style="padding: 0.65rem;">
+            <div style="font-size: 0.82rem; opacity: 0.85;">{{ t('Disposal gain / loss') }}</div>
+            <strong>{{ assetRegisterReport.summary.period_disposal_gain_loss }} {{ assetRegisterReport.currency }}</strong>
+          </div>
+        </div>
+        <p style="font-size: 0.85rem; opacity: 0.85; margin-block-end: 0.75rem;">
+          {{ t('GL Reconciliation') }} ({{ assetRegisterReport.reconciliation.cost_account_code }}: {{ assetRegisterReport.reconciliation.gl_cost_balance }} vs {{ assetRegisterReport.reconciliation.register_closing_cost }} · {{ assetRegisterReport.reconciliation.accumulated_account_code }}: {{ assetRegisterReport.reconciliation.gl_accumulated_balance }} vs {{ assetRegisterReport.reconciliation.register_closing_accumulated }})
+        </p>
+        <div v-if="assetRegisterReport.groups.length" style="overflow-x: auto; margin-block-end: 1rem;">
+          <table>
+            <thead>
+              <tr>
+                <th>{{ t('Group') }}</th>
+                <th>{{ t('Assets') }}</th>
+                <th>{{ t('Opening cost') }}</th>
+                <th>{{ t('Additions') }}</th>
+                <th>{{ t('Disposals cost') }}</th>
+                <th>{{ t('Closing cost') }}</th>
+                <th>{{ t('Period depreciation') }}</th>
+                <th>{{ t('Closing accum. depr.') }}</th>
+                <th>{{ t('Closing net book value') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="g in assetRegisterReport.groups" :key="String(g.key)">
+                <td>{{ g.label }}</td>
+                <td>{{ g.assets_count }}</td>
+                <td>{{ g.opening_cost }}</td>
+                <td>{{ g.additions }}</td>
+                <td>{{ g.disposals_cost }}</td>
+                <td>{{ g.closing_cost }}</td>
+                <td>{{ g.period_depreciation }}</td>
+                <td>{{ g.closing_accumulated_depreciation }}</td>
+                <td><strong>{{ g.closing_net_book_value }}</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div style="overflow-x: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>{{ t('Tag') }}</th>
+                <th>{{ t('Name') }}</th>
+                <th>{{ t('Site') }}</th>
+                <th>{{ t('Status') }}</th>
+                <th>{{ t('Opening cost') }}</th>
+                <th>{{ t('Additions') }}</th>
+                <th>{{ t('Disposals cost') }}</th>
+                <th>{{ t('Closing cost') }}</th>
+                <th>{{ t('Opening accum. depr.') }}</th>
+                <th>{{ t('Period depreciation') }}</th>
+                <th>{{ t('Disposals accum. depr.') }}</th>
+                <th>{{ t('Closing accum. depr.') }}</th>
+                <th>{{ t('Closing net book value') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in assetRegisterReport.rows" :key="r.asset_id">
+                <td><bdi>{{ r.asset_tag }}</bdi></td>
+                <td>{{ r.asset_name }}</td>
+                <td>{{ r.site_name || '—' }}</td>
+                <td>{{ r.status }}</td>
+                <td>{{ r.opening_cost }}</td>
+                <td>{{ r.additions }}</td>
+                <td>{{ r.disposals_cost }}</td>
+                <td>{{ r.closing_cost }}</td>
+                <td>{{ r.opening_accumulated_depreciation }}</td>
+                <td>{{ r.period_depreciation }}</td>
+                <td>{{ r.disposals_accumulated_depreciation }}</td>
+                <td>{{ r.closing_accumulated_depreciation }}</td>
+                <td><strong>{{ r.closing_net_book_value }}</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
     <template v-if="statement === 'prepayment_provenance' && provenanceReport">
       <section class="panel table-panel approval-section">
         <div class="actions" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-block-end: 0.75rem;">
