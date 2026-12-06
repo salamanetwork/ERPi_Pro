@@ -1,5 +1,8 @@
 # Changelog
 
+## [v2.23.0] - 2026-12-06
+- Added `accounting` migration `0032` for IAS 38 / IFRS 15 Amortization Schedules (`amortization.py`), 9th period-close gate (`unposted_period_amortization`), and IAS 1 Comparative Financial Statements with Budget Variance (`comparative_statements.py`).
+
 ## [v2.22.0] - 2026-12-06
 
 ### Added

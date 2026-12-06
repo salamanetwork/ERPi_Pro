@@ -2,12 +2,12 @@
 
 > **AI Agent Rule:** This is the ONLY canonical handoff file in the repository. Do not look for duplicates in `docs/` or `erp-backbone/`.
 
-## 1. Current Verified Release (`v2.22.0` — 2026-12-06)
-- **Branch:** `master` (tagged `v2.22.0` at `dfcac28`, implementation `90c6d6d`)
-- **Official Release Tag:** `v2.22.0` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.22.0`)
-- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_22_0.md`
-- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_22_0_AR.md`
-- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_22_0.md`
+## 1. Current Verified Release (`v2.23.0` — 2026-12-06)
+- **Branch:** `master` (tagged `v2.23.0` at `ba92cd3`, implementation `3f652c5`)
+- **Official Release Tag:** `v2.22.0` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.23.0`)
+- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_23_0.md`
+- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_23_0_AR.md`
+- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_23_0.md`
 
 ## 2. Canonical Monorepo Structure
 - **Backend (Django + DRF):** `erp-backbone/` (Python 3.11 venv: `.venv/bin/python`)
@@ -15,14 +15,14 @@
 - **Canonical Handoff & Checkpoint Files:**
   - `AI_HANDOFF.md` (Root — Architecture, verified baseline, release timeline)
   - `SESSION_HANDOFF.md` (Root — Active session state & next priority)
-  - `docs/checkpoints/CHECKPOINT_V2_22_0.md` (Latest verified checkpoint)
-  - `docs/acceptance/ACCEPTANCE_V2_22_0_AR.md` (Latest Arabic acceptance report)
-  - `docs/releases/RELEASE_NOTES_V2_22_0.md` (Latest release notes)
+  - `docs/checkpoints/CHECKPOINT_V2_23_0.md` (Latest verified checkpoint)
+  - `docs/acceptance/ACCEPTANCE_V2_23_0_AR.md` (Latest Arabic acceptance report)
+  - `docs/releases/RELEASE_NOTES_V2_23_0.md` (Latest release notes)
   - `docs/guides/erpi_pro_master_handoff_roadmap.md` (Master feature roadmap)
 
-## 3. Verified Quality Gates (`v2.22.0`)
+## 3. Verified Quality Gates (`v2.23.0`)
 - **Accounting, Assets, Sales & Contract Tests:** `manage.py test accounting assets sales backbone.test_module_contract -v 2` -> `86/86 tests passed (OK)`; `manage.py audit_modules` -> `32 contracts passed`
-- **Frontend i18n & Build:** `npm run check:i18n` + `npx vue-tsc --noEmit` + `vite build` across `14` locales (`2,312` paired keys across `AssetDetailPage.vue`, `AccountingPage.vue`, `errors.json`) -> Clean
+- **Frontend i18n & Build:** `npm run check:i18n` + `npx vue-tsc --noEmit` + `vite build` across `14` locales (`2,370` paired keys across `14` locales (`AccountingPage.vue`, `AssetDetailPage.vue`, `errors.json`)) -> Clean
 
 ## 4. Recent Release Timeline (LIFO)
 - **`v2.22.0` (2026-12-06, `dfcac28`):** Priority 10 — Fixed-Asset Disposal & Derecognition (`IAS 16.67–72`, `assets` migration `0007`, idempotent `POST /api/assets/<pk>/dispose`, composite `asset_disposal` journal posting, `ASSET-DISPOSAL-GAIN` / `ASSET-DISPOSAL-LOSS`, unposted-depreciation guardrails) and Fixed-Asset Register & Roll-Forward Schedule (`IAS 16.73(e)`, `GET /api/accounting/reports/asset-register`, GL reconciliation, `UTF-8-SIG` CSV export), `AssetDetailPage.vue` & `AccountingPage.vue` across 14 locales (`2,312` paired keys), `86/86` tests and `32/32` module contracts verified.

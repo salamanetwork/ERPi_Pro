@@ -21,3 +21,6 @@
 | `DEPR-EXP` | `expense` | IAS 16.48 | Periodic straight-line depreciation expense |
 | `ASSET-DISPOSAL-GAIN` | `income` | IAS 16.68 / IAS 16.71 | Net gain recognized upon derecognition (`proceeds > NBV`) |
 | `ASSET-DISPOSAL-LOSS` | `expense` | IAS 16.68 / IAS 16.71 | Net loss recognized upon derecognition or scrap (`proceeds < NBV`) |
+
+## Amortization Schedules (`v2.23.0` — IAS 38 / IFRS 15)
+- Uses configured `prepaid_account` (`asset`) and `expense_account` (`expense`) for `prepaid_expense` schedules, and `deferred_account` (`liability`) and `revenue_account` (`revenue`) for `deferred_revenue` schedules (`Entry.kind = "amortization"`).

@@ -97,3 +97,11 @@
 
 ## `v2.20.0` (2026-12-03) — IFRIC 22 Prepayment Allocations & FX Audit Hardening
 - Introduced `SupplierPrepaymentAllocation` and `CustomerPrepaymentAllocation` with FIFO tranche consumption, `audit_orphan_fx` cutoff hardening, and 14-locale frontend build.
+
+## `v2.23.0` (2026-12-06)
+- **Priority 11 — Amortization Schedules (IAS 38 / IFRS 15) & Comparative Financial Statements with Budget Variance (IAS 1):**
+  - Implemented `AmortizationSchedule` & `AmortizationRun` (`accounting` migration `0032`) supporting `prepaid_expense` and `deferred_revenue` with `straight_line` and `actual_days` allocation, final-period rounding absorption, idempotent monthly batch posting, and 9th period-close gate `unposted_period_amortization`.
+  - Implemented Comparative Income Statement and Comparative Balance Sheet (`comparative_statements.py`) with period variance, budget variance (`budget_version_id`), `site_id` filtering, and `UTF-8-SIG` CSV export.
+  - Updated `AccountingPage.vue` across all `14` locales (`2,370` paired keys); verified `71/71` accounting tests passing.
+  - Full details: `docs/releases/RELEASE_NOTES_V2_23_0.md`
+

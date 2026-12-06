@@ -1,5 +1,12 @@
 # Changelog
 
+## [v2.23.0] - 2026-12-06
+### Added
+- **Amortization Schedules (IAS 38 / IFRS 15):** `AmortizationSchedule`, `AmortizationScheduleLine`, `AmortizationRun`, and `AmortizationRunLine` (`accounting` migration `0032`), `straight_line` and `actual_days` allocation with final-month rounding absorption, idempotent `POST /api/accounting/amortization-run`, and `UTF-8-SIG` CSV export.
+- **Period-Close Readiness Gate #9:** Added `unposted_period_amortization` check in `prepayment_audit.py` blocking close when due amortization lines remain unposted.
+- **Comparative Financial Statements & Budget Variance (IAS 1):** Added `comparative-income-statement` and `comparative-balance-sheet` endpoints and UI reports with period-over-period variances, `budget_version_id` variance analysis, `site_id` scoping, and CSV export.
+- **Localization:** Synchronized `2,370` paired translation keys across all `14` locales.
+
 ## [v2.22.0] - 2026-12-06
 **Commit:** `dfcac28` (`90c6d6d`) | **Focus:** Fixed-Asset Disposal & Derecognition (`IAS 16.67–72`) and Register Roll-Forward (`IAS 16.73(e)`)
 
