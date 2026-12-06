@@ -1,14 +1,14 @@
 # ERPi_Pro — Active Session Handoff (`SESSION_HANDOFF.md`)
 
-- **Baseline Version:** `v2.20.19` (Verified & Tagged on `master` at `a97e2e3`, 2026-12-06)
+- **Baseline Version:** `v2.20.21` (Verified & Tagged on `master`, 2026-12-06)
 - **Primary Reference:** `AI_HANDOFF.md`
 - **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_20_19.md`
 
-## Completed in Last Session (`v2.20.19`)
-1. Resolved **IFRIC 22** multi-rate customer prepayment FX classification in `modules/sales/ledger.py`, locking covered revenue slices at historical prepayment rates and isolating `FX-REALIZED` strictly to uncovered amounts.
-2. Unified KPI and filtered event scope in `period_governance_summary` (`modules/accounting/views.py`) via `_is_override(item)`.
-3. Corrected Section 3.1 of `docs/guides/FX_IAS21_COMPLETE_GUIDE.md` (`SALES-PREPAY` / `IFRIC 22`) and added an automated acceptance test in `modules/accounting/tests.py`.
-4. Verified full auto-discovery test suite (`set -a && source .env && set +a && ../.venv/bin/python manage.py test --noinput` -> **`94/94` tests passed `OK`**) and tagged `v2.20.19` on `master` (`a97e2e3`).
+## Completed in Last Session (`v2.20.21`)
+1. Decoupled period-close governance KPIs in `period_governance_summary` (`erp-backbone/modules/accounting/views.py`) into `clean_closes`, `noted_clean_closes`, `warning_override_closes`, `total_reopens`, and `exception_events` with independent rates (`clean_close_rate_pct`, `warning_override_rate_pct`, `reopen_rate_pct`, `override_rate_pct`) and strict `overrides_only=true` filtering.
+2. Updated governance acceptance assertions in `erp-backbone/modules/accounting/tests.py` and verified `50/50` accounting tests (`OK`).
+3. Updated `erp-backbone/frontend/src/AccountingPage.vue` KPI cards and 14 locale files (`2,237` paired keys), passing `npm run check:i18n`, `vue-tsc --noEmit`, and `vite build`.
+4. Merged `feature/v2.20.21-governance-kpi-split` into `master` and tagged `v2.20.21`.
 
 ## Standard Verification Commands
 - **Backend Auto-Discovery:** `cd erp-backbone && set -a && source .env && set +a && ../.venv/bin/python manage.py check && ../.venv/bin/python manage.py test --noinput`
@@ -16,4 +16,4 @@
 - **Frontend:** `cd erp-backbone/frontend && npm run check:i18n && npx vue-tsc --noEmit && npm run build`
 
 ## Next Session Objective
-- Working tree is clean at `v2.20.19` (`a97e2e3`). Ready to define and implement **Priority 8** from `docs/guides/erpi_pro_master_handoff_roadmap.md`.
+- Working tree is clean at `v2.20.21`. Ready to define and implement **Priority 8** from `docs/guides/erpi_pro_master_handoff_roadmap.md`.
