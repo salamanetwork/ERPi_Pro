@@ -797,6 +797,11 @@ def evaluate_period_close_readiness(apps_registry, period):
     ).exists()
     missing_reval_count = 1 if (has_foreign_lines and not has_posted_reval) else 0
 
+    from .depreciation import preview_period_depreciation
+    depr_preview = preview_period_depreciation(apps_registry, period)
+    unposted_depr_count = 0 if depr_preview["already_posted"] else int(depr_preview["assets_count"] or 0)
+    unposted_depr_sample = depr_preview["items"][:20]
+
     checks = [
         {
             "key": "prior_open_periods",
@@ -849,10 +854,18 @@ def evaluate_period_close_readiness(apps_registry, period):
             "count": provenance_exc_count,
             "target_section": "prepayments",
         },
+        {
+            "key": "unposted_period_depreciation",
+            "severity": "warning",
+            "status": "WARN" if unposted_depr_count > 0 else "PASS",
+            "count": unposted_depr_count,
+            "total_amount": depr_preview["total_amount"],
+            "target_section": "depreciation",
+        },
     ]
 
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
-    warnings_count = orphan_warnings + missing_reval_count + provenance_exc_count
+    warnings_count = orphan_warnings + missing_reval_count + provenance_exc_count + unposted_depr_count
 
     if blockers_count > 0:
         overall_status = "BLOCKED"
@@ -889,5 +902,6 @@ def evaluate_period_close_readiness(apps_registry, period):
                 "review_warnings": orphan_report["review_warnings"][:20],
             },
             "provenance_exceptions": provenance_report["exceptions"][:20],
+            "unposted_period_depreciation": unposted_depr_sample,
         },
     }

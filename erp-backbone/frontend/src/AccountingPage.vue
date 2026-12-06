@@ -287,6 +287,94 @@ function openInlineFxWizardForReadiness() {
   showInlineFxWizard.value = true
   runFxRevaluation(true)
 }
+interface DepreciationPreviewItem {
+  asset_id: number
+  asset_tag: string
+  asset_name: string
+  site_id: number | null
+  base_purchase_cost: string
+  salvage_value: string
+  useful_life_months: number
+  accumulated_before: string
+  depreciation_amount: string
+  accumulated_after: string
+  net_book_value_after: string
+}
+interface DepreciationRunRow {
+  id: number
+  number: string
+  period_id: number
+  period_start: string
+  period_end: string
+  run_date: string
+  status: string
+  expense_account_code: string
+  expense_account_name: string
+  accumulated_account_code: string
+  accumulated_account_name: string
+  assets_count: number
+  total_amount: string
+  entry_id: number
+  entry_number: string
+  created_by: string
+  created_at: string
+}
+interface DepreciationPreviewReport {
+  period: { id: number; start: string; end: string; closed_at: string | null }
+  ledger_currency: string
+  already_posted: boolean
+  existing_run: DepreciationRunRow | null
+  assets_count: number
+  total_amount: string
+  expense_account_code: string
+  accumulated_account_code: string
+  items: DepreciationPreviewItem[]
+}
+const showInlineDepreciationWizard = ref(false)
+const deprExpenseAccount = ref('DEPR-EXP')
+const deprAccumulatedAccount = ref('ACCUM-DEPR')
+const depreciationPreview = ref<DepreciationPreviewReport | null>(null)
+const depreciationRuns = ref<DepreciationRunRow[]>([])
+async function loadDepreciationRuns() {
+  try {
+    const res = await api<{ items: DepreciationRunRow[] }>('/accounting/depreciation-runs')
+    depreciationRuns.value = res.items ?? []
+  } catch {
+    depreciationRuns.value = []
+  }
+}
+function loadPeriodDepreciationPreview() {
+  const pid = readinessPeriodId.value
+  if (typeof pid !== 'number') return
+  void run(async () => {
+    const params = new URLSearchParams({
+      expense_account: deprExpenseAccount.value.trim() || 'DEPR-EXP',
+      accumulated_account: deprAccumulatedAccount.value.trim() || 'ACCUM-DEPR',
+    })
+    depreciationPreview.value = await api<DepreciationPreviewReport>(
+      `/accounting/periods/${pid}/depreciation-preview?${params.toString()}`
+    )
+    await loadDepreciationRuns()
+  })
+}
+function openInlineDepreciationWizardForReadiness() {
+  depreciationPreview.value = null
+  showInlineDepreciationWizard.value = true
+  loadPeriodDepreciationPreview()
+}
+function postPeriodDepreciation() {
+  const pid = readinessPeriodId.value
+  if (typeof pid !== 'number') return
+  void run(async () => {
+    const res = await api<DepreciationRunRow>(`/accounting/periods/${pid}/depreciation-run`, 'POST', {
+      expense_account: deprExpenseAccount.value.trim() || 'DEPR-EXP',
+      accumulated_account: deprAccumulatedAccount.value.trim() || 'ACCUM-DEPR',
+    })
+    notice.value = `${res.number} · ${t('Journal entry')} · ${res.entry_number} · ${res.total_amount}`
+    await loadPeriodDepreciationPreview()
+    await loadPeriodReadiness(pid)
+  })
+}
 function runFxRevaluation(dryRun: boolean) {
   void run(async () => {
     const res = await api<FxRevalResult>('/accounting/revalue-fx', 'POST', {
@@ -619,6 +707,8 @@ function navigateToAuditTarget(section: string) {
     navigate('journals')
   } else if (section === 'revaluation') {
     showSetup('revaluation')
+  } else if (section === 'depreciation') {
+    openInlineDepreciationWizardForReadiness()
   } else if (section === 'prepayments') {
     statement.value = 'provenance'
     provenanceExceptionsOnly.value = true
@@ -636,6 +726,7 @@ function readinessCheckTitle(key: string) {
   if (key === 'orphan_fx') return t('Orphan FX & parity')
   if (key === 'missing_fx_revaluation') return t('Period-end FX revaluation coverage')
   if (key === 'provenance_exceptions') return t('Prepayment provenance')
+  if (key === 'unposted_period_depreciation') return t('Period-end asset depreciation')
   return t(key)
 }
 function cutover(activate = false) {
@@ -1433,9 +1524,90 @@ import DateInput from './DateInput.vue'
               >
                 {{ t('Preview FX revaluation') }}
               </button>
+              <button
+                v-if="chk.key === 'unposted_period_depreciation'"
+                type="button"
+                class="primary"
+                style="font-size: 0.82rem; padding: 4px 10px;"
+                @click="openInlineDepreciationWizardForReadiness()"
+              >
+                {{ t('Preview depreciation') }}
+              </button>
               <button type="button" class="secondary" style="font-size: 0.82rem; padding: 4px 10px;" @click="navigateToAuditTarget(chk.target_section)">
                 {{ t('Inspect & resolve') }}
               </button>
+            </div>
+          </div>
+        </div>
+
+        <div
+          v-if="showInlineDepreciationWizard"
+          style="margin-block-start: 14px; border: 1px solid var(--border, #cbd5e1); border-radius: 10px; padding: 14px; background: var(--surface-alt, #f8fafc);"
+        >
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-block-end: 10px;">
+            <h4 style="margin: 0;">{{ t('Period-end asset depreciation wizard') }}</h4>
+            <button type="button" class="secondary" style="font-size: 0.82rem; padding: 4px 10px;" @click="showInlineDepreciationWizard = false">
+              {{ t('Close') }}
+            </button>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-block-end: 10px;">
+            <label style="display: flex; flex-direction: column; gap: 4px;">
+              <span>{{ t('Depreciation expense account') }}</span>
+              <input v-model="deprExpenseAccount" type="text" maxlength="24" placeholder="DEPR-EXP" />
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 4px;">
+              <span>{{ t('Accumulated depreciation account') }}</span>
+              <input v-model="deprAccumulatedAccount" type="text" maxlength="24" placeholder="ACCUM-DEPR" />
+            </label>
+            <button type="button" class="secondary" :disabled="busy" @click="loadPeriodDepreciationPreview()">
+              {{ t('Preview depreciation') }}
+            </button>
+            <button
+              v-if="depreciationPreview && !depreciationPreview.already_posted && depreciationPreview.items.length > 0 && allows(workspace, 'accounting.post')"
+              type="button"
+              class="primary"
+              :disabled="busy"
+              @click="postPeriodDepreciation()"
+            >
+              {{ t('Post monthly depreciation') }}
+            </button>
+          </div>
+
+          <div v-if="depreciationPreview" style="display: flex; flex-direction: column; gap: 10px;">
+            <p style="margin: 0; font-size: 0.92rem;">
+              <strong>{{ t('Eligible assets') }}:</strong> {{ depreciationPreview.assets_count }}
+              · <strong>{{ t('Total depreciation') }}:</strong> {{ depreciationPreview.total_amount }} {{ depreciationPreview.ledger_currency }}
+              <template v-if="depreciationPreview.already_posted && depreciationPreview.existing_run">
+                · <strong>{{ t('Posted run') }}:</strong> {{ depreciationPreview.existing_run.number }} ({{ depreciationPreview.existing_run.entry_number }})
+              </template>
+            </p>
+            <div v-if="depreciationPreview.items.length > 0" style="overflow-x: auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{{ t('Tag') }}</th>
+                    <th>{{ t('Name') }}</th>
+                    <th>{{ t('Base purchase cost') }}</th>
+                    <th>{{ t('Salvage value') }}</th>
+                    <th>{{ t('Useful life (months)') }}</th>
+                    <th>{{ t('Monthly depreciation') }}</th>
+                    <th>{{ t('Accumulated depreciation') }}</th>
+                    <th>{{ t('Net book value') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in depreciationPreview.items" :key="item.asset_id">
+                    <td><bdi>{{ item.asset_tag }}</bdi></td>
+                    <td>{{ item.asset_name }}</td>
+                    <td>{{ item.base_purchase_cost }}</td>
+                    <td>{{ item.salvage_value }}</td>
+                    <td>{{ item.useful_life_months }}</td>
+                    <td><strong>{{ item.depreciation_amount }}</strong></td>
+                    <td>{{ item.accumulated_after }}</td>
+                    <td>{{ item.net_book_value_after }}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

@@ -1382,3 +1382,66 @@ def period_governance_policy(request):
         "enforce_reopen_sod": bool(ledger.enforce_reopen_sod),
         "emit_governance_outbox_alerts": bool(ledger.emit_governance_outbox_alerts),
     }
+
+
+
+@endpoint("GET", module=MODULE)
+def period_depreciation_preview(request, pk):
+    from django.apps import apps as django_apps
+    from .depreciation import preview_period_depreciation
+
+    require_finance(request.user, "view")
+    expense_code = (request.GET.get("expense_account") or "DEPR-EXP").strip().upper()
+    accumulated_code = (request.GET.get("accumulated_account") or "ACCUM-DEPR").strip().upper()
+    with transaction.atomic():
+        ledger = ledger_lock()
+        period = find(Period, ledger, pk)
+    return preview_period_depreciation(
+        django_apps,
+        period,
+        expense_code=expense_code,
+        accumulated_code=accumulated_code,
+    )
+
+
+@endpoint("POST", module=MODULE)
+def period_depreciation_run(request, pk):
+    from django.apps import apps as django_apps
+    from .depreciation import execute_period_depreciation
+
+    require_finance(request.user, "post")
+    data = body(request) if request.body else {}
+    expense_code = string(data, "expense_account", 24, required=False) or "DEPR-EXP"
+    accumulated_code = string(data, "accumulated_account", 24, required=False) or "ACCUM-DEPR"
+
+    def run():
+        with transaction.atomic():
+            ledger = ledger_lock()
+            period = find(Period, ledger, pk)
+            return execute_period_depreciation(
+                django_apps,
+                ledger,
+                period,
+                request.user,
+                expense_code=expense_code,
+                accumulated_code=accumulated_code,
+            )
+
+    return once(request, "accounting.depreciation.run", {"period": pk, "exp": expense_code, "acc": accumulated_code}, run)
+
+
+@endpoint("GET", module=MODULE)
+def depreciation_runs(request):
+    from .models import DepreciationRun
+    from .depreciation import serialize_depreciation_run
+
+    require_finance(request.user, "view")
+    with transaction.atomic():
+        ledger = ledger_lock()
+    qs = (
+        DepreciationRun.objects.filter(ledger=ledger)
+        .select_related("period", "expense_account", "accumulated_account")
+        .prefetch_related("lines")
+        .order_by("-run_date", "-id")[:50]
+    )
+    return {"items": [serialize_depreciation_run(r, include_lines=True) for r in qs]}

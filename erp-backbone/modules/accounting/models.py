@@ -586,3 +586,47 @@ class FxAdjustmentLink(models.Model):
             models.Index(fields=["supplier_prepayment_refund"], name="fx_adj_link_refund_idx"),
             models.Index(fields=["supplier_prepayment_application"], name="fx_adj_link_app_idx"),
         ]
+
+
+
+class DepreciationRun(models.Model):
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="depreciation_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="depreciation_runs")
+    run_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_POSTED)
+    expense_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="+")
+    accumulated_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="+")
+    assets_count = models.PositiveIntegerField(default=0)
+    total_amount = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
+    entry = models.OneToOneField(Entry, on_delete=models.PROTECT, related_name="depreciation_run")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-run_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_depr_run_period_uniq"),
+            models.CheckConstraint(condition=models.Q(total_amount__gt=0), name="fin_depr_run_total_positive"),
+        ]
+
+
+class DepreciationRunLine(models.Model):
+    run = models.ForeignKey(DepreciationRun, on_delete=models.CASCADE, related_name="lines")
+    asset_id = models.PositiveIntegerField()
+    asset_tag = models.CharField(max_length=60)
+    asset_name = models.CharField(max_length=120)
+    site_id = models.IntegerField(null=True, blank=True)
+    depreciation_amount = models.DecimalField(max_digits=17, decimal_places=2)
+    accumulated_after = models.DecimalField(max_digits=17, decimal_places=2)
+    net_book_value_after = models.DecimalField(max_digits=17, decimal_places=2)
+
+    class Meta:
+        ordering = ["asset_tag", "id"]
+        indexes = [
+            models.Index(fields=["asset_id"], name="fin_depr_line_asset_idx"),
+        ]
