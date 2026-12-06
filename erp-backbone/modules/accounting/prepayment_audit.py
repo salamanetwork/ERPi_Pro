@@ -799,7 +799,7 @@ def evaluate_period_close_readiness(apps_registry, period):
 
     from .depreciation import preview_period_depreciation
     depr_preview = preview_period_depreciation(apps_registry, period)
-    unposted_depr_count = 0 if depr_preview["already_posted"] else int(depr_preview["assets_count"] or 0)
+    unposted_depr_count = int(depr_preview["assets_count"] or 0)
     unposted_depr_sample = depr_preview["items"][:20]
 
     checks = [

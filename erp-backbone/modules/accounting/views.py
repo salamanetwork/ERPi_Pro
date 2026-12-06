@@ -1411,8 +1411,16 @@ def period_depreciation_run(request, pk):
 
     require_finance(request.user, "post")
     data = body(request) if request.body else {}
-    expense_code = string(data, "expense_account", 24, required=False) or "DEPR-EXP"
-    accumulated_code = string(data, "accumulated_account", 24, required=False) or "ACCUM-DEPR"
+    expense_code = (
+        string(data, "expense_account", 24, required=False)
+        or string(data, "expense_account_code", 24, required=False)
+        or "DEPR-EXP"
+    )
+    accumulated_code = (
+        string(data, "accumulated_account", 24, required=False)
+        or string(data, "accumulated_account_code", 24, required=False)
+        or "ACCUM-DEPR"
+    )
 
     def run():
         with transaction.atomic():

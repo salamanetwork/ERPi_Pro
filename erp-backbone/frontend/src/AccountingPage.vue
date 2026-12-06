@@ -323,6 +323,10 @@ interface DepreciationPreviewReport {
   period: { id: number; start: string; end: string; closed_at: string | null }
   ledger_currency: string
   already_posted: boolean
+  has_prior_runs?: boolean
+  requires_supplementary_run?: boolean
+  already_posted_count?: number
+  already_posted_amount?: string
   existing_run: DepreciationRunRow | null
   assets_count: number
   total_amount: string
@@ -1563,13 +1567,13 @@ import DateInput from './DateInput.vue'
               {{ t('Preview depreciation') }}
             </button>
             <button
-              v-if="depreciationPreview && !depreciationPreview.already_posted && depreciationPreview.items.length > 0 && allows(workspace, 'accounting.post')"
+              v-if="depreciationPreview && depreciationPreview.items.length > 0 && allows(workspace, 'accounting.post')"
               type="button"
               class="primary"
               :disabled="busy"
               @click="postPeriodDepreciation()"
             >
-              {{ t('Post monthly depreciation') }}
+              {{ depreciationPreview.requires_supplementary_run ? t('Post supplementary depreciation') : t('Post monthly depreciation') }}
             </button>
           </div>
 
@@ -1577,7 +1581,7 @@ import DateInput from './DateInput.vue'
             <p style="margin: 0; font-size: 0.92rem;">
               <strong>{{ t('Eligible assets') }}:</strong> {{ depreciationPreview.assets_count }}
               · <strong>{{ t('Total depreciation') }}:</strong> {{ depreciationPreview.total_amount }} {{ depreciationPreview.ledger_currency }}
-              <template v-if="depreciationPreview.already_posted && depreciationPreview.existing_run">
+              <template v-if="depreciationPreview.has_prior_runs && depreciationPreview.existing_run">
                 · <strong>{{ t('Posted run') }}:</strong> {{ depreciationPreview.existing_run.number }} ({{ depreciationPreview.existing_run.entry_number }})
               </template>
             </p>

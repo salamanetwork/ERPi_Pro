@@ -2,11 +2,12 @@ from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import IntegrityError, transaction
+from django.db.models import Max
 
 from backbone.access import audit
 from backbone.http import Problem
 from backbone.registry import enabled_modules
-from .models import Account, DepreciationRun, DepreciationRunLine, Line
+from .models import Account, DepreciationRun, DepreciationRunLine
 from .services import posted_entry
 
 ZERO = Decimal("0.00")
@@ -21,7 +22,36 @@ def _asset_model(apps_registry):
         return None
 
 
-def _ensure_depreciation_account(ledger, code, name, kind):
+def _months_inclusive(start_day, end_day):
+    return (end_day.year - start_day.year) * 12 + (end_day.month - start_day.month) + 1
+
+
+def _preview_account_info(ledger, code, default_name, expected_kind):
+    clean_code = (code or "").strip().upper()
+    acct = Account.objects.filter(ledger=ledger, code=clean_code).first() if clean_code else None
+    if acct is None:
+        return {
+            "code": clean_code,
+            "name": default_name,
+            "expected_kind": expected_kind,
+            "actual_kind": expected_kind,
+            "exists": False,
+            "valid": bool(clean_code),
+            "will_auto_create": bool(clean_code),
+        }
+    valid = bool(acct.active and acct.detail and acct.kind == expected_kind)
+    return {
+        "code": acct.code,
+        "name": acct.name,
+        "expected_kind": expected_kind,
+        "actual_kind": acct.kind,
+        "exists": True,
+        "valid": valid,
+        "will_auto_create": False,
+    }
+
+
+def _ensure_depreciation_account(ledger, code, name, expected_kind):
     clean_code = (code or "").strip().upper()
     if not clean_code:
         raise Problem("finance_account_unavailable", 409)
@@ -29,35 +59,46 @@ def _ensure_depreciation_account(ledger, code, name, kind):
     if acct is not None:
         if not acct.active or not acct.detail:
             raise Problem("finance_account_unavailable", 409)
+        if acct.kind != expected_kind:
+            raise Problem("finance_depreciation_account_kind_mismatch", 409)
         return acct
     return Account.objects.create(
         ledger=ledger,
         code=clean_code,
         name=name,
-        kind=kind,
+        kind=expected_kind,
         detail=True,
         control=False,
         active=True,
     )
 
 
-def compute_eligible_depreciation_items(apps_registry, period, *, lock_assets=False):
+def compute_eligible_depreciation_items(
+    apps_registry, period, *, lock_assets=False, exclude_asset_ids=None
+):
     AssetModel = _asset_model(apps_registry)
     if AssetModel is None:
         return []
 
+    excluded = set(exclude_asset_ids or ())
     qs = AssetModel.objects.filter(
         depreciation_method="straight_line",
         base_purchase_cost__isnull=False,
         useful_life_months__gte=1,
     ).order_by("tag", "id")
+    if excluded:
+        qs = qs.exclude(pk__in=excluded)
     if lock_assets:
         qs = qs.select_for_update()
 
     items = []
     for asset in qs:
-        start_day = asset.depreciation_start_date or asset.purchased_on
-        if start_day is None or start_day > period.end:
+        effective_start = (
+            asset.depreciation_start_date
+            or getattr(asset, "available_for_use_date", None)
+            or asset.purchased_on
+        )
+        if effective_start is None or effective_start > period.end:
             continue
         if asset.last_depreciated_on is not None and asset.last_depreciated_on >= period.end:
             continue
@@ -70,12 +111,33 @@ def compute_eligible_depreciation_items(apps_registry, period, *, lock_assets=Fa
         if remaining_depreciable <= ZERO:
             continue
 
-        monthly_amount = (depreciable_total / Decimal(int(asset.useful_life_months))).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
-        if monthly_amount <= ZERO:
-            monthly_amount = remaining_depreciable
-        charge = min(monthly_amount, remaining_depreciable).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        est_date = getattr(asset, "estimate_effective_date", None)
+        rem_life_override = getattr(asset, "remaining_useful_life_months", None)
+
+        if est_date and rem_life_override and rem_life_override >= 1 and est_date <= period.end:
+            basis_start = est_date
+            basis_life = int(rem_life_override)
+            basis_depreciable = remaining_depreciable
+            months_elapsed = max(1, _months_inclusive(basis_start, period.end))
+        else:
+            basis_start = effective_start
+            basis_life = int(asset.useful_life_months)
+            basis_depreciable = depreciable_total
+            months_elapsed = max(1, _months_inclusive(basis_start, period.end))
+
+        is_final_month = months_elapsed >= basis_life
+        if is_final_month:
+            charge = remaining_depreciable.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        else:
+            monthly_amount = (basis_depreciable / Decimal(basis_life)).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if monthly_amount <= ZERO:
+                monthly_amount = remaining_depreciable
+            charge = min(monthly_amount, remaining_depreciable).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+
         if charge <= ZERO:
             continue
 
@@ -89,6 +151,8 @@ def compute_eligible_depreciation_items(apps_registry, period, *, lock_assets=Fa
                 "asset_tag": asset.tag,
                 "asset_name": asset.name,
                 "site_id": asset.site_id,
+                "effective_start_date": effective_start.isoformat(),
+                "is_final_month": is_final_month,
                 "base_purchase_cost": f"{base_cost:.2f}",
                 "salvage_value": f"{salvage:.2f}",
                 "useful_life_months": int(asset.useful_life_months),
@@ -108,6 +172,8 @@ def serialize_depreciation_run(run, include_lines=False):
     payload = {
         "id": run.pk,
         "number": f"DEP-{run.pk:06d}",
+        "run_sequence": run.run_sequence,
+        "is_supplementary": run.run_sequence > 1,
         "period_id": run.period_id,
         "period_start": run.period.start.isoformat(),
         "period_end": run.period.end.isoformat(),
@@ -141,37 +207,48 @@ def serialize_depreciation_run(run, include_lines=False):
     return payload
 
 
-def preview_period_depreciation(apps_registry, period, *, expense_code="DEPR-EXP", accumulated_code="ACCUM-DEPR"):
-    existing = (
+def preview_period_depreciation(
+    apps_registry, period, *, expense_code="DEPR-EXP", accumulated_code="ACCUM-DEPR"
+):
+    existing_runs = list(
         DepreciationRun.objects.filter(ledger=period.ledger, period=period)
         .select_related("period", "expense_account", "accumulated_account")
         .prefetch_related("lines")
-        .first()
+        .order_by("run_sequence", "id")
     )
-    if existing is not None:
-        return {
-            "period": {
-                "id": period.pk,
-                "start": period.start.isoformat(),
-                "end": period.end.isoformat(),
-                "closed_at": period.closed_at.isoformat() if period.closed_at else None,
-            },
-            "ledger_currency": period.ledger.currency,
-            "already_posted": True,
-            "existing_run": serialize_depreciation_run(existing, include_lines=True),
-            "assets_count": existing.assets_count,
-            "total_amount": f"{existing.total_amount:.2f}",
-            "expense_account_code": existing.expense_account.code,
-            "accumulated_account_code": existing.accumulated_account.code,
-            "items": [],
-        }
+    already_posted_ids = set()
+    already_posted_amount = ZERO
+    for r in existing_runs:
+        already_posted_amount += r.total_amount
+        for ln in r.lines.all():
+            already_posted_ids.add(ln.asset_id)
 
-    raw_items = compute_eligible_depreciation_items(apps_registry, period, lock_assets=False)
+    raw_items = compute_eligible_depreciation_items(
+        apps_registry,
+        period,
+        lock_assets=False,
+        exclude_asset_ids=already_posted_ids,
+    )
     total = sum((row["_charge"] for row in raw_items), ZERO)
     public_items = [
         {k: v for k, v in row.items() if not k.startswith("_") and k != "asset"}
         for row in raw_items
     ]
+
+    clean_exp = (expense_code or "DEPR-EXP").strip().upper()
+    clean_acc = (accumulated_code or "ACCUM-DEPR").strip().upper()
+    accounts_preview = {
+        "expense_account": _preview_account_info(
+            period.ledger, clean_exp, "Depreciation Expense", "expense"
+        ),
+        "accumulated_account": _preview_account_info(
+            period.ledger, clean_acc, "Accumulated Depreciation", "asset"
+        ),
+    }
+
+    has_prior_runs = len(existing_runs) > 0
+    requires_supplementary = has_prior_runs and len(public_items) > 0
+
     return {
         "period": {
             "id": period.pk,
@@ -180,12 +257,18 @@ def preview_period_depreciation(apps_registry, period, *, expense_code="DEPR-EXP
             "closed_at": period.closed_at.isoformat() if period.closed_at else None,
         },
         "ledger_currency": period.ledger.currency,
-        "already_posted": False,
-        "existing_run": None,
+        "already_posted": has_prior_runs and len(public_items) == 0,
+        "has_prior_runs": has_prior_runs,
+        "requires_supplementary_run": requires_supplementary,
+        "already_posted_count": len(already_posted_ids),
+        "already_posted_amount": f"{already_posted_amount:.2f}",
+        "existing_run": serialize_depreciation_run(existing_runs[-1], include_lines=True) if existing_runs else None,
+        "posted_runs": [serialize_depreciation_run(r, include_lines=True) for r in existing_runs],
         "assets_count": len(public_items),
         "total_amount": f"{total:.2f}",
-        "expense_account_code": (expense_code or "DEPR-EXP").strip().upper(),
-        "accumulated_account_code": (accumulated_code or "ACCUM-DEPR").strip().upper(),
+        "expense_account_code": clean_exp,
+        "accumulated_account_code": clean_acc,
+        "accounts_preview": accounts_preview,
         "items": public_items,
     }
 
@@ -203,14 +286,28 @@ def execute_period_depreciation(
         raise Problem("finance_not_active", 409)
     if period.closed_at:
         raise Problem("finance_period_closed", 409)
-    if DepreciationRun.objects.filter(ledger=ledger, period=period).exists():
-        raise Problem("finance_depreciation_already_posted", 409)
 
-    items = compute_eligible_depreciation_items(apps_registry, period, lock_assets=True)
+    existing_runs_qs = DepreciationRun.objects.filter(ledger=ledger, period=period)
+    already_posted_ids = set(
+        DepreciationRunLine.objects.filter(run__ledger=ledger, run__period=period).values_list(
+            "asset_id", flat=True
+        )
+    )
+
+    items = compute_eligible_depreciation_items(
+        apps_registry,
+        period,
+        lock_assets=True,
+        exclude_asset_ids=already_posted_ids,
+    )
     if not items:
+        if existing_runs_qs.exists():
+            raise Problem("finance_depreciation_already_posted", 409)
         raise Problem("finance_no_depreciable_assets", 409)
 
-    total_amount = sum((row["_charge"] for row in items), ZERO).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total_amount = sum((row["_charge"] for row in items), ZERO).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
     if total_amount <= ZERO:
         raise Problem("finance_no_depreciable_assets", 409)
 
@@ -223,6 +320,9 @@ def execute_period_depreciation(
     if exp_acct.pk == acc_acct.pk:
         raise Problem("finance_account_unavailable", 409)
 
+    max_seq = existing_runs_qs.aggregate(m=Max("run_sequence")).get("m") or 0
+    next_seq = max_seq + 1
+
     by_site = defaultdict(lambda: ZERO)
     for row in items:
         by_site[row["site_id"]] += row["_charge"]
@@ -233,7 +333,8 @@ def execute_period_depreciation(
             journal_values.append((exp_acct, amt, site_id, None, amt))
             journal_values.append((acc_acct, -amt, site_id, None, -amt))
 
-    memo = f"Monthly asset depreciation {period.start.isoformat()} to {period.end.isoformat()} ({len(items)} assets)"
+    prefix = "Supplementary asset depreciation" if next_seq > 1 else "Monthly asset depreciation"
+    memo = f"{prefix} {period.start.isoformat()} to {period.end.isoformat()} ({len(items)} assets)"
     entry = posted_entry(
         ledger,
         period,
@@ -250,6 +351,7 @@ def execute_period_depreciation(
             run = DepreciationRun.objects.create(
                 ledger=ledger,
                 period=period,
+                run_sequence=next_seq,
                 run_date=period.end,
                 status=DepreciationRun.STATUS_POSTED,
                 expense_account=exp_acct,
@@ -282,9 +384,17 @@ def execute_period_depreciation(
         asset = row["asset"]
         asset.accumulated_depreciation = row["_accum_after"]
         asset.last_depreciated_on = period.end
-        asset.save(update_fields=["accumulated_depreciation", "last_depreciated_on"])
+        update_fields = ["accumulated_depreciation", "last_depreciated_on"]
+        if getattr(asset, "remaining_useful_life_months", None):
+            asset.remaining_useful_life_months = max(0, int(asset.remaining_useful_life_months) - 1)
+            update_fields.append("remaining_useful_life_months")
+        asset.save(update_fields=update_fields)
 
-    audit(user, "accounting.depreciation.run", f"DEP-{run.pk:06d} / {period.end.isoformat()} / {total_amount:.2f}")
+    audit(
+        user,
+        "accounting.depreciation.run",
+        f"DEP-{run.pk:06d} (seq {next_seq}) / {period.end.isoformat()} / {total_amount:.2f}",
+    )
     run = (
         DepreciationRun.objects.filter(pk=run.pk)
         .select_related("period", "expense_account", "accumulated_account")

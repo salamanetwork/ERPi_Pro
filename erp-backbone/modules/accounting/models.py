@@ -597,6 +597,7 @@ class DepreciationRun(models.Model):
 
     ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="depreciation_runs")
     period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="depreciation_runs")
+    run_sequence = models.PositiveIntegerField(default=1)
     run_date = models.DateField()
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_POSTED)
     expense_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="+")
@@ -610,7 +611,7 @@ class DepreciationRun(models.Model):
     class Meta:
         ordering = ["-run_date", "-id"]
         constraints = [
-            models.UniqueConstraint(fields=["ledger", "period"], name="fin_depr_run_period_uniq"),
+            models.UniqueConstraint(fields=["ledger", "period", "run_sequence"], name="fin_depr_run_period_seq_uniq"),
             models.CheckConstraint(condition=models.Q(total_amount__gt=0), name="fin_depr_run_total_positive"),
         ]
 
