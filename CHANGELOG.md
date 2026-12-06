@@ -1,5 +1,12 @@
 # Changelog
 
+## `v2.24.0` — 2026-12-06
+- **Priority 12 — Cash Flow Statement (`IAS 7`), VAT Return & Tax Audit Pack (Period-Close Gate #10), and Multi-Entity Consolidation (`IFRS 10`):**
+  - Added indirect-method `IAS 7` Cash Flow Statement (`GET /api/accounting/reports/cash-flow`) with non-cash adjustments, working-capital deltas, investing/financing breakdown, opening/closing cash reconciliation, prior-period comparison, and `UTF-8-SIG` CSV export.
+  - Added `TaxReturnFiling` (`accounting` migration `0033`), 5-box UAE/GCC VAT Return report (`GET /api/accounting/reports/vat-return`), filing workflow (`GET/POST /api/accounting/vat-filings`, `POST .../submit`), and **Period-Close Gate #10** (`unfiled_period_vat_return`).
+  - Added `IntercompanyEliminationRule` (`accounting` migration `0033`), rule management APIs (`GET/POST /api/accounting/intercompany-rules`, `DELETE .../<pk>`), and 3-column `IFRS 10` Consolidated Statements (`GET /api/accounting/reports/consolidation`) across Income Statement and Balance Sheet with reciprocal balance checks and CSV export.
+  - Updated `AccountingPage.vue`, synchronized `2,409` paired translation keys across all `14` locales, refreshed bilingual screenshots, and passed **74/74** accounting tests (**89/89** cross-module + contract tests, `32/32` contracts).
+
 ## [v2.23.0] - 2026-12-06
 ### Added
 - **Amortization Schedules (IAS 38 / IFRS 15):** `AmortizationSchedule`, `AmortizationScheduleLine`, `AmortizationRun`, and `AmortizationRunLine` (`accounting` migration `0032`), `straight_line` and `actual_days` allocation with final-month rounding absorption, idempotent `POST /api/accounting/amortization-run`, and `UTF-8-SIG` CSV export.

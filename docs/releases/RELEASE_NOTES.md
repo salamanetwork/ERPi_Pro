@@ -1,5 +1,12 @@
 # Release Notes — `v2.22.0` (2026-12-06)
 
+## `v2.24.0` — 2026-12-06
+- **Priority 12 — Cash Flow Statement (`IAS 7`), VAT Return & Tax Audit Pack (Period-Close Gate #10), and Multi-Entity Consolidation (`IFRS 10`):**
+  - Added indirect-method `IAS 7` Cash Flow Statement (`GET /api/accounting/reports/cash-flow`) with non-cash adjustments, working-capital deltas, investing/financing breakdown, opening/closing cash reconciliation, prior-period comparison, and `UTF-8-SIG` CSV export.
+  - Added `TaxReturnFiling` (`accounting` migration `0033`), 5-box UAE/GCC VAT Return report (`GET /api/accounting/reports/vat-return`), filing workflow (`GET/POST /api/accounting/vat-filings`, `POST .../submit`), and **Period-Close Gate #10** (`unfiled_period_vat_return`).
+  - Added `IntercompanyEliminationRule` (`accounting` migration `0033`), rule management APIs (`GET/POST /api/accounting/intercompany-rules`, `DELETE .../<pk>`), and 3-column `IFRS 10` Consolidated Statements (`GET /api/accounting/reports/consolidation`) across Income Statement and Balance Sheet with reciprocal balance checks and CSV export.
+  - Updated `AccountingPage.vue`, synchronized `2,409` paired translation keys across all `14` locales, refreshed bilingual screenshots, and passed **74/74** accounting tests (**89/89** cross-module + contract tests, `32/32` contracts).
+
 - **Branch:** `master`
 - **Release Tag:** `v2.22.0` (`dfcac28`, implementation `90c6d6d`)
 - **Milestone:** Priority 10 — Fixed-Asset Disposal & Derecognition (`IAS 16.67–72`) and Fixed-Asset Register & Roll-Forward Schedule (`IAS 16.73(e)`)

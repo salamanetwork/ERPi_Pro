@@ -736,3 +736,63 @@ class AmortizationRunLine(models.Model):
         indexes = [
             models.Index(fields=["schedule"], name="fin_amort_line_sched_idx"),
         ]
+
+
+class TaxReturnFiling(models.Model):
+    STATUS_DRAFT = "draft"
+    STATUS_FILED = "filed"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_FILED, "Filed"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="tax_return_filings")
+    period = models.ForeignKey(Period, null=True, blank=True, on_delete=models.PROTECT, related_name="tax_return_filings")
+    site = models.ForeignKey("backbone.Site", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    date_from = models.DateField()
+    date_to = models.DateField()
+    tax_authority = models.CharField(max_length=80, blank=True, default="FTA")
+    filing_reference = models.CharField(max_length=100, blank=True, default="")
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    output_vat = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
+    input_vat = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
+    reverse_charge_vat = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
+    net_vat_payable = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
+    summary_snapshot = models.JSONField(default=dict)
+    notes = models.TextField(blank=True, default="")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    filed_by = models.CharField(max_length=150, blank=True)
+    filed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-date_to", "-id"]
+        indexes = [
+            models.Index(fields=["ledger", "date_from", "date_to", "status"], name="fin_tax_filing_range_idx"),
+        ]
+
+
+class IntercompanyEliminationRule(models.Model):
+    KIND_BALANCE_SHEET = "balance_sheet"
+    KIND_INCOME_STATEMENT = "income_statement"
+    KIND_CHOICES = [
+        (KIND_BALANCE_SHEET, "Balance Sheet"),
+        (KIND_INCOME_STATEMENT, "Income Statement"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="intercompany_rules")
+    code = models.CharField(max_length=48)
+    name = models.CharField(max_length=160)
+    elimination_kind = models.CharField(max_length=24, choices=KIND_CHOICES, default=KIND_BALANCE_SHEET)
+    source_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="+")
+    reciprocal_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="+")
+    active = models.BooleanField(default=True)
+    notes = models.CharField(max_length=300, blank=True, default="")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_ic_rule_code_uniq"),
+        ]

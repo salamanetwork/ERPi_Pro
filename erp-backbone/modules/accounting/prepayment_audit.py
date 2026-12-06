@@ -877,9 +877,34 @@ def evaluate_period_close_readiness(apps_registry, period):
         },
     ]
 
+    # Gate 10: Unfiled VAT return warning when tax account activity exists in period
+    from accounting.models import TaxReturnFiling, Line as GlLine
+    vat_activity_count = GlLine.objects.filter(
+        entry__ledger=period.ledger,
+        entry__posted_at__isnull=False,
+        entry__date__gte=period.start,
+        entry__date__lte=period.end,
+    ).filter(
+        Q(account__code__icontains="VAT") | Q(account__code__icontains="TAX")
+    ).count()
+    filed_vat_exists = TaxReturnFiling.objects.filter(
+        ledger=period.ledger,
+        status=TaxReturnFiling.STATUS_FILED,
+        date_from__lte=period.end,
+        date_to__gte=period.start,
+    ).exists()
+    unfiled_vat_count = 1 if (vat_activity_count > 0 and not filed_vat_exists) else 0
+    checks.append({
+        "key": "unfiled_period_vat_return",
+        "label": "Unfiled period VAT return",
+        "status": "WARN" if unfiled_vat_count else "PASS",
+        "blocking": False,
+        "count": unfiled_vat_count,
+    })
+
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
     warnings_count = (
-        orphan_warnings + missing_reval_count + provenance_exc_count + unposted_depr_count + unposted_amort_count
+        orphan_warnings + missing_reval_count + provenance_exc_count + unposted_depr_count + unposted_amort_count + unfiled_vat_count
     )
 
     if blockers_count > 0:
@@ -919,5 +944,6 @@ def evaluate_period_close_readiness(apps_registry, period):
             "provenance_exceptions": provenance_report["exceptions"][:20],
             "unposted_period_depreciation": unposted_depr_sample,
             "unposted_period_amortization": unposted_amort_sample,
+            "unfiled_period_vat_return": {"vat_lines_count": vat_activity_count, "filed_return_exists": filed_vat_exists},
         },
     }
