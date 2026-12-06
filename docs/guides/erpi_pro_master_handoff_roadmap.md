@@ -134,3 +134,16 @@ In development the scheduler and Celery worker use the existing notifications qu
 - **[Completed — `v2.22.0` (2026-12-06)] Priority 10 — Fixed-Asset Disposal & Derecognition (IAS 16.67–72) and Register Roll-Forward (IAS 16.73(e)):** Disposal fields (`assets` `0007`), idempotent `POST /api/assets/<pk>/dispose` (`asset_disposal` composite entries, `ASSET-DISPOSAL-GAIN`/`LOSS`, `retired` state, unposted-depreciation guardrail), `GET /api/accounting/reports/asset-register` roll-forward with GL reconciliation and `UTF-8-SIG` CSV export, `AssetDetailPage.vue` & `AccountingPage.vue` UI across 14 locales (`2,312` keys), `86/86` tests and `32/32` module contracts passing.
 
 - **`v2.23.0` (Completed 2026-12-06):** Priority 11 — Amortization Schedules (`IAS 38` / `IFRS 15`), 9th Close Gate (`unposted_period_amortization`), and Comparative Financial Statements with Budget Variance (`IAS 1`).
+
+---
+
+## 🌐 Multi-Jurisdiction IFRS / IAS & GCC Compliance Roadmap (`v2.25.0` – `v2.28.0`)
+
+To ensure **ERPi_Pro** serves UAE, GCC, and international enterprises with zero architectural roadblocks, the accounting core extends along four structured priorities:
+
+| Version | Priority | Accounting Standards | Scope & Operational Deliverables (UAE / GCC / IFRS) | Close Readiness Gates |
+| :--- | :--- | :--- | :--- | :--- |
+| **`v2.25.0`** | **Priority 13** | **IAS 19 (Employee Benefits / EOSB)** & **IFRS 9 (Expected Credit Loss / ECL)** | • **EOSB Engine:** Configurable gratuity rules (UAE Labor Law: 21 days/yr for first 5 years, 30 days/yr thereafter; KSA & custom GCC profiles), monthly accrual runs, and settlement/offboarding reconciliation.<br>• **IFRS 9 ECL Engine:** Configurable `ECLProvisionMatrix` mapped to AR aging buckets (`0-30`, `31-60`, `61-90`, `90+` days) with automated period-end loss-allowance accrual/reversal postings. | • Gate #11: `unposted_period_eosb`<br>• Gate #12: `unposted_period_ecl` |
+| **`v2.26.0`** | **Priority 14** | **IAS 2 (Inventories: AVCO / FIFO & NRV Write-Down)** | • Formal inventory cost layer tracking (`AVCO` weighted average & `FIFO` layers).<br>• Period-end `Lower of Cost or Net Realizable Value (NRV)` valuation run with automated write-down journal postings. | • Gate #13: `unreconciled_inventory_nrv` |
+| **`v2.27.0`** | **Priority 15** | **IFRS 16 (Leases & Right-of-Use Assets)** | • Present-value discounting engine recognizing `Right-of-Use (ROU) Asset` and `Lease Liability`.<br>• Automated monthly lease schedule splitting cash payments into **Interest Expense**, **Liability Reduction**, and **ROU Depreciation**. | • Gate #14: `unposted_period_lease_schedule` |
+| **`v2.28.0`** | **Priority 16** | **IAS 12 (UAE Corporate Tax 9% & Deferred Tax)** & **IFRS 15 (Performance Obligations / POC)** | • **UAE Corporate Tax Engine:** Taxable income computation (`0%` up to `375,000 AED` threshold, `9%` statutory rate), non-deductible expense add-backs, and Deferred Tax (`DTA / DTL`) tracking.<br>• **IFRS 15 Contract Engine:** Multi-obligation contracts, Percentage-of-Completion (`POC`) revenue recognition, unbilled revenue (`Contract Asset`), and contract liabilities. | • Gate #15: `uncalculated_corporate_tax` |
