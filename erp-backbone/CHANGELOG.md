@@ -1,5 +1,12 @@
 # Changelog
 
+## [v2.20.22] - 2026-12-06
+
+### Added
+- **Period Close Governance Policies (`accounting`):** Added ledger-scoped governance settings (`require_override_reason`, `min_governance_reason_length`, `enforce_reopen_sod`, `emit_governance_outbox_alerts`) via migration `0029_period_governance_policies` and `GET/POST /api/accounting/periods/governance-policy`.
+- **Reopen Segregation of Duties (SoD) & Outbox Alerts (`accounting`):** Blocked period closers from reopening their own closed periods when `enforce_reopen_sod=True` (`403 finance_reopen_sod_violation`), enforced minimum justification lengths (`400 finance_override_reason_required`), and emitted `OutboxEvent` alerts (`period.warning_override`, `period.reopened`).
+- **Governance Policy UI & 14-Locale i18n (`AccountingPage.vue`, `errors.json`, `locales/*.json`):** Added the **Period close governance policies** configuration panel in `AccountingPage.vue` and synchronized `2,250` paired translation keys across all 14 locales (**62/62** accounting tests passing).
+
 ## [v2.20.20] - 2026-12-06
 
 ### Fixed

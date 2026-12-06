@@ -83,3 +83,5 @@ npm --prefix erp-backbone/frontend run build
 .venv/bin/python erp-backbone/manage.py test accounting backbone --verbosity=1
 .venv/bin/python erp-backbone/manage.py test backbone.test_module_contract --verbosity=1
 ```
+
+- **Latest Verified Baseline (`v2.20.22` — 2026-12-06):** Priority 8 Period Close Governance Policies, Reopen SoD (`finance_reopen_sod_violation`), Override Justification Enforcement (`finance_override_reason_required`), and `OutboxEvent` Escalation Alerts (`62/62` accounting tests, `2,250` i18n keys across `14` locales).

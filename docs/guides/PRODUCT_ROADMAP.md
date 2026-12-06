@@ -207,3 +207,5 @@ SimpleJWT، PostgreSQL FTS، Django FileSystemStorage مع محولات django-s
   - **`v2.19.0`:** `IAS 21.16` non-monetary customer & supplier prepayments (`AR-PREPAY`, `AP-PREPAY`, migration `accounting.0019_prepayments_ias21`), historical-rate invoice application with zero FX gain/loss, credit note realized FX netting (`IAS 21.28`), and partial-receipt base clamping.
 - **Quality & Verification Gates:** **444 / 444** backend tests passing, **29 / 29** module contracts passing, and **2,047** synchronized i18n keys across 9 locales.
 - **Canonical Reference Docs:** `AI_HANDOFF.md`, `CHECKPOINT_V2_19_0.md`, `FX_IAS21_COMPLETE_GUIDE.md`, and `ACCEPTANCE_V2_19_0_AR.md`.
+
+- **[Completed — `v2.20.22` (2026-12-06)] Priority 8 — Period Close Governance Policies, Reopen SoD & Outbox Escalation Alerts:** Ledger-level governance policies (`GET/POST /api/accounting/periods/governance-policy`), mandatory justification enforcement, reopen SoD checks, `OutboxEvent` alerts, and `AccountingPage.vue` policy controls.
