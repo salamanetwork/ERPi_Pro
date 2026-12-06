@@ -6,7 +6,7 @@
 - **Control Accounts:**
   - `FX-REALIZED`: Realized FX differences upon monetary settlement (`IAS 21.28`).
   - `FX-UNREALIZED-GAIN` / `FX-UNREALIZED-LOSS`: Period-end unrealized FX remeasurement (`IAS 21.23(a)`).
-  - `AR-PREPAY` (Liability): Non-monetary customer prepayments (`IAS 21.16`).
+  - `SALES-PREPAY` (Liability): Non-monetary customer prepayments (`IAS 21.16`).
   - `AP-PREPAY` (Asset): Non-monetary supplier prepayments (`IAS 21.16`).
 
 ## 2. IAS 21 Accounting Matrix by Transaction Type

@@ -1,5 +1,15 @@
 # Changelog
 
+## [v2.20.20] - 2026-12-06
+
+### Fixed
+- **Historical Rate Prepayment Consumption in `prepay_apply` (`sales`):** Consumed `CustomerPrepaymentAllocation` reserved tranches strictly at their historical prepayment exchange rates instead of falling back to proportional invoice carrying-base allocation (eliminating the `7.80 AED` multi-rate residual discrepancy and ensuring `0.00 AED` `FX-REALIZED` during `prepay_apply`).
+- **Control Account Naming Consistency (`docs`):** Updated remaining `AR-PREPAY` reference in `docs/guides/FX_IAS21_COMPLETE_GUIDE.md` to canonical `SALES-PREPAY`.
+- **Period-Close Warning Acknowledgment (`supply`):** Passed `acknowledge_warnings: True` in `SupplyTests.test_split_shipment_and_posting_queue` to satisfy period-close readiness governance checks.
+
+### Added
+- **Apply Order-Reversal Invariance Test (`sales`):** Added `test_ifric22_multi_prepayment_apply_order_reversal_invariance` confirming identical `1,110.00 AED` open AR and zero apply-time FX regardless of prepayment application order (`$300@3.68` then `$400@3.65` vs `$400@3.65` then `$300@3.68`), with **487/487** cross-module tests passing.
+
 ## [v2.20.7] - 2026-12-04
 
 ### Fixed

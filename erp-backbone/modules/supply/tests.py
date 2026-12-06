@@ -144,7 +144,7 @@ class SupplyTests(SupplyFixture, TestCase):
     def test_split_shipment_and_posting_queue(self):
         period = self.activate()
         self.seed("10")
-        response = self.post(f"accounting/periods/{period}/close", {})
+        response = self.post(f"accounting/periods/{period}/close", {"acknowledge_warnings": True})
         self.assertEqual(response.status_code, 200, response.content)
         row = self.done(self.new("10"), "confirm")
         key = row["lines"][0]["id"]
