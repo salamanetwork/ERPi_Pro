@@ -128,6 +128,92 @@ const provenanceSourceFilter = ref('')
 const provenanceExceptionsOnly = ref(false)
 const provenancePeriodId = ref<number | ''>('')
 const provenanceDateFrom = ref('')
+type AmortizationScheduleLineRow = {
+  id: number
+  period_start: string
+  period_end: string
+  amount: string
+  status: string
+  entry_id: number | null
+  entry_number: string
+}
+type AmortizationScheduleRow = {
+  id: number
+  number: string
+  name: string
+  kind: 'prepaid_expense' | 'deferred_revenue'
+  method: 'straight_line' | 'actual_days'
+  total_amount: string
+  recognized_amount: string
+  remaining_amount: string
+  start_date: string
+  duration_months: number
+  asset_or_liability_account_id: number
+  asset_or_liability_account_code: string
+  asset_or_liability_account_name: string
+  recognition_account_id: number
+  recognition_account_code: string
+  recognition_account_name: string
+  site_id: number | null
+  status: string
+  notes: string
+  lines?: AmortizationScheduleLineRow[]
+}
+type ComparativeStatementLine = {
+  account_id: number
+  code: string
+  name: string
+  group: string
+  current_amount: string
+  prior_amount: string
+  variance_amount: string
+  variance_pct: string | null
+  budget_amount: string | null
+  budget_variance: string | null
+  budget_variance_pct: string | null
+}
+type ComparativeStatementReport = {
+  statement: 'income_statement' | 'balance_sheet'
+  current_start: string
+  current_end: string
+  prior_start: string
+  prior_end: string
+  site_id: number | null
+  budget_version_id: number | null
+  summary: Record<string, string | null>
+  lines: ComparativeStatementLine[]
+}
+const amortizationSchedules = ref<AmortizationScheduleRow[]>([])
+const selectedAmortSchedule = ref<AmortizationScheduleRow | null>(null)
+const amortStatusFilter = ref<'all' | 'active' | 'completed' | 'cancelled'>('all')
+const amortForm = ref<{
+  name: string
+  kind: 'prepaid_expense' | 'deferred_revenue'
+  method: 'straight_line' | 'actual_days'
+  total_amount: string
+  start_date: string
+  duration_months: number
+  asset_or_liability_account_id: number | ''
+  recognition_account_id: number | ''
+  site_id: number | ''
+  notes: string
+}>({
+  name: '',
+  kind: 'prepaid_expense',
+  method: 'straight_line',
+  total_amount: '',
+  start_date: '',
+  duration_months: 12,
+  asset_or_liability_account_id: '',
+  recognition_account_id: '',
+  site_id: '',
+  notes: '',
+})
+const amortRunPeriodId = ref<number | ''>('')
+const comparativeReport = ref<ComparativeStatementReport | null>(null)
+const priorDateFrom = ref('')
+const priorDateTo = ref('')
+const budgetVersionId = ref<number | ''>('')
 const provenanceDateTo = ref('')
 const dateFrom = ref('')
 const dateTo = ref('')
@@ -735,6 +821,12 @@ function navigateToAuditTarget(section: string) {
     showSetup('revaluation')
   } else if (section === 'depreciation') {
     openInlineDepreciationWizardForReadiness()
+  } else if (section === 'amortization') {
+    if (typeof readinessPeriodId.value === 'number') {
+      amortRunPeriodId.value = readinessPeriodId.value
+    }
+    showSetup('amortization')
+    void loadAmortizationSchedules()
   } else if (section === 'prepayments') {
     statement.value = 'provenance'
     provenanceExceptionsOnly.value = true
@@ -753,6 +845,7 @@ function readinessCheckTitle(key: string) {
   if (key === 'missing_fx_revaluation') return t('Period-end FX revaluation coverage')
   if (key === 'provenance_exceptions') return t('Prepayment provenance')
   if (key === 'unposted_period_depreciation') return t('Period-end asset depreciation')
+  if (key === 'unposted_period_amortization') return t('Period-end amortization schedules')
   return t(key)
 }
 function cutover(activate = false) {
@@ -807,6 +900,105 @@ async function downloadAssetRegisterCsv() {
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
+async function loadAmortizationSchedules() {
+  const q = new URLSearchParams()
+  if (amortStatusFilter.value !== 'all') q.set('status', amortStatusFilter.value)
+  const qs = q.toString()
+  const res = await api<{items: AmortizationScheduleRow[]}>('/accounting/amortization-schedules' + (qs ? '?' + qs : ''))
+  amortizationSchedules.value = res.items ?? []
+  if (selectedAmortSchedule.value) {
+    await inspectAmortizationSchedule(selectedAmortSchedule.value.id)
+  }
+}
+async function inspectAmortizationSchedule(id: number) {
+  selectedAmortSchedule.value = await api<AmortizationScheduleRow>(`/accounting/amortization-schedules/${id}`)
+}
+function createAmortizationSchedule() {
+  void run(async () => {
+    await api('/accounting/amortization-schedules', 'POST', {
+      name: amortForm.value.name.trim(),
+      kind: amortForm.value.kind,
+      method: amortForm.value.method,
+      total_amount: amortForm.value.total_amount,
+      start_date: amortForm.value.start_date,
+      duration_months: Number(amortForm.value.duration_months),
+      asset_or_liability_account_id: Number(amortForm.value.asset_or_liability_account_id),
+      recognition_account_id: Number(amortForm.value.recognition_account_id),
+      site_id: amortForm.value.site_id === '' ? null : Number(amortForm.value.site_id),
+      notes: amortForm.value.notes.trim(),
+    })
+    amortForm.value = {
+      name: '',
+      kind: 'prepaid_expense',
+      method: 'straight_line',
+      total_amount: '',
+      start_date: '',
+      duration_months: 12,
+      asset_or_liability_account_id: '',
+      recognition_account_id: '',
+      site_id: '',
+      notes: '',
+    }
+    await loadAmortizationSchedules()
+    notice.value = 'Amortization schedule created.'
+  })
+}
+function cancelAmortizationSchedule(id: number) {
+  if (!window.confirm(t('Cancel remaining unposted lines of this amortization schedule?'))) return
+  void run(async () => {
+    await api(`/accounting/amortization-schedules/${id}/cancel`, 'POST', {})
+    await loadAmortizationSchedules()
+    notice.value = 'Amortization schedule cancelled.'
+  })
+}
+function runPeriodAmortization() {
+  const pid = amortRunPeriodId.value
+  if (!pid) return
+  void run(async () => {
+    const res = await api<{number: string; entry_number?: string; total_amount: string; lines_posted: number}>(
+      `/accounting/periods/${pid}/amortization-run`,
+      'POST',
+      {}
+    )
+    notice.value = `${res.number} · ${res.lines_posted} ${t('lines')} · ${res.total_amount}`
+    await loadAmortizationSchedules()
+    if (typeof readinessPeriodId.value === 'number') {
+      await loadPeriodReadiness(readinessPeriodId.value)
+    }
+  })
+}
+function buildComparativeQuery(exportCsv = false): URLSearchParams {
+  const q = new URLSearchParams({
+    current_start: dateFrom.value,
+    current_end: dateTo.value,
+    prior_start: priorDateFrom.value,
+    prior_end: priorDateTo.value,
+  })
+  if (reportSiteId.value !== '') q.set('site_id', String(reportSiteId.value))
+  if (budgetVersionId.value !== '') q.set('budget_version_id', String(budgetVersionId.value))
+  if (exportCsv) q.set('export', 'csv')
+  return q
+}
+async function downloadComparativeCsv() {
+  const endpoint = statement.value === 'comparative_balance_sheet'
+    ? '/api/accounting/reports/comparative-balance-sheet?'
+    : '/api/accounting/reports/comparative-income-statement?'
+  const response = await fetch(endpoint + buildComparativeQuery(true).toString())
+  if (!response.ok) {
+    let errMsg = 'Export failed.'
+    try {
+      const body = await response.json()
+      errMsg = body.error || body.detail || errMsg
+    } catch {}
+    throw new Error(errMsg)
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${statement.value}_${dateFrom.value}_${dateTo.value}.csv`
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 function loadReport() {
   void run(async () => {
     if (statement.value === 'asset-register') {
@@ -855,6 +1047,17 @@ function loadReport() {
       report.value = undefined
       return
     }
+    if (statement.value === 'comparative_income_statement' || statement.value === 'comparative_balance_sheet') {
+      const ep = statement.value === 'comparative_balance_sheet'
+        ? '/accounting/reports/comparative-balance-sheet?'
+        : '/accounting/reports/comparative-income-statement?'
+      comparativeReport.value = await api<ComparativeStatementReport>(ep + buildComparativeQuery(false).toString())
+      report.value = undefined
+      fxExposure.value = undefined
+      assetRegisterReport.value = undefined
+      return
+    }
+    comparativeReport.value = null
     const query = new URLSearchParams({start: dateFrom.value, end: dateTo.value})
     if (accountId.value) query.set('account_id', String(accountId.value))
     fxExposure.value = undefined
@@ -1171,8 +1374,8 @@ import DateInput from './DateInput.vue'
 
   <template v-if="tab === 'Reports'">
     <form v-validated-form class="panel record-form" @submit.prevent="loadReport">
-      <div class="field-wrap"><label>{{ t('Report') }}<select data-field="statement" v-model="statement" @change="report = undefined; fxExposure = undefined; assetRegisterReport = undefined; fxCurrencyFilter = ''">
-        <option value="trial">{{ t('Trial Balance') }}</option><option value="ledger">{{ t('General Ledger') }}</option><option value="grni">{{ t('GRNI reconciliation') }}</option><option value="fx_exposure">{{ t('FX exposure') }}</option><option value="prepayment_provenance">{{ t('Prepayment provenance & FX links') }}</option><option value="asset-register">{{ t('Fixed-Asset Register & Roll-Forward') }}</option>
+      <div class="field-wrap"><label>{{ t('Report') }}<select data-field="statement" v-model="statement" @change="report = undefined; fxExposure = undefined; assetRegisterReport = undefined; comparativeReport = null; fxCurrencyFilter = ''">
+        <option value="trial">{{ t('Trial Balance') }}</option><option value="ledger">{{ t('General Ledger') }}</option><option value="grni">{{ t('GRNI reconciliation') }}</option><option value="fx_exposure">{{ t('FX exposure') }}</option><option value="prepayment_provenance">{{ t('Prepayment provenance & FX links') }}</option><option value="asset-register">{{ t('Fixed-Asset Register & Roll-Forward') }}</option><option value="comparative_income_statement">{{ t('Comparative Income Statement') }}</option><option value="comparative_balance_sheet">{{ t('Comparative Balance Sheet') }}</option>
       </select></label><FieldHint :label="t('Report')" /></div>
       <template v-if="statement === 'asset-register'">
         <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" required />
@@ -1224,6 +1427,17 @@ import DateInput from './DateInput.vue'
           <span>{{ t('Exceptions only') }}</span>
         </label>
         <button type="button" class="secondary" :disabled="busy" @click="resetProvenanceFilters">{{ t('Reset') }}</button>
+      </template>
+      <template v-else-if="statement === 'comparative_income_statement' || statement === 'comparative_balance_sheet'">
+        <DateInput data-field="dateFrom" :label="t('Current period start')" v-model="dateFrom" type="date" required />
+        <DateInput data-field="dateTo" :label="t('Current period end')" v-model="dateTo" type="date" required />
+        <DateInput data-field="priorDateFrom" :label="t('Prior period start')" v-model="priorDateFrom" type="date" required />
+        <DateInput data-field="priorDateTo" :label="t('Prior period end')" v-model="priorDateTo" type="date" required />
+        <div class="field-wrap"><label>{{ t('Site') }}<select data-field="reportSiteId" v-model="reportSiteId">
+          <option value="">{{ t('All sites') }}</option>
+          <option v-for="s in workspace.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select></label><FieldHint :label="t('Site')" /></div>
+        <div v-if="statement === 'comparative_income_statement'" class="field-wrap"><label>{{ t('Budget version ID (optional)') }}<input type="number" min="1" v-model="budgetVersionId" :placeholder="t('Optional')" /></label></div>
       </template>
       <template v-else-if="statement !== 'grni' && statement !== 'asset-register'">
         <DateInput data-field="dateFrom" :label="t('From date')" v-model="dateFrom" type="date" required />
@@ -1532,6 +1746,50 @@ import DateInput from './DateInput.vue'
       </table>
       <p v-if="!fxExposurePaged.total" class="empty">{{ t('No report rows.') }}</p>
     </section>
+    <section v-if="comparativeReport" class="panel table-panel approval-section">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-block-end:12px;">
+        <div>
+          <h3 style="margin:0;">{{ comparativeReport.statement === 'balance_sheet' ? t('Comparative Balance Sheet') : t('Comparative Income Statement') }}</h3>
+          <p class="empty" style="margin:4px 0 0;">
+            {{ comparativeReport.current_start }} → {{ comparativeReport.current_end }} · {{ t('vs.') }} {{ comparativeReport.prior_start }} → {{ comparativeReport.prior_end }}
+          </p>
+        </div>
+        <button type="button" class="secondary" :disabled="busy" @click="run(downloadComparativeCsv)">{{ t('Export CSV') }}</button>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-block-end:14px;">
+        <div v-for="(val, k) in comparativeReport.summary" :key="String(k)" class="panel" style="padding:10px;margin:0;background:var(--subtle);">
+          <div style="font-size:0.82rem;opacity:0.8;">{{ t(String(k)) }}</div>
+          <div style="font-weight:700;font-size:1.05rem;">{{ val ?? '—' }}</div>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>{{ t('Account') }}</th>
+            <th>{{ t('Group') }}</th>
+            <th>{{ t('Current period') }}</th>
+            <th>{{ t('Prior period') }}</th>
+            <th>{{ t('Variance') }}</th>
+            <th>{{ t('Variance %') }}</th>
+            <th v-if="comparativeReport.statement === 'income_statement'">{{ t('Budget') }}</th>
+            <th v-if="comparativeReport.statement === 'income_statement'">{{ t('Budget variance') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="ln in comparativeReport.lines" :key="ln.account_id">
+            <td><strong>{{ ln.code }}</strong> · {{ ln.name }}</td>
+            <td>{{ t(ln.group) }}</td>
+            <td>{{ ln.current_amount }}</td>
+            <td>{{ ln.prior_amount }}</td>
+            <td>{{ ln.variance_amount }}</td>
+            <td>{{ ln.variance_pct !== null ? ln.variance_pct + '%' : '—' }}</td>
+            <td v-if="comparativeReport.statement === 'income_statement'">{{ ln.budget_amount ?? '—' }}</td>
+            <td v-if="comparativeReport.statement === 'income_statement'">{{ ln.budget_variance ?? '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="!comparativeReport.lines.length" class="empty">{{ t('No report rows.') }}</p>
+    </section>
     <section v-if="report" class="panel table-panel approval-section">
       <TableToolbar :page="tbl('report').page" :size="tbl('report').size" :count="reportPaged.total" :query="tbl('report').query" @page="tbl('report').page=$event" @size="tbl('report').size=$event;tbl('report').page=1" @search="tbl('report').query=$event;tbl('report').page=1" />
       <p v-if="report.opening" class="empty">{{ t('Opening balance') }} · {{ report.opening }} AED</p>
@@ -1546,7 +1804,7 @@ import DateInput from './DateInput.vue'
   </template>
   <template v-if="tab === 'Accounting setup' && config">
     <nav class="section-tabs">
-      <button v-for="item in [{id:'accounts',label: t('Chart of accounts')},{id:'periods',label: t('Financial periods')},{id:'rules',label: t('Posting rules')},{id:'cutover',label: t('Cutover')},{id:'references',label: t('Reference data')},{id:'rates',label: t('Exchange rates')},{id:'revaluation',label: t('FX revaluation')}]" :key="item.id" class="tab-link"
+      <button v-for="item in [{id:'accounts',label: t('Chart of accounts')},{id:'periods',label: t('Financial periods')},{id:'rules',label: t('Posting rules')},{id:'cutover',label: t('Cutover')},{id:'references',label: t('Reference data')},{id:'rates',label: t('Exchange rates')},{id:'revaluation',label: t('FX revaluation')},{id:'amortization',label: t('Amortization')}]" :key="item.id" class="tab-link"
         :aria-current="form === item.id ? 'page' : undefined" @click="showSetup(item.id)">{{ t(item.label) }}</button>
     </nav>
     <template v-if="form === 'accounts'">
@@ -2335,6 +2593,122 @@ import DateInput from './DateInput.vue'
                 <td>{{ ln.carrying_base_amount }}</td>
                 <td>{{ ln.revalued_base_amount }}</td>
                 <td><strong>{{ ln.unrealized_delta }}</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+    <template v-if="form === 'amortization'">
+      <form v-validated-form v-if="permissions('setup')" class="panel record-form" @submit.prevent="createAmortizationSchedule">
+        <h2>{{ t('New amortization schedule') }}</h2>
+        <div class="field-wrap"><label>{{ t('Name') }}<input v-model="amortForm.name" required maxlength="160" :placeholder="t('e.g., Annual cloud subscription')" /></label></div>
+        <div class="field-wrap"><label>{{ t('Schedule type') }}<select v-model="amortForm.kind">
+          <option value="prepaid_expense">{{ t('Prepaid expense (IAS 38 / Prepaid)') }}</option>
+          <option value="deferred_revenue">{{ t('Deferred revenue (IFRS 15 Contract Liability)') }}</option>
+        </select></label></div>
+        <div class="field-wrap"><label>{{ t('Method') }}<select v-model="amortForm.method">
+          <option value="straight_line">{{ t('Straight-line (monthly)') }}</option>
+          <option value="actual_days">{{ t('Actual days pro-rata') }}</option>
+        </select></label></div>
+        <div class="field-wrap"><label>{{ t('Total amount') }}<input v-model="amortForm.total_amount" type="number" step="0.01" min="0.01" required /></label></div>
+        <DateInput data-field="amort_start_date" :label="t('Start date')" v-model="amortForm.start_date" type="date" required />
+        <div class="field-wrap"><label>{{ t('Duration (months)') }}<input v-model.number="amortForm.duration_months" type="number" min="1" max="360" required /></label></div>
+        <div class="field-wrap"><label>{{ t('Deferral / Prepaid account') }}<EntityAutocomplete v-model="amortForm.asset_or_liability_account_id" lookup="accounts" :local-items="normalAccounts.map(a => ({ id: a.id, label: a.code + ' · ' + a.name }))" required /></label></div>
+        <div class="field-wrap"><label>{{ t('Expense / Revenue recognition account') }}<EntityAutocomplete v-model="amortForm.recognition_account_id" lookup="accounts" :local-items="normalAccounts.map(a => ({ id: a.id, label: a.code + ' · ' + a.name }))" required /></label></div>
+        <div class="field-wrap"><label>{{ t('Site') }}<select v-model="amortForm.site_id">
+          <option value="">{{ t('All sites') }}</option>
+          <option v-for="s in workspace.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select></label></div>
+        <div class="field-wrap"><label>{{ t('Notes') }}<input v-model="amortForm.notes" maxlength="255" /></label></div>
+        <div class="actions"><button class="primary" :disabled="busy">{{ t('Create schedule') }}</button></div>
+      </form>
+
+      <section class="panel record-form">
+        <h3>{{ t('Period-end amortization batch run') }}</h3>
+        <div class="field-wrap"><label>{{ t('Financial period') }}<select v-model="amortRunPeriodId">
+          <option value="">{{ t('Select period') }}</option>
+          <option v-for="p in (config?.periods ?? []).filter(x => !x.closed_at)" :key="p.id" :value="p.id">{{ p.start }} → {{ p.end }}</option>
+        </select></label></div>
+        <div class="actions">
+          <button type="button" class="primary" :disabled="busy || !amortRunPeriodId" @click="runPeriodAmortization">{{ t('Post period amortization') }}</button>
+          <button type="button" class="secondary" :disabled="busy" @click="run(loadAmortizationSchedules)">{{ t('Refresh schedules') }}</button>
+          <a class="secondary" href="/api/accounting/amortization-schedules?export=csv" download="amortization_schedules.csv">{{ t('Export CSV') }}</a>
+        </div>
+      </section>
+
+      <section class="panel table-panel approval-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-block-end:10px;">
+          <h3 style="margin:0;">{{ t('Amortization schedules') }}</h3>
+          <select v-model="amortStatusFilter" @change="run(loadAmortizationSchedules)">
+            <option value="all">{{ t('All') }}</option>
+            <option value="active">{{ t('Active') }}</option>
+            <option value="completed">{{ t('Completed') }}</option>
+            <option value="cancelled">{{ t('Cancelled') }}</option>
+          </select>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>{{ t('Number') }}</th>
+              <th>{{ t('Name') }}</th>
+              <th>{{ t('Schedule type') }}</th>
+              <th>{{ t('Method') }}</th>
+              <th>{{ t('Start date') }}</th>
+              <th>{{ t('Duration (months)') }}</th>
+              <th>{{ t('Total amount') }}</th>
+              <th>{{ t('Recognized') }}</th>
+              <th>{{ t('Remaining') }}</th>
+              <th>{{ t('Status') }}</th>
+              <th>{{ t('Actions') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="sch in amortizationSchedules" :key="sch.id">
+              <td><strong>{{ sch.number }}</strong></td>
+              <td>{{ sch.name }}</td>
+              <td>{{ t(sch.kind) }}</td>
+              <td>{{ t(sch.method) }}</td>
+              <td>{{ sch.start_date }}</td>
+              <td>{{ sch.duration_months }}</td>
+              <td>{{ sch.total_amount }}</td>
+              <td>{{ sch.recognized_amount }}</td>
+              <td><strong>{{ sch.remaining_amount }}</strong></td>
+              <td>{{ t(sch.status) }}</td>
+              <td style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="secondary" @click="run(() => inspectAmortizationSchedule(sch.id))">{{ t('Schedule lines') }}</button>
+                <button v-if="sch.status === 'active' && permissions('setup')" type="button" class="secondary" @click="cancelAmortizationSchedule(sch.id)">{{ t('Cancel') }}</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-if="!amortizationSchedules.length" class="empty">{{ t('No amortization schedules recorded yet.') }}</p>
+
+        <div v-if="selectedAmortSchedule" class="panel" style="margin-block-start:12px;background:var(--subtle);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-block-end:8px;">
+            <h4 style="margin:0;">{{ selectedAmortSchedule.number }} · {{ selectedAmortSchedule.name }}</h4>
+            <button type="button" class="secondary" @click="selectedAmortSchedule = null">{{ t('Close') }}</button>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>{{ t('Period start') }}</th>
+                <th>{{ t('Period end') }}</th>
+                <th>{{ t('Amount') }}</th>
+                <th>{{ t('Status') }}</th>
+                <th>{{ t('Journal entry') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="ln in (selectedAmortSchedule.lines ?? [])" :key="ln.id">
+                <td>{{ ln.period_start }}</td>
+                <td>{{ ln.period_end }}</td>
+                <td>{{ ln.amount }}</td>
+                <td>{{ t(ln.status) }}</td>
+                <td>
+                  <button v-if="ln.entry_id" type="button" class="secondary" @click="openEntry(ln.entry_id)">{{ ln.entry_number || ('#' + ln.entry_id) }}</button>
+                  <span v-else>—</span>
+                </td>
               </tr>
             </tbody>
           </table>

@@ -631,3 +631,108 @@ class DepreciationRunLine(models.Model):
         indexes = [
             models.Index(fields=["asset_id"], name="fin_depr_line_asset_idx"),
         ]
+
+
+class AmortizationSchedule(models.Model):
+    TYPE_PREPAID_EXPENSE = "prepaid_expense"
+    TYPE_DEFERRED_REVENUE = "deferred_revenue"
+    TYPE_CHOICES = [
+        (TYPE_PREPAID_EXPENSE, "Prepaid Expense"),
+        (TYPE_DEFERRED_REVENUE, "Deferred Revenue"),
+    ]
+
+    STATUS_ACTIVE = "active"
+    STATUS_COMPLETED = "completed"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active"),
+        (STATUS_COMPLETED, "Completed"),
+        (STATUS_CANCELLED, "Cancelled"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="amortization_schedules")
+    code = models.CharField(max_length=48)
+    name = models.CharField(max_length=160)
+    schedule_type = models.CharField(max_length=24, choices=TYPE_CHOICES)
+    reference_number = models.CharField(max_length=80, blank=True, default="")
+    start_date = models.DateField()
+    total_months = models.PositiveIntegerField()
+    total_amount = models.DecimalField(max_digits=17, decimal_places=2)
+    amortized_amount = models.DecimalField(max_digits=17, decimal_places=2, default=Decimal("0.00"))
+    months_recognized = models.PositiveIntegerField(default=0)
+    deferral_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="+")
+    recognition_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="+")
+    site = models.ForeignKey("backbone.Site", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    cost_center = models.ForeignKey(Reference, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    cancelled_on = models.DateField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=300, blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_amort_sched_code_uniq"),
+            models.CheckConstraint(condition=models.Q(total_amount__gt=0), name="fin_amort_sched_total_pos"),
+            models.CheckConstraint(condition=models.Q(total_months__gte=1), name="fin_amort_sched_months_pos"),
+        ]
+        indexes = [
+            models.Index(fields=["ledger", "status", "start_date"], name="fin_amort_sched_status_idx"),
+        ]
+
+    @property
+    def remaining_amount(self) -> Decimal:
+        return (self.total_amount - self.amortized_amount).quantize(Decimal("0.01"))
+
+
+class AmortizationRun(models.Model):
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="amortization_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="amortization_runs")
+    run_sequence = models.PositiveIntegerField(default=1)
+    run_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_POSTED)
+    schedules_count = models.PositiveIntegerField(default=0)
+    prepaid_total = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
+    deferred_revenue_total = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
+    total_amount = models.DecimalField(max_digits=26, decimal_places=2, default=Decimal("0.00"))
+    entry = models.OneToOneField(Entry, on_delete=models.PROTECT, related_name="amortization_run")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-run_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period", "run_sequence"], name="fin_amort_run_period_seq_uniq"),
+            models.CheckConstraint(condition=models.Q(total_amount__gt=0), name="fin_amort_run_total_pos"),
+        ]
+
+
+class AmortizationRunLine(models.Model):
+    run = models.ForeignKey(AmortizationRun, on_delete=models.CASCADE, related_name="lines")
+    schedule = models.ForeignKey(AmortizationSchedule, on_delete=models.PROTECT, related_name="run_lines")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="amortization_lines")
+    schedule_code = models.CharField(max_length=48)
+    schedule_name = models.CharField(max_length=160)
+    schedule_type = models.CharField(max_length=24)
+    month_number = models.PositiveIntegerField()
+    site_id = models.IntegerField(null=True, blank=True)
+    cost_center_id = models.IntegerField(null=True, blank=True)
+    amount = models.DecimalField(max_digits=17, decimal_places=2)
+    amortized_after = models.DecimalField(max_digits=17, decimal_places=2)
+    remaining_after = models.DecimalField(max_digits=17, decimal_places=2)
+
+    class Meta:
+        ordering = ["schedule_code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["schedule", "period"], name="fin_amort_line_sched_period_uniq"),
+        ]
+        indexes = [
+            models.Index(fields=["schedule"], name="fin_amort_line_sched_idx"),
+        ]

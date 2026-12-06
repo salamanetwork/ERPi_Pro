@@ -802,6 +802,11 @@ def evaluate_period_close_readiness(apps_registry, period):
     unposted_depr_count = int(depr_preview["assets_count"] or 0)
     unposted_depr_sample = depr_preview["items"][:20]
 
+    from .amortization import preview_period_amortization
+    amort_preview = preview_period_amortization(period.ledger, period)
+    unposted_amort_count = int(amort_preview["eligible_count"] or 0)
+    unposted_amort_sample = amort_preview["items"][:20]
+
     checks = [
         {
             "key": "prior_open_periods",
@@ -862,10 +867,20 @@ def evaluate_period_close_readiness(apps_registry, period):
             "total_amount": depr_preview["total_amount"],
             "target_section": "depreciation",
         },
+        {
+            "key": "unposted_period_amortization",
+            "severity": "warning",
+            "status": "WARN" if unposted_amort_count > 0 else "PASS",
+            "count": unposted_amort_count,
+            "total_amount": amort_preview["total_amount"],
+            "target_section": "amortization",
+        },
     ]
 
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
-    warnings_count = orphan_warnings + missing_reval_count + provenance_exc_count + unposted_depr_count
+    warnings_count = (
+        orphan_warnings + missing_reval_count + provenance_exc_count + unposted_depr_count + unposted_amort_count
+    )
 
     if blockers_count > 0:
         overall_status = "BLOCKED"
@@ -903,5 +918,6 @@ def evaluate_period_close_readiness(apps_registry, period):
             },
             "provenance_exceptions": provenance_report["exceptions"][:20],
             "unposted_period_depreciation": unposted_depr_sample,
+            "unposted_period_amortization": unposted_amort_sample,
         },
     }
