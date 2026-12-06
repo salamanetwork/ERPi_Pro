@@ -1,5 +1,11 @@
 # Changelog
 
+## [v2.21.1] - 2026-12-06
+
+### Added
+- **Supplementary Delta Depreciation Runs & IAS 16.55 Available-for-Use Date (`accounting.0031`, `assets.0006`):** Replaced single-run uniqueness on `DepreciationRun` with `run_sequence` to support supplementary depreciation runs for late-added assets, and added `available_for_use_date` on `Asset` as the depreciation commencement baseline per IAS 16.55.
+- **Strict Account Kind Validation & Prospective Estimate Recalculation (`depreciation.py`, `assets/views.py`):** Validated `Account.kind` (`expense` / `asset`) with HTTP `409` (`finance_depreciation_account_kind_mismatch`), absorbed final-month rounding residuals into `salvage_value`, and recalculated future depreciation prospectively on `useful_life_months` or `salvage_value` updates without altering historical journal entries per IAS 16.61 (`84/84` tests and `32/32` contracts passing).
+
 ## [v2.21.0] - 2026-12-06
 
 ### Added

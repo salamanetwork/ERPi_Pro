@@ -1,3 +1,19 @@
+# Release Notes — `v2.21.1` (2026-12-06)
+
+- **Branch:** `master`
+- **Release Tag:** `v2.21.1` (`d6dc782`)
+- **Milestone:** Automated Depreciation Engine Hardening & IAS 16 Period-Close Gate (`A+B+C+D+E+F`)
+- **Details:** See `RELEASE_NOTES_V2_21_1.md` and `CHECKPOINT_V2_21_1.md`.
+
+## Highlights
+1. **Supplementary Delta Runs & Period Completeness (`accounting.0031`):** Replaced strict single-run uniqueness on `DepreciationRun` with `run_sequence` to support supplementary batches for late-added assets and downgrade `unposted_period_depreciation` back to `WARN` until posted.
+2. **Strict Account Kind Validation:** Enforced `Account.kind` checks (`expense` / `asset`), rejecting mismatches with HTTP `409` (`finance_depreciation_account_kind_mismatch`).
+3. **Final-Month Rounding Absorption:** Absorbed remaining depreciable carrying value in the final month so NBV lands squarely on `salvage_value`.
+4. **IAS 16.55 & IAS 16.61 Compliance (`assets.0006`):** Added `available_for_use_date` commencement baseline and prospective estimate recalculation preserving historical journal entries.
+5. **Frontend, 14-Locale i18n & Quality Gate:** Updated `AssetDetailPage.vue` and `AccountingPage.vue` across 14 locales (`2,278` paired keys), `84/84` tests passing, and `32/32` module contracts verified.
+
+---
+
 # Release Notes — `v2.20.22` (2026-12-06)
 
 ## `v2.21.0` (2026-12-06)

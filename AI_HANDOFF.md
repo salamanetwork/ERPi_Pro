@@ -2,12 +2,12 @@
 
 > **AI Agent Rule:** This is the ONLY canonical handoff file in the repository. Do not look for duplicates in `docs/` or `erp-backbone/`.
 
-## 1. Current Verified Release (`v2.21.0` — 2026-12-06)
-- **Branch:** `master` (tagged `v2.21.0`)
-- **Official Release Tag:** `v2.21.0` (`[https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.21.0](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.21.0)`)
-- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_21_0.md`
-- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_21_0_AR.md`
-- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_21_0.md`
+## 1. Current Verified Release (`v2.21.1` — 2026-12-06)
+- **Branch:** `master` (tagged `v2.21.1` at `d6dc782`)
+- **Official Release Tag:** `v2.21.1` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.21.1`)
+- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_21_1.md`
+- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_21_1_AR.md`
+- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_21_1.md`
 
 ## 2. Canonical Monorepo Structure
 - **Backend (Django + DRF):** `erp-backbone/` (Python 3.11 venv: `.venv/bin/python`)
@@ -15,19 +15,20 @@
 - **Canonical Handoff & Checkpoint Files:**
   - `AI_HANDOFF.md` (Root — Architecture, verified baseline, release timeline)
   - `SESSION_HANDOFF.md` (Root — Active session state & next priority)
-  - `docs/checkpoints/CHECKPOINT_V2_21_0.md` (Latest verified checkpoint)
-  - `docs/acceptance/ACCEPTANCE_V2_21_0_AR.md` (Latest Arabic acceptance report)
-  - `docs/releases/RELEASE_NOTES_V2_21_0.md` (Latest release notes)
+  - `docs/checkpoints/CHECKPOINT_V2_21_1.md` (Latest verified checkpoint)
+  - `docs/acceptance/ACCEPTANCE_V2_21_1_AR.md` (Latest Arabic acceptance report)
+  - `docs/releases/RELEASE_NOTES_V2_21_1.md` (Latest release notes)
   - `docs/guides/erpi_pro_master_handoff_roadmap.md` (Master feature roadmap)
 
-## 3. Verified Quality Gates (`v2.21.0`)
-- **Accounting & Assets Test Suite + Contracts:** `manage.py test accounting assets backbone.test_module_contract` -> `66/66 tests passed (OK)`; `manage.py audit_modules` -> `32 contracts passed`
-- **Frontend i18n & Build:** `npm run check:i18n` + `vite build` across `14` locales (`AssetDetailPage.vue`, `AccountingPage.vue`, `errors.json`) -> Clean
+## 3. Verified Quality Gates (`v2.21.1`)
+- **Accounting, Assets, Sales & Contract Tests:** `manage.py test accounting assets sales backbone.test_module_contract -v 2` -> `84/84 tests passed (OK)`; `manage.py audit_modules` -> `32 contracts passed`
+- **Frontend i18n & Build:** `npm run check:i18n` + `vite build` across `14` locales (`2,278` paired keys across `AssetDetailPage.vue`, `AccountingPage.vue`, `errors.json`) -> Clean
 
 ## 4. Recent Release Timeline (LIFO)
-- **`v2.21.0` (2026-12-06, `7364b90`):** Priority 9 — Automated Fixed-Asset Straight-Line Depreciation Engine & Period-Close Readiness Gate (`assets` migration `0005_asset_accumulated_depreciation_and_more`, `accounting` migration `0030_depreciationrun_depreciationrunline_and_more`, `GET /api/accounting/periods/<pk>/depreciation-preview`, idempotent `POST /api/accounting/periods/<pk>/depreciation-run`, `GET /api/accounting/periods/<pk>/depreciation-runs`, `unposted_period_depreciation` 8th readiness check, `AssetDetailPage.vue` & `AccountingPage.vue` UI across 14 locales, `66/66` accounting/assets tests and `32/32` module contracts passing).
-- **`v2.20.22` (2026-12-06, `a7355b5`):** Priority 8 — Period Close Governance Policies, Reopen Segregation of Duties (SoD) & Outbox Escalation Alerts (`GET/POST /api/accounting/periods/governance-policy`, migration `0029_period_governance_policies`, `finance_override_reason_required` & `finance_reopen_sod_violation` enforcement, async `OutboxEvent` alerts `period.warning_override` & `period.reopened`, `AccountingPage.vue` policy controls across 14 locales with `2,250` paired keys, and `62/62` accounting tests passing).
-- **`v2.20.21` (2026-12-06):** Period Governance KPI Split — decoupled period-close governance metrics into `clean_closes`, `noted_clean_closes`, `warning_override_closes`, `total_reopens`, and `exception_events` with dedicated rates (`clean_close_rate_pct`, `warning_override_rate_pct`, `reopen_rate_pct`, `override_rate_pct`), updated `overrides_only=true` filtering, refreshed `AccountingPage.vue` KPI cards across 14 locales (`2,237` paired keys), and verified `50/50` accounting tests.
+- **`v2.21.1` (2026-12-06, `d6dc782`):** Automated Depreciation Engine Hardening & IAS 16 Period-Close Gate — supplementary delta runs (`run_sequence`, `accounting` migration `0031`), `WARN` downgrade on `unposted_period_depreciation` for late-added assets, strict `Account.kind` validation (`409 finance_depreciation_account_kind_mismatch`), final-month rounding absorption to `salvage_value`, `available_for_use_date` commencement (`assets` migration `0006`, IAS 16.55), prospective estimate recalculation preserving historical entries (IAS 16.61), `AssetDetailPage.vue` & `AccountingPage.vue` updates across 14 locales (`2,278` paired keys), `84/84` tests passing and `32/32` module contracts verified.
+- **`v2.21.0` (2026-12-06, `7364b90`):** Priority 9 — Automated Fixed-Asset Straight-Line Depreciation Engine & Period-Close Readiness Gate (`assets` migration `0005`, `accounting` migration `0030`, `depreciation-preview`, idempotent `depreciation-run`, `depreciation-runs`, `unposted_period_depreciation` 8th readiness check, `66/66` tests and `32/32` module contracts passing).
+- **`v2.20.22` (2026-12-06, `a7355b5`):** Priority 8 — Period Close Governance Policies, Reopen Segregation of Duties (SoD) & Outbox Escalation Alerts (`GET/POST /api/accounting/periods/governance-policy`, migration `0029`, `finance_override_reason_required` & `finance_reopen_sod_violation` enforcement, async `OutboxEvent` alerts, `62/62` accounting tests passing).
+- **`v2.20.21` (2026-12-06):** Period Governance KPI Split — decoupled period-close governance metrics into `clean_closes`, `noted_clean_closes`, `warning_override_closes`, `total_reopens`, and `exception_events` with dedicated rates, `2,237` paired keys, and `50/50` accounting tests.
 - **`v2.20.20` (2026-12-06, `87d19fc`):** Hotfix — applied historical prepayment tranche rates in `prepay_apply` (`modules/sales/ledger.py`).
 - **`v2.20.19` (2026-12-06, `a97e2e3`):** IFRIC 22 multi-rate prepayment FX isolation, `period_governance_summary` filter/KPI scope parity, `FX_IAS21_COMPLETE_GUIDE.md` Section 3.1 alignment, and `94/94` full auto-discovery test pass.
 - **`v2.20.18` (2026-12-05):** Priority 7 — Period Close Governance & Override KPI Dashboard (`GET /api/accounting/periods/governance-summary`, 6-KPI dashboard in `AccountingPage.vue`, `UTF-8-SIG` CSV export, 14-locale parity).
