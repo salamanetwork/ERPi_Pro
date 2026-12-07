@@ -1,5 +1,17 @@
 # Changelog
 
+## `v2.26.0` — 2026-12-07
+- **Priority 14 — Leases (`IFRS 16`), Deferred Tax (`IAS 12`), and Period-Close Gates #13 & #14:**
+  - Added `LeaseContract` and `LeaseScheduleLine` (`accounting` migration `0036`) with `modules/accounting/leases.py` implementing present-value discounting for `ROU-ASSET` and `LEASE-LIABILITY`, effective-interest & straight-line ROU depreciation schedules, batch period posting (`ifrs16_lease`), and REST APIs (`/api/accounting/leases`, `/api/accounting/leases/<pk>/schedule`, `/api/accounting/leases/period-run`).
+  - Added `DeferredTaxConfig`, `DeferredTaxItem`, and `DeferredTaxRun` (`accounting` migration `0036`) with `modules/accounting/deferred_tax.py` computing deductible and taxable temporary differences (9% UAE Corporate Tax default) and posting net DTA/DTL movements to `DEFERRED-TAX-ASSET`, `DEFERRED-TAX-LIABILITY`, and `DEFERRED-TAX-EXPENSE` via `/api/accounting/deferred-tax/*`.
+  - Added **Period-Close Gate #13** (`unposted_period_leases`) and **Period-Close Gate #14** (`unposted_period_deferred_tax`) in `prepayment_audit.py` (14 total automated close gates).
+  - Verified with `test_v226_ifrs16_ias12.py` and full regression suite (**111 / 111** tests passing across `accounting` and `hr`).
+
+## `v2.25.0` — 2026-12-07
+- **Priority 13 — Employee End-of-Service Benefits (`IAS 19`), Expected Credit Loss (`IFRS 9`), and Period-Close Gates #11 & #12:**
+  - Added `EOSBPolicy`, `EOSBAccrualRun`, and `EOSBAccrualLine` (`hr` migration `0011`, `modules/hr/eosb.py`, `payroll.py`) supporting UAE Labor Law gratuity rules (21 days/yr up to 5 years, 30 days/yr thereafter), monthly accrual runs, offboarding settlement reconciliation, and **Period-Close Gate #11** (`unposted_period_eosb`).
+  - Added `ECLProvisionRule` and `ECLRun` (`accounting` migration `0035`, `modules/accounting/ecl.py`, `views.py`) implementing AR aging-bucket ECL provisioning (`0–30`, `31–60`, `61–90`, `90+` days) with automated allowance/reversal postings and **Period-Close Gate #12** (`unposted_period_ecl`).
+
 ## `v2.24.0` — 2026-12-06
 - **Priority 12 — Cash Flow Statement (`IAS 7`), VAT Return & Tax Audit Pack (Period-Close Gate #10), and Multi-Entity Consolidation (`IFRS 10`):**
   - Added indirect-method `IAS 7` Cash Flow Statement (`GET /api/accounting/reports/cash-flow`) with non-cash adjustments, working-capital deltas, investing/financing breakdown, opening/closing cash reconciliation, prior-period comparison, and `UTF-8-SIG` CSV export.

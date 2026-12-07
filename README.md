@@ -2,7 +2,7 @@
 
 **نظام تخطيط موارد المؤسسات المتكامل ومحرك المحاسبة المالية وفق المعايير الدولية (IFRS / IAS)**
 
-[![Release](https://img.shields.io/github/v/release/salamanetwork/ERPi_Pro?style=for-the-badge&color=0ea5e9&label=Release)](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.24.0)
+[![Release](https://img.shields.io/github/v/release/salamanetwork/ERPi_Pro?style=for-the-badge&color=0ea5e9&label=Release)](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.26.0)
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Django](https://img.shields.io/badge/Django_&_DRF-Enterprise_Core-092E20?style=for-the-badge&logo=django&logoColor=white)](https://www.djangoproject.com/)
 [![Vue 3](https://img.shields.io/badge/Vue_3_+_TypeScript-Vite-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white)](https://vuejs.org/)
@@ -18,13 +18,13 @@
 
 **ERPi_Pro** is a modular, multi-entity, multi-currency **Enterprise Resource Planning (ERP)** platform engineered for organizations requiring **audit-grade accounting**, **strict period-close governance**, and **end-to-end operational integration** across finance, supply chain, manufacturing, HR/payroll, projects, POS, and CRM.
 
-Unlike lightweight invoicing tools, **ERPi_Pro** enforces **true double-entry accounting invariants at the database level**, implements **10 automated period-close readiness gates**, and supports **full bilingual RTL/LTR operations** across **14 languages** out of the box.
+Unlike lightweight invoicing tools, **ERPi_Pro** enforces **true double-entry accounting invariants at the database level**, implements **14 automated period-close readiness gates**, and supports **full bilingual RTL/LTR operations** across **14 languages** out of the box.
 
 ## 🌟 النظرة العامة بالعربية
 
 **ERPi_Pro** هو نظام تخطيط موارد مؤسسات (**ERP**) متكامل، متعدد الفروع والكيانات، ومتعدد العملات، مصمّم للمؤسسات التي تتطلب **محاسبة مالية بمستوى التدقيق الخارجي (Audit-Grade)**، وحوكمة صارمة لإقفال الفترات المالية، وربطاً تشغيلياً شاملاً بين المحاسبة، والمبيعات، والمشتريات، والمخزون، والتصنيع، والأصول الثابتة، والموارد البشرية، ونقاط البيع، وإدارة المشاريع.
 
-يفرض النظام قيود القيد المزدوج وتوازن العملات على مستوى قاعدة البيانات، ويضم **10 بوابات تحقق آلية لجاهزية إقفال الفترة المحاسبية**، مع دعم أصيل كامل للواجهات العربية (RTL) واللغات العالمية عبر **14 لغة متزامنة**.
+يفرض النظام قيود القيد المزدوج وتوازن العملات على مستوى قاعدة البيانات، ويضم **14 بوابة تحقق آلية لجاهزية إقفال الفترة المحاسبية**، مع دعم أصيل كامل للواجهات العربية (RTL) واللغات العالمية عبر **14 لغة متزامنة**.
 
 ---
 
@@ -42,7 +42,7 @@ Unlike lightweight invoicing tools, **ERPi_Pro** enforces **true double-entry ac
 
 ## 📊 IFRS & IAS Accounting Compliance Matrix
 
-Every financial engine in `erp-backbone/modules/accounting/` is built against explicit international accounting standards and verified by automated regression suites (**91/91 tests passing**):
+Every financial engine in `erp-backbone/modules/accounting/` is built against explicit international accounting standards and verified by automated regression suites (**111/111 tests passing**):
 
 | Standard | Capability | Technical Implementation & Key Endpoints |
 | :--- | :--- | :--- |
@@ -54,10 +54,14 @@ Every financial engine in `erp-backbone/modules/accounting/` is built against ex
 | **IFRIC 22** | **Foreign Currency Prepayment Tranches** | Tranche-level historical exchange rate isolation for AP & AR prepayments, partial applications, sequential refunds, and carrying-amount provenance auditing (`audit_carrying_amount_sources`). |
 | **IFRS 10** | **Multi-Entity Consolidation & Eliminations** | Reciprocal `IntercompanyEliminationRule` engine producing 3-column statements (**Combined / Eliminations / Consolidated**) with reciprocal balance checks (`GET /api/accounting/reports/consolidation`). |
 | **UAE / GCC VAT** | **VAT Return & Tax Audit Pack** | 5-box VAT Return report (`GET /api/accounting/reports/vat-return`), filing lifecycle (`draft` -> `filed`), and tax audit trail. |
+| **IFRS 9** | **Expected Credit Loss (ECL)** | Configurable AR aging-bucket ECL matrix (`0–30`, `31–60`, `61–90`, `90+` days) with automated net impairment/reversal postings (`POST /api/accounting/ecl/run`). |
+| **IFRS 16** | **Leases & Right-of-Use Assets** | Present-value discounting for `ROU-ASSET` & `LEASE-LIABILITY`, effective-interest & straight-line ROU depreciation schedules, and period batch runs (`POST /api/accounting/leases/period-run`). |
+| **IAS 12** | **Deferred Tax Assets & Liabilities** | Deductible & taxable temporary difference tracking (9% UAE Corporate Tax default) with automated `DTA` / `DTL` movement postings (`POST /api/accounting/deferred-tax/run`). |
+| **IAS 19** | **Employee End-of-Service Benefits (EOSB)** | UAE Labor Law gratuity tiers (`21` days/yr first 5 yrs, `30` days/yr thereafter), monthly accrual runs, and offboarding settlement reconciliation. |
 
-### 🛡️ 10 Automated Period-Close Readiness Gates
+### 🛡️ 14 Automated Period-Close Readiness Gates
 
-Before any accounting period can be locked (`evaluate_period_close_readiness`), **ERPi_Pro** executes **10 automated governance checks** with Segregation of Duties (SoD), override audit trails, and async `OutboxEvent` alerts:
+Before any accounting period can be locked (`evaluate_period_close_readiness`), **ERPi_Pro** executes **14 automated governance checks** with Segregation of Duties (SoD), override audit trails, and async `OutboxEvent` alerts:
 
 1. Unbalanced or unposted draft journal entries
 2. Sequential prior-period lock enforcement
@@ -69,6 +73,10 @@ Before any accounting period can be locked (`evaluate_period_close_readiness`), 
 8. `unposted_period_depreciation` (**IAS 16** depreciation completeness gate)
 9. `unposted_period_amortization` (**IAS 38 / IFRS 15** amortization completeness gate)
 10. `unfiled_period_vat_return` (**VAT** filing completeness gate)
+11. `unposted_period_eosb` (**IAS 19** End-of-Service Benefits accrual gate)
+12. `unposted_period_ecl` (**IFRS 9** Expected Credit Loss provisioning gate)
+13. `unposted_period_leases` (**IFRS 16** Right-of-Use depreciation & lease interest gate)
+14. `unposted_period_deferred_tax` (**IAS 12** Deferred Tax movement gate)
 
 ---
 
@@ -104,9 +112,9 @@ ERPi_Pro/
 │   ├── frontend/                  # Vue 3 + TypeScript + Vite SPA (14 locales, RTL/LTR)
 │   └── deploy/                    # Production Docker Compose, Nginx, Gunicorn & Postgres configs
 ├── docs/
-│   ├── checkpoints/               # Verified milestone checkpoints (through CHECKPOINT_V2_24_0.md)
+│   ├── checkpoints/               # Verified milestone checkpoints (through CHECKPOINT_V2_26_0.md)
 │   ├── acceptance/                # Arabic technical & accounting acceptance reports
-│   ├── releases/                  # Bilingual release notes (through RELEASE_NOTES_V2_24_0.md)
+│   ├── releases/                  # Bilingual release notes (through RELEASE_NOTES_V2_26_0.md)
 │   └── guides/                    # Architecture, Deployment, FX/IAS 21, Manufacturing & Roadmap guides
 ├── AI_HANDOFF.md                  # Canonical single-source-of-truth engineering handoff
 ├── SESSION_HANDOFF.md             # Active session baseline & next milestone state

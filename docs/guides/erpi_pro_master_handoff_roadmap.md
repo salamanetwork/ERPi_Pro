@@ -147,3 +147,12 @@ To ensure **ERPi_Pro** serves UAE, GCC, and international enterprises with zero 
 | **`v2.26.0`** | **Priority 14** | **IAS 2 (Inventories: AVCO / FIFO & NRV Write-Down)** | • Formal inventory cost layer tracking (`AVCO` weighted average & `FIFO` layers).<br>• Period-end `Lower of Cost or Net Realizable Value (NRV)` valuation run with automated write-down journal postings. | • Gate #13: `unreconciled_inventory_nrv` |
 | **`v2.27.0`** | **Priority 15** | **IFRS 16 (Leases & Right-of-Use Assets)** | • Present-value discounting engine recognizing `Right-of-Use (ROU) Asset` and `Lease Liability`.<br>• Automated monthly lease schedule splitting cash payments into **Interest Expense**, **Liability Reduction**, and **ROU Depreciation**. | • Gate #14: `unposted_period_lease_schedule` |
 | **`v2.28.0`** | **Priority 16** | **IAS 12 (UAE Corporate Tax 9% & Deferred Tax)** & **IFRS 15 (Performance Obligations / POC)** | • **UAE Corporate Tax Engine:** Taxable income computation (`0%` up to `375,000 AED` threshold, `9%` statutory rate), non-deductible expense add-backs, and Deferred Tax (`DTA / DTL`) tracking.<br>• **IFRS 15 Contract Engine:** Multi-obligation contracts, Percentage-of-Completion (`POC`) revenue recognition, unbilled revenue (`Contract Asset`), and contract liabilities. | • Gate #15: `uncalculated_corporate_tax` |
+
+
+---
+
+## Completed Milestones Update — `v2.25.0` & `v2.26.0` (Verified 2026-12-07)
+
+- **`v2.25.0` (Completed & Tagged — `b1735cb`):** Priority 13 — `IAS 19` End-of-Service Benefits (`EOSBPolicy`, `EOSBAccrualRun`, Gate #11 `unposted_period_eosb`) and `IFRS 9` Expected Credit Loss (`ECLProvisionRule`, `ECLRun`, Gate #12 `unposted_period_ecl`).
+- **`v2.26.0` (Completed & Tagged — `b120491`):** Priority 14 — `IFRS 16` Leases & Right-of-Use Assets (`LeaseContract`, `LeaseScheduleLine`, Gate #13 `unposted_period_leases`) and `IAS 12` Deferred Tax (`DeferredTaxConfig`, `DeferredTaxItem`, `DeferredTaxRun`, Gate #14 `unposted_period_deferred_tax`). Verified with **111 / 111** tests passing across `accounting` and `hr`.
+- **Next Scheduled Milestone (`v2.27.0` — Priority 15):** `IAS 2` Inventories (AVCO / FIFO cost layers & Lower of Cost or NRV write-down) + `IAS 37` Provisions & Contingent Liabilities with Period-Close Gates #15 & #16.

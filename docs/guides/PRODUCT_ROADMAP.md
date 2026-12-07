@@ -211,3 +211,12 @@ SimpleJWT، PostgreSQL FTS، Django FileSystemStorage مع محولات django-s
 - **[Completed — `v2.20.22` (2026-12-06)] Priority 8 — Period Close Governance Policies, Reopen SoD & Outbox Escalation Alerts:** Ledger-level governance policies (`GET/POST /api/accounting/periods/governance-policy`), mandatory justification enforcement, reopen SoD checks, `OutboxEvent` alerts, and `AccountingPage.vue` policy controls.
 
 - **[Completed — `v2.21.0` (2026-12-06)] Priority 9 — Automated Fixed-Asset Straight-Line Depreciation Engine & Period-Close Readiness Gate:** Asset straight-line depreciation fields (`assets` `0005`), `DepreciationRun` & `DepreciationRunLine` (`accounting` `0030`), `depreciation-preview` / idempotent `depreciation-run` / `depreciation-runs` endpoints, `unposted_period_depreciation` 8th period-close readiness gate, `AssetDetailPage.vue` & `AccountingPage.vue` UI across 14 locales, and `66/66` accounting/assets/contract tests passing.
+
+
+---
+
+## Completed Milestones Update — `v2.25.0` & `v2.26.0` (Verified 2026-12-07)
+
+- **`v2.25.0` (Completed & Tagged — `b1735cb`):** Priority 13 — `IAS 19` End-of-Service Benefits (`EOSBPolicy`, `EOSBAccrualRun`, Gate #11 `unposted_period_eosb`) and `IFRS 9` Expected Credit Loss (`ECLProvisionRule`, `ECLRun`, Gate #12 `unposted_period_ecl`).
+- **`v2.26.0` (Completed & Tagged — `b120491`):** Priority 14 — `IFRS 16` Leases & Right-of-Use Assets (`LeaseContract`, `LeaseScheduleLine`, Gate #13 `unposted_period_leases`) and `IAS 12` Deferred Tax (`DeferredTaxConfig`, `DeferredTaxItem`, `DeferredTaxRun`, Gate #14 `unposted_period_deferred_tax`). Verified with **111 / 111** tests passing across `accounting` and `hr`.
+- **Next Scheduled Milestone (`v2.27.0` — Priority 15):** `IAS 2` Inventories (AVCO / FIFO cost layers & Lower of Cost or NRV write-down) + `IAS 37` Provisions & Contingent Liabilities with Period-Close Gates #15 & #16.

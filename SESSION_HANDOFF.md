@@ -1,28 +1,32 @@
 # ERPi_Pro — Active Session Handoff (`SESSION_HANDOFF.md`)
 
-- **Baseline Version:** `v2.24.0` (Verified, Tagged, Merged & Pushed to `origin/master` with GitHub Release `v2.24.0`, 2026-12-06)
+- **Baseline Version:** `v2.26.0` (Verified, Tagged, Committed & Pushed to `origin/master` at `b120491`, 2026-12-07)
 - **Primary Reference:** `AI_HANDOFF.md`
-- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_24_0.md`
-- **Latest Acceptance Report:** `docs/acceptance/ACCEPTANCE_V2_24_0_AR.md`
-- **Latest Release Notes:** `docs/releases/RELEASE_NOTES_V2_24_0.md`
+- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_26_0.md`
+- **Latest Acceptance Report:** `docs/acceptance/ACCEPTANCE_V2_26_0_AR.md`
+- **Latest Release Notes:** `docs/releases/RELEASE_NOTES_V2_26_0.md`
 
-## Completed in Last Session (`v2.24.0` — Priority 12: IAS 7 Cash Flow Statement, VAT Return & Tax Audit Pack, and IFRS 10 Multi-Entity Consolidation)
-1. **Cash Flow Statement (`IAS 7` — Indirect Method — `accounting/cash_flow.py`, `accounting/views.py`, `backbone/urls.py`):**
-   - Implemented `GET /api/accounting/reports/cash-flow` reconciling accounting net income to operating cash flow via non-cash adjustments (depreciation, amortization, unrealized FX) and working-capital deltas (AR, inventory, prepayments, AP), plus investing/financing flows, opening/closing cash reconciliation (`is_reconciled`), prior-period comparison, `site_id` scoping, and `UTF-8-SIG` CSV export.
-2. **VAT Return, Tax Audit Pack & Period-Close Gate #10 (`accounting` migration `0033`, `accounting/vat_return.py`, `accounting/prepayment_audit.py`, `accounting/views.py`):**
-   - Added `TaxReturnFiling` (`0033_taxreturnfiling_intercompanyeliminationrule`), 5-box `GET /api/accounting/reports/vat-return` with CSV export, and filing endpoints (`GET/POST /api/accounting/vat-filings`, `POST /api/accounting/vat-filings/<pk>/submit`).
-   - Added **Period-Close Readiness Gate #10** (`unfiled_period_vat_return` in `prepayment_audit.py`), blocking period close (`BLOCK`) when taxable VAT activity exists in a period without a filed `TaxReturnFiling`.
-3. **Multi-Entity Consolidation & Intercompany Eliminations (`IFRS 10` — `accounting` migration `0033`, `accounting/consolidation.py`, `accounting/views.py`):**
-   - Added `IntercompanyEliminationRule` (`0033_taxreturnfiling_intercompanyeliminationrule`), rule management endpoints (`GET/POST /api/accounting/intercompany-rules`, `DELETE /api/accounting/intercompany-rules/<pk>`), and 3-column consolidated reporting (`GET /api/accounting/reports/consolidation`: **Combined / Eliminations / Consolidated**) across Income Statement and Balance Sheet with reciprocal balance checks and `UTF-8-SIG` CSV export.
-4. **Frontend UI, 14-Locale i18n, Bilingual Media & Full Verification (`AccountingPage.vue`, `test_v224_ias7_vat_consolidation.py`):**
-   - Integrated **Cash Flow Statement (IAS 7)**, **VAT Return & Filing**, and **Multi-Entity Consolidation (IFRS 10)** views in `AccountingPage.vue`.
-   - Verified `2,409` paired translation keys across all `14` locales, clean `vue-tsc --noEmit` + `vite build`, refreshed bilingual guide screenshots (`capture_module_docs` + `collectstatic`), and passed **74/74** accounting tests (**91/91** cross-module + contract tests, `32/32` module contracts).
+## Completed in Recent Sessions (`v2.25.0` & `v2.26.0`)
 
-## Standard Verification Commands
-- **Accounting Suite:** `cd erp-backbone && set -a && source .env && set +a && python3 manage.py test accounting -v 2`
-- **Accounting, Assets, Sales & Contract Suite:** `cd erp-backbone && set -a && source .env && set +a && python3 manage.py test accounting assets sales backbone.test_module_contract -v 2`
-- **Module Contracts Audit:** `cd erp-backbone && set -a && source .env && set +a && python3 manage.py audit_modules`
-- **Frontend:** `cd erp-backbone/frontend && npm run check:i18n && npx vue-tsc --noEmit && npm run build`
+### A. `v2.26.0` — Priority 14: IFRS 16 Leases, IAS 12 Deferred Tax & Close Gates #13–#14 (`b120491`)
+1. **IFRS 16 Leases Engine (`modules/accounting/leases.py`, migration `accounting.0036`, `views.py`, `backbone/urls.py`):**
+   - Implemented `LeaseContract` & `LeaseScheduleLine` with present-value discounting (`initial_lease_liability`, `initial_rou_asset` including initial direct costs and prepaid lease payments).
+   - Initial recognition journal (`ROU-ASSET` debit, `LEASE-LIABILITY` / cash credit) and period-end batch posting (`ifrs16_lease` splitting cash payments into `LEASE-INTEREST`, `LEASE-LIABILITY` principal reduction, and `ROU-DEPRECIATION` / `ROU-ACCUM-DEPR`).
+   - Added REST endpoints: `GET/POST /api/accounting/leases`, `GET /api/accounting/leases/<pk>/schedule`, `POST /api/accounting/leases/period-run`.
+2. **IAS 12 Deferred Tax Engine (`modules/accounting/deferred_tax.py`, migration `accounting.0036`, `views.py`, `backbone/urls.py`):**
+   - Implemented `DeferredTaxConfig` (9% statutory rate), `DeferredTaxItem` (deductible & taxable temporary differences across IAS 19 EOSB, accelerated tax depreciation, provisions, etc.), and `DeferredTaxRun`.
+   - Automated period-end net movement posting across `DEFERRED-TAX-ASSET`, `DEFERRED-TAX-LIABILITY`, and `DEFERRED-TAX-EXPENSE`.
+   - Added REST endpoints: `GET/POST /api/accounting/deferred-tax/config`, `GET/POST /api/accounting/deferred-tax/items`, `GET /api/accounting/deferred-tax/preview`, `POST /api/accounting/deferred-tax/run`.
+3. **Period-Close Readiness Gates #13 & #14 (`modules/accounting/prepayment_audit.py`):**
+   - Added Gate #13 (`unposted_period_leases`) and Gate #14 (`unposted_period_deferred_tax`), bringing total automated close-readiness checks to **14 gates**.
+4. **Verification (`modules/accounting/test_v226_ifrs16_ias12.py`):**
+   - Verified IFRS 16 schedules & period postings, IAS 12 DTA/DTL calculations, Gates #13–#14 transitions (`WARN` -> `PASS`), authenticated REST API roundtrips with MFA + Idempotency keys, and full regression (`111 / 111` tests passing across `accounting` and `hr`).
 
-## Next Session Objective
-- Working tree is clean on `master` at `v2.24.0` (pushed to `origin/master` with GitHub Release `v2.24.0`). Ready to review `docs/guides/erpi_pro_master_handoff_roadmap.md` and plan **Priority 13 (`v2.25.0`)**.
+### B. `v2.25.0` — Priority 13: IAS 19 EOSB, IFRS 9 ECL & Close Gates #11–#12 (`b1735cb`)
+1. **IAS 19 End-of-Service Benefits (`modules/hr/eosb.py`, `hr` migration `0011`, `payroll.py`):**
+   - Implemented `EOSBPolicy`, `EOSBAccrualRun`, and `EOSBAccrualLine` (21 days/yr first 5 years, 30 days/yr thereafter), monthly accrual postings, offboarding settlement reconciliation, and Gate #11 (`unposted_period_eosb`).
+2. **IFRS 9 Expected Credit Loss (`modules/accounting/ecl.py`, `accounting` migration `0035`, `views.py`):**
+   - Implemented `ECLProvisionRule` & `ECLRun` AR aging matrix (`0–30`, `31–60`, `61–90`, `90+` days) with automated allowance/reversal journal entries and Gate #12 (`unposted_period_ecl`).
+
+## Next Priority (`v2.27.0` — Priority 15)
+- **Scope:** `IAS 2` Inventories (AVCO / FIFO cost layers & Lower of Cost or NRV write-down) + `IAS 37` Provisions & Contingent Liabilities (warranties, legal claims, onerous contracts) + Period-Close Gates #15 (`unreconciled_inventory_nrv`) & #16 (`unreviewed_period_provisions`).
