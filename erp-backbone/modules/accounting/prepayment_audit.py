@@ -902,9 +902,52 @@ def evaluate_period_close_readiness(apps_registry, period):
         "count": unfiled_vat_count,
     })
 
+    # Gate 11: IAS 19 End-of-Service Benefits (EOSB) monthly accrual completeness
+    EmployeeModel = apps_registry.get_model("hr", "Employee")
+    EOSBAccrualRunModel = apps_registry.get_model("hr", "EOSBAccrualRun")
+    month_start = period.start.replace(day=1)
+    active_emp_count = (
+        EmployeeModel.objects.filter(joined__lte=period.end)
+        .filter(Q(ended__isnull=True) | Q(ended__gte=month_start))
+        .count()
+    )
+    posted_eosb_exists = EOSBAccrualRunModel.objects.filter(
+        period_month=month_start,
+        status="posted",
+    ).exists()
+    unposted_eosb_count = 1 if (active_emp_count > 0 and not posted_eosb_exists) else 0
+    checks.append({
+        "key": "unposted_period_eosb",
+        "label": "Unposted IAS 19 EOSB accrual",
+        "status": "WARN" if unposted_eosb_count else "PASS",
+        "blocking": False,
+        "count": unposted_eosb_count,
+    })
+
+    # Gate 12: IFRS 9 Expected Credit Loss (ECL) period allowance completeness
+    from .ecl import preview_period_ecl
+    ecl_preview = preview_period_ecl(period.ledger, period)
+    ecl_existing = ecl_preview.get("existing_run")
+    has_open_ar = float(ecl_preview["gross_receivables_base"]) > 0
+    unposted_ecl_count = 1 if (has_open_ar and not (ecl_existing and ecl_existing["status"] == "posted")) else 0
+    checks.append({
+        "key": "unposted_period_ecl",
+        "label": "Unposted IFRS 9 ECL allowance",
+        "status": "WARN" if unposted_ecl_count else "PASS",
+        "blocking": False,
+        "count": unposted_ecl_count,
+    })
+
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
     warnings_count = (
-        orphan_warnings + missing_reval_count + provenance_exc_count + unposted_depr_count + unposted_amort_count + unfiled_vat_count
+        orphan_warnings
+        + missing_reval_count
+        + provenance_exc_count
+        + unposted_depr_count
+        + unposted_amort_count
+        + unfiled_vat_count
+        + unposted_eosb_count
+        + unposted_ecl_count
     )
 
     if blockers_count > 0:
@@ -945,5 +988,11 @@ def evaluate_period_close_readiness(apps_registry, period):
             "unposted_period_depreciation": unposted_depr_sample,
             "unposted_period_amortization": unposted_amort_sample,
             "unfiled_period_vat_return": {"vat_lines_count": vat_activity_count, "filed_return_exists": filed_vat_exists},
+            "unposted_period_eosb": {"active_employees_count": active_emp_count, "posted_run_exists": posted_eosb_exists},
+            "unposted_period_ecl": {
+                "gross_receivables_base": ecl_preview["gross_receivables_base"],
+                "required_allowance_base": ecl_preview["required_allowance_base"],
+                "posted_run_exists": bool(ecl_existing and ecl_existing["status"] == "posted"),
+            },
         },
     }

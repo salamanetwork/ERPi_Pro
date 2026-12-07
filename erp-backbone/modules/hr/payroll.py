@@ -445,3 +445,147 @@ def print_slip(request, pk):
     response["Referrer-Policy"] = "no-referrer"
     response["X-Robots-Tag"] = "noindex, noarchive"
     return response
+
+
+def _eosb_run_data(run):
+    return {
+        "id": run.id,
+        "site_id": run.site_id,
+        "period_month": run.period_month.isoformat(),
+        "as_of_date": run.as_of_date.isoformat(),
+        "jurisdiction": run.jurisdiction,
+        "status": run.status,
+        "currency": run.currency,
+        "total_cumulative_liability": str(run.total_cumulative_liability),
+        "total_prior_accrued": str(run.total_prior_accrued),
+        "total_period_expense": str(run.total_period_expense),
+        "entry_id": run.entry_id,
+        "posted_by": run.posted_by,
+        "posted_at": run.posted_at.isoformat() if run.posted_at else None,
+    }
+
+
+@never_cache
+@endpoint("GET", "POST", module="payroll")
+def eosb_policy(request):
+    from decimal import Decimal
+    from .eosb import get_or_create_eosb_policy
+
+    site_id = int(request.GET.get("site_id") or (body(request).get("site_id") if request.method == "POST" else 0) or 0)
+    if not site_id:
+        first_site = Site.objects.order_by("id").first()
+        if first_site is None:
+            raise Problem("site_required", 400)
+        site_id = first_site.id
+
+    if request.method == "GET":
+        if not has_permission(request.user, "payroll.view", site_id) and not has_permission(request.user, "hr.view", site_id):
+            raise Problem("forbidden", 403)
+        pol = get_or_create_eosb_policy(site_id)
+        return {
+            "id": pol.id,
+            "site_id": pol.site_id,
+            "jurisdiction": pol.jurisdiction,
+            "first_five_years_days": str(pol.first_five_years_days),
+            "after_five_years_days": str(pol.after_five_years_days),
+            "days_per_month_basis": str(pol.days_per_month_basis),
+            "max_years_cap": str(pol.max_years_cap),
+            "active": pol.active,
+        }
+
+    if not has_permission(request.user, "payroll.post", site_id) and not has_permission(request.user, "hr.manage", site_id):
+        raise Problem("forbidden", 403)
+    data = body(request)
+    pol = get_or_create_eosb_policy(site_id)
+    if "jurisdiction" in data:
+        pol.jurisdiction = str(data["jurisdiction"])
+        if pol.jurisdiction == "uae_labor_law" and "first_five_years_days" not in data:
+            pol.first_five_years_days = Decimal("21.00")
+            pol.after_five_years_days = Decimal("30.00")
+            pol.max_years_cap = Decimal("24.00")
+        elif pol.jurisdiction == "ksa_labor_law" and "first_five_years_days" not in data:
+            pol.first_five_years_days = Decimal("15.00")
+            pol.after_five_years_days = Decimal("30.00")
+            pol.max_years_cap = Decimal("999.00")
+    for field in ("first_five_years_days", "after_five_years_days", "days_per_month_basis", "max_years_cap"):
+        if field in data and data[field] is not None:
+            setattr(pol, field, Decimal(str(data[field])))
+    if "active" in data:
+        pol.active = bool(data["active"])
+    pol.save()
+    audit(request.user, "hr.eosb.policy", f"EOSBPolicy:{pol.id}")
+    return {
+        "id": pol.id,
+        "site_id": pol.site_id,
+        "jurisdiction": pol.jurisdiction,
+        "first_five_years_days": str(pol.first_five_years_days),
+        "after_five_years_days": str(pol.after_five_years_days),
+        "days_per_month_basis": str(pol.days_per_month_basis),
+        "max_years_cap": str(pol.max_years_cap),
+        "active": pol.active,
+    }
+
+
+@never_cache
+@endpoint("GET", module="payroll")
+def eosb_preview(request):
+    from .eosb import preview_site_eosb
+
+    site_id = int(request.GET.get("site_id") or 0)
+    if not site_id:
+        first_site = Site.objects.order_by("id").first()
+        if first_site is None:
+            raise Problem("site_required", 400)
+        site_id = first_site.id
+    if not has_permission(request.user, "payroll.view", site_id) and not has_permission(request.user, "hr.view", site_id):
+        raise Problem("forbidden", 403)
+    month_day = day_field(request.GET, "month")
+    return preview_site_eosb(site_id, month_day)
+
+
+@never_cache
+@endpoint("GET", "POST", module="payroll")
+def eosb_runs(request):
+    from .eosb import create_and_post_eosb_run
+    from .models import EOSBAccrualRun
+
+    if request.method == "GET":
+        qs = EOSBAccrualRun.objects.all()
+        site_id = request.GET.get("site_id")
+        if site_id and site_id.isdigit():
+            qs = qs.filter(site_id=int(site_id))
+        return {"items": [_eosb_run_data(r) for r in qs[:100]]}
+
+    data = body(request)
+    site_id = int(data.get("site_id") or 0)
+    if not site_id:
+        raise Problem("site_required", 400)
+    if not has_permission(request.user, "payroll.post", site_id):
+        raise Problem("forbidden", 403)
+    month_day = day_field(data, "month")
+    auto_post = bool(data.get("auto_post", True))
+
+    def _exec():
+        run = create_and_post_eosb_run(site_id, month_day, request.user, auto_post=auto_post)
+        return _eosb_run_data(run)
+
+    return once(request, "hr.eosb.run", {"site_id": site_id, "month": month_day.isoformat(), "auto_post": auto_post}, _exec)
+
+
+@never_cache
+@endpoint("POST", module="payroll")
+def eosb_run_post(request, pk):
+    from .eosb import post_eosb_run
+    from .models import EOSBAccrualRun
+
+    run = EOSBAccrualRun.objects.filter(pk=pk).first()
+    if run is None:
+        raise Problem("not_found", 404)
+    if not has_permission(request.user, "payroll.post", run.site_id):
+        raise Problem("forbidden", 403)
+
+    def _exec():
+        posted = post_eosb_run(run.id, request.user)
+        return _eosb_run_data(posted)
+
+    return once(request, "hr.eosb.post", {"run_id": run.id}, _exec)

@@ -2253,3 +2253,102 @@ def consolidated_statements_report(request):
         resp["Content-Disposition"] = f'attachment; filename="consolidated_{statement}_{end.isoformat()}.csv"'
         return resp
     return payload
+
+
+def _ecl_run_data(run):
+    return {
+        "id": run.id,
+        "ledger_id": run.ledger_id,
+        "period_id": run.period_id,
+        "as_of_date": run.as_of_date.isoformat(),
+        "status": run.status,
+        "gross_receivables_base": str(run.gross_receivables_base),
+        "required_allowance_base": str(run.required_allowance_base),
+        "existing_allowance_base": str(run.existing_allowance_base),
+        "net_adjustment_base": str(run.net_adjustment_base),
+        "bucket_breakdown": run.bucket_breakdown or {},
+        "entry_id": run.entry_id,
+        "posted_by": run.posted_by,
+        "posted_at": run.posted_at.isoformat() if run.posted_at else None,
+    }
+
+
+@endpoint("GET", "POST", module="accounting")
+def ecl_rule(request):
+    from accounting.ecl import get_or_create_ecl_rule
+
+    ledger = Ledger.objects.filter(pk=1).first()
+    if ledger is None:
+        raise Problem("finance_ledger_unavailable", 409)
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        rule = get_or_create_ecl_rule(ledger)
+        return {
+            "id": rule.id,
+            "ledger_id": rule.ledger_id,
+            "rate_current": str(rule.rate_current),
+            "rate_1_30": str(rule.rate_1_30),
+            "rate_31_60": str(rule.rate_31_60),
+            "rate_61_90": str(rule.rate_61_90),
+            "rate_90_plus": str(rule.rate_90_plus),
+            "active": rule.active,
+        }
+
+    require(request.user, "accounting.setup")
+    data = body(request)
+    rule = get_or_create_ecl_rule(ledger)
+    for fld in ("rate_current", "rate_1_30", "rate_31_60", "rate_61_90", "rate_90_plus"):
+        if fld in data and data[fld] is not None:
+            setattr(rule, fld, Decimal(str(data[fld])))
+    if "active" in data:
+        rule.active = bool(data["active"])
+    rule.updated_by = request.user.get_username()
+    rule.save()
+    audit(request.user, "accounting.ecl.rule", f"ECLProvisionRule:{rule.id}")
+    return {
+        "id": rule.id,
+        "ledger_id": rule.ledger_id,
+        "rate_current": str(rule.rate_current),
+        "rate_1_30": str(rule.rate_1_30),
+        "rate_31_60": str(rule.rate_31_60),
+        "rate_61_90": str(rule.rate_61_90),
+        "rate_90_plus": str(rule.rate_90_plus),
+        "active": rule.active,
+    }
+
+
+@endpoint("GET", module="accounting")
+def period_ecl_preview(request, pk):
+    from accounting.ecl import preview_period_ecl
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_ecl(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_ecl_run(request, pk):
+    from accounting.ecl import execute_period_ecl_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        run = execute_period_ecl_run(period.ledger_id, period, request.user)
+        return _ecl_run_data(run)
+
+    return once(request, "accounting.ecl.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", module="accounting")
+def ecl_runs(request):
+    from accounting.models import ECLRun
+
+    require(request.user, "accounting.view")
+    qs = ECLRun.objects.filter(ledger_id=1).order_by("-as_of_date", "-id")
+    return {"items": [_ecl_run_data(r) for r in qs[:100]]}

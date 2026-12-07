@@ -796,3 +796,45 @@ class IntercompanyEliminationRule(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["ledger", "code"], name="fin_ic_rule_code_uniq"),
         ]
+
+
+class ECLProvisionRule(models.Model):
+    ledger = models.OneToOneField(Ledger, on_delete=models.PROTECT, related_name="ecl_rule")
+    rate_current = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.0050"))
+    rate_1_30 = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.0200"))
+    rate_31_60 = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.0500"))
+    rate_61_90 = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.1500"))
+    rate_90_plus = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.5000"))
+    active = models.BooleanField(default=True)
+    updated_by = models.CharField(max_length=150, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class ECLRun(models.Model):
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="ecl_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="ecl_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    gross_receivables_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    required_allowance_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    existing_allowance_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    net_adjustment_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    bucket_breakdown = models.JSONField(default=dict)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_ecl_run_ledger_period_uniq"),
+        ]

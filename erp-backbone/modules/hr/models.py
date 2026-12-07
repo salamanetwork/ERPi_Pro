@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.conf import settings
 from django.db import models
 
@@ -271,3 +272,72 @@ class AttendanceCorrection(models.Model):
         constraints = [models.UniqueConstraint(fields=["session"], condition=models.Q(state="pending"),
                                                name="attendance_pending_correction")]
         indexes = [models.Index(fields=["site", "state"], name="attendance_correction_review")]
+
+
+class EOSBPolicy(models.Model):
+    JURISDICTION_UAE = "uae_labor_law"
+    JURISDICTION_KSA = "ksa_labor_law"
+    JURISDICTION_CUSTOM = "custom"
+    JURISDICTION_CHOICES = [
+        (JURISDICTION_UAE, "UAE Labor Law (21d <=5y, 30d >5y)"),
+        (JURISDICTION_KSA, "KSA Labor Law (15d <=5y, 30d >5y)"),
+        (JURISDICTION_CUSTOM, "Custom Gratuity Formula"),
+    ]
+
+    site = models.OneToOneField("backbone.Site", on_delete=PROTECT, related_name="eosb_policy")
+    jurisdiction = models.CharField(max_length=24, choices=JURISDICTION_CHOICES, default=JURISDICTION_UAE)
+    first_five_years_days = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("21.00"))
+    after_five_years_days = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("30.00"))
+    days_per_month_basis = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("30.00"))
+    max_years_cap = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("24.00"))
+    active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class EOSBAccrualRun(models.Model):
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    site = models.ForeignKey("backbone.Site", on_delete=PROTECT, related_name="eosb_runs")
+    period_month = models.DateField(help_text="First day of the accrual month")
+    as_of_date = models.DateField()
+    jurisdiction = models.CharField(max_length=24, default=EOSBPolicy.JURISDICTION_UAE)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    currency = models.CharField(max_length=3, default="AED")
+    total_cumulative_liability = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_prior_accrued = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_period_expense = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    entry = models.ForeignKey("accounting.Entry", on_delete=PROTECT, null=True, blank=True, related_name="+")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-period_month", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["site", "period_month"], name="hr_eosb_run_site_month_uniq"),
+        ]
+
+
+class EOSBAccrualLine(models.Model):
+    run = models.ForeignKey(EOSBAccrualRun, on_delete=models.CASCADE, related_name="lines")
+    employee = models.ForeignKey(Employee, on_delete=PROTECT, related_name="eosb_lines")
+    center = models.ForeignKey("accounting.Reference", on_delete=PROTECT, null=True, blank=True)
+    service_days = models.PositiveIntegerField(default=0)
+    service_years = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("0.0000"))
+    basic_salary_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    daily_wage_base = models.DecimalField(max_digits=18, decimal_places=4, default=Decimal("0.0000"))
+    cumulative_entitlement = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    prior_accrued = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    period_accrual = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+
+    class Meta:
+        ordering = ["employee_id", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["run", "employee"], name="hr_eosb_line_run_emp_uniq"),
+        ]
