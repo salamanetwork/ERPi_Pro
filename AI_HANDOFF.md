@@ -2,13 +2,13 @@
 
 > **AI Agent Rule:** This is the ONLY canonical handoff file in the repository. Do not look for duplicates in `docs/` or `erp-backbone/`.
 
-## 1. Current Verified Release (`v2.26.0` — 2026-12-07)
-- **Branch:** `master` (tagged `v2.26.0`, commit `b120491`, implementation committed & pushed to `origin/master`)
-- **Official Release Tag:** `v2.26.0` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.26.0`)
-- **Previous Release Tag:** `v2.25.0` (`b1735cb` — IAS 19 EOSB & IFRS 9 ECL)
-- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_26_0.md`
-- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_26_0_AR.md`
-- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_26_0.md`
+## 1. Current Verified Release (`v2.27.0` — 2026-12-08)
+- **Branch:** `master` (tagged `v2.27.0`, implementation committed & pushed to `origin/master`)
+- **Official Release Tag:** `v2.26.0` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.27.0`)
+- **Previous Release Tag:** `v2.26.0` (`b120491` — IFRS 16 Leases & IAS 12 Deferred Tax)
+- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_27_0.md`
+- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_27_0_AR.md`
+- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_27_0.md`
 
 ## 2. Canonical Monorepo Structure
 - **Backend (Django + DRF):** `erp-backbone/` (Python 3.11 venv: `.venv/bin/python`)
@@ -16,17 +16,17 @@
 - **Canonical Handoff & Checkpoint Files:**
   - `AI_HANDOFF.md` (Root — Architecture, verified baseline, release timeline)
   - `SESSION_HANDOFF.md` (Root — Active session state & next priority)
-  - `docs/checkpoints/CHECKPOINT_V2_26_0.md` (Latest verified checkpoint; `CHECKPOINT_V2_25_0.md` for Priority 13)
-  - `docs/acceptance/ACCEPTANCE_V2_26_0_AR.md` (Latest Arabic acceptance report; `ACCEPTANCE_V2_25_0_AR.md` for Priority 13)
-  - `docs/releases/RELEASE_NOTES_V2_26_0.md` (Latest release notes; `RELEASE_NOTES_V2_25_0.md` for Priority 13)
+  - `docs/checkpoints/CHECKPOINT_V2_27_0.md` (Latest verified checkpoint; `CHECKPOINT_V2_25_0.md` for Priority 13)
+  - `docs/acceptance/ACCEPTANCE_V2_27_0_AR.md` (Latest Arabic acceptance report; `ACCEPTANCE_V2_25_0_AR.md` for Priority 13)
+  - `docs/releases/RELEASE_NOTES_V2_27_0.md` (Latest release notes; `RELEASE_NOTES_V2_25_0.md` for Priority 13)
   - `docs/guides/erpi_pro_master_handoff_roadmap.md` (Master feature roadmap)
 
-## 3. Verified Quality Gates (`v2.26.0`)
+## 3. Verified Quality Gates (`v2.27.0`)
 - **Accounting & HR Regression Suite:** `111 / 111` tests passing (`python3 manage.py test accounting hr --verbosity=1`)
   - Includes `accounting.test_v226_ifrs16_ias12` (IFRS 16 Leases, IAS 12 Deferred Tax, Close Gates #13–#14, and authenticated REST API roundtrip)
   - Includes `accounting.test_v225_ias19_ifrs9` (IAS 19 EOSB, IFRS 9 ECL, Close Gates #11–#12)
   - Includes `accounting.tests` & `hr.tests` full regression suites
-- **Period-Close Governance Readiness Gates:** **14 automated gates** active in `modules/accounting/prepayment_audit.py`:
+- **Period-Close Governance Readiness Gates:** **16 automated gates** active in `modules/accounting/prepayment_audit.py`:
   1. Unbalanced/unposted draft entries
   2. Sequential prior-period lock enforcement
   3. Open bank reconciliation statements

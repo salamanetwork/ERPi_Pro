@@ -2589,3 +2589,155 @@ def period_deferred_tax_run(request, pk):
         return _dt_run_data(run)
 
     return once(request, "accounting.deferred_tax.run", {"period_id": period.id}, _exec)
+
+
+def _provision_case_data(case):
+    return {
+        "id": case.id,
+        "ledger_id": case.ledger_id,
+        "site_id": case.site_id,
+        "code": case.code,
+        "title": case.title,
+        "category": case.category,
+        "probability": case.probability,
+        "recognized_date": case.recognized_date.isoformat(),
+        "estimated_amount_base": f"{case.estimated_amount_base:.2f}",
+        "utilized_amount_base": f"{case.utilized_amount_base:.2f}",
+        "released_amount_base": f"{case.released_amount_base:.2f}",
+        "remaining_balance_base": f"{case.remaining_balance_base:.2f}",
+        "status": case.status,
+        "initial_entry_id": case.initial_entry_id,
+    }
+
+
+@endpoint("GET", "POST", module="accounting")
+def provision_cases(request):
+    from datetime import date
+    from accounting.models import ProvisionCase
+    from accounting.provisions import create_provision_case
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        ledger_id = request.GET.get("ledger_id")
+        qs = ProvisionCase.objects.all()
+        if ledger_id:
+            qs = qs.filter(ledger_id=int(ledger_id))
+        return {"items": [_provision_case_data(c) for c in qs[:200]]}
+
+    require(request.user, "accounting.post")
+    data = body(request)
+    rec_date = date.fromisoformat(str(data["recognized_date"]))
+
+    def _exec():
+        case = create_provision_case(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            title=str(data["title"]),
+            category=str(data.get("category", "legal")),
+            probability=str(data.get("probability", "probable")),
+            recognized_date=rec_date,
+            estimated_amount_base=data["estimated_amount_base"],
+            user=request.user,
+            site_id=int(data["site_id"]) if data.get("site_id") else None,
+            notes=str(data.get("notes", "")),
+        )
+        return _provision_case_data(case)
+
+    return once(request, "accounting.provision.create", data, _exec)
+
+
+@endpoint("POST", module="accounting")
+def provision_case_movement(request, pk):
+    from datetime import date
+    from accounting.provisions import record_provision_movement
+
+    require(request.user, "accounting.post")
+    data = body(request)
+    mov_date = date.fromisoformat(str(data["movement_date"]))
+
+    def _exec():
+        mov = record_provision_movement(
+            provision_id=int(pk),
+            movement_date=mov_date,
+            movement_type=str(data["movement_type"]),
+            amount_base=data["amount_base"],
+            user=request.user,
+            notes=str(data.get("notes", "")),
+        )
+        return {
+            "id": mov.id,
+            "provision_id": mov.provision_id,
+            "movement_type": mov.movement_type,
+            "amount_base": f"{mov.amount_base:.2f}",
+            "entry_id": mov.entry_id,
+            "remaining_balance_base": f"{mov.provision.remaining_balance_base:.2f}",
+            "status": mov.provision.status,
+        }
+
+    return once(request, "accounting.provision.move", {"pk": pk, **data}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def warranty_policies(request):
+    from accounting.models import WarrantyProvisionPolicy
+    from accounting.provisions import configure_warranty_policy
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = WarrantyProvisionPolicy.objects.select_related("provision_case").all()
+        return {
+            "items": [
+                {
+                    "id": p.id,
+                    "ledger_id": p.ledger_id,
+                    "site_id": p.site_id,
+                    "name": p.name,
+                    "warranty_months": p.warranty_months,
+                    "provision_rate_pct": f"{p.provision_rate_pct:.4f}",
+                    "provision_case_id": p.provision_case_id,
+                    "active": p.active,
+                }
+                for p in qs[:100]
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        p = configure_warranty_policy(
+            ledger_id=int(data["ledger_id"]),
+            name=str(data["name"]),
+            warranty_months=int(data.get("warranty_months", 12)),
+            provision_rate_pct=data["provision_rate_pct"],
+            user=request.user,
+            site_id=int(data["site_id"]) if data.get("site_id") else None,
+            active=bool(data.get("active", True)),
+        )
+        return {
+            "id": p.id,
+            "ledger_id": p.ledger_id,
+            "site_id": p.site_id,
+            "name": p.name,
+            "warranty_months": p.warranty_months,
+            "provision_rate_pct": f"{p.provision_rate_pct:.4f}",
+            "provision_case_id": p.provision_case_id,
+            "active": p.active,
+        }
+
+    return once(request, "accounting.warranty.policy", data, _exec)
+
+
+@endpoint("POST", module="accounting")
+def period_warranty_release(request, pk):
+    from accounting.provisions import release_expired_warranties
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        return release_expired_warranties(period.ledger_id, period.id, request.user)
+
+    return once(request, "accounting.warranty.release", {"period_id": period.id}, _exec)

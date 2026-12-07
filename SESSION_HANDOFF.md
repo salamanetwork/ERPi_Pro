@@ -1,10 +1,10 @@
 # ERPi_Pro — Active Session Handoff (`SESSION_HANDOFF.md`)
 
-- **Baseline Version:** `v2.26.0` (Verified, Tagged, Committed & Pushed to `origin/master` at `b120491`, 2026-12-07)
+- **Baseline Version:** `v2.27.0` (Verified, Tagged, Committed & Pushed to `origin/master`, 2026-12-08)
 - **Primary Reference:** `AI_HANDOFF.md`
-- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_26_0.md`
-- **Latest Acceptance Report:** `docs/acceptance/ACCEPTANCE_V2_26_0_AR.md`
-- **Latest Release Notes:** `docs/releases/RELEASE_NOTES_V2_26_0.md`
+- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_27_0.md`
+- **Latest Acceptance Report:** `docs/acceptance/ACCEPTANCE_V2_27_0_AR.md`
+- **Latest Release Notes:** `docs/releases/RELEASE_NOTES_V2_27_0.md`
 
 ## Completed in Recent Sessions (`v2.25.0` & `v2.26.0`)
 
@@ -28,5 +28,8 @@
 2. **IFRS 9 Expected Credit Loss (`modules/accounting/ecl.py`, `accounting` migration `0035`, `views.py`):**
    - Implemented `ECLProvisionRule` & `ECLRun` AR aging matrix (`0–30`, `31–60`, `61–90`, `90+` days) with automated allowance/reversal journal entries and Gate #12 (`unposted_period_ecl`).
 
-## Next Priority (`v2.27.0` — Priority 15)
+## Completed in `v2.27.0` — Priority 15 (IAS 2 Inventory Valuation & IAS 37 Provisions)
+- Delivered `InventoryCostLayer`, `InventoryNRVValuationRun`, `InventoryNRVValuationLine` (`inventory.0010`, `modules/inventory/valuation.py`), `ProvisionCase`, `ProvisionMovement`, `WarrantyProvisionPolicy`, `WarrantyAccrualRecord` (`accounting.0037`, `modules/accounting/provisions.py`, `sales/ledger.py`), and Period-Close Gates #15 (`unreconciled_inventory_nrv`) & #16 (`unreviewed_period_provisions`). Verified `107 / 107` tests and `32 / 32` contracts.
+
+## Next Priority (`v2.28.0` — Priority 16)
 - **Scope:** `IAS 2` Inventories (AVCO / FIFO cost layers & Lower of Cost or NRV write-down) + `IAS 37` Provisions & Contingent Liabilities (warranties, legal claims, onerous contracts) + Period-Close Gates #15 (`unreconciled_inventory_nrv`) & #16 (`unreviewed_period_provisions`).

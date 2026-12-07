@@ -964,3 +964,135 @@ class DeferredTaxRun(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["ledger", "period"], name="fin_dt_run_ledger_period_uniq"),
         ]
+
+
+class ProvisionCase(models.Model):
+    """IAS 37 Provisions, Contingent Liabilities & Contingent Assets."""
+    CAT_WARRANTY = "warranty"
+    CAT_LEGAL = "legal"
+    CAT_ONEROUS = "onerous_contract"
+    CAT_RESTRUCTURING = "restructuring"
+    CATEGORY_CHOICES = [
+        (CAT_WARRANTY, "Product / Service Warranty"),
+        (CAT_LEGAL, "Legal Claim / Litigation"),
+        (CAT_ONEROUS, "Onerous Contract"),
+        (CAT_RESTRUCTURING, "Restructuring"),
+    ]
+
+    PROB_PROBABLE = "probable"
+    PROB_POSSIBLE = "possible"
+    PROB_REMOTE = "remote"
+    PROBABILITY_CHOICES = [
+        (PROB_PROBABLE, "Probable (>50% - Recognize Liability)"),
+        (PROB_POSSIBLE, "Possible (Disclose Contingent Liability Only)"),
+        (PROB_REMOTE, "Remote (No Recognition or Disclosure)"),
+    ]
+
+    STATUS_OPEN = "open"
+    STATUS_SETTLED = "settled"
+    STATUS_RELEASED = "released"
+    STATUS_CHOICES = [
+        (STATUS_OPEN, "Open"),
+        (STATUS_SETTLED, "Settled / Fully Utilized"),
+        (STATUS_RELEASED, "Released / Reversed"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="provision_cases")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    code = models.CharField(max_length=40)
+    title = models.CharField(max_length=180)
+    category = models.CharField(max_length=24, choices=CATEGORY_CHOICES, default=CAT_LEGAL)
+    probability = models.CharField(max_length=16, choices=PROBABILITY_CHOICES, default=PROB_PROBABLE)
+    recognized_date = models.DateField()
+    estimated_amount_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    utilized_amount_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    released_amount_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_OPEN)
+    notes = models.TextField(blank=True)
+    initial_entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    last_reviewed_period = models.ForeignKey(Period, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-recognized_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_provision_case_code_uniq"),
+        ]
+
+    @property
+    def remaining_balance_base(self) -> Decimal:
+        rem = self.estimated_amount_base - self.utilized_amount_base - self.released_amount_base
+        return rem if rem > Decimal("0.00") else Decimal("0.00")
+
+
+class ProvisionMovement(models.Model):
+    """IAS 37 subsequent measurement: increase, reversal (IAS 37.59), or utilization (IAS 37.61)."""
+    TYPE_RECOGNITION = "recognition"
+    TYPE_INCREASE = "increase"
+    TYPE_REVERSAL = "reversal"
+    TYPE_UTILIZATION = "utilization"
+    MOVEMENT_CHOICES = [
+        (TYPE_RECOGNITION, "Initial Recognition"),
+        (TYPE_INCREASE, "Provision Increase"),
+        (TYPE_REVERSAL, "Unused Provision Reversal"),
+        (TYPE_UTILIZATION, "Actual Claim Utilization"),
+    ]
+
+    provision = models.ForeignKey(ProvisionCase, on_delete=models.CASCADE, related_name="movements")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="+")
+    movement_date = models.DateField()
+    movement_type = models.CharField(max_length=16, choices=MOVEMENT_CHOICES)
+    amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    notes = models.CharField(max_length=255, blank=True)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["movement_date", "id"]
+
+
+class WarrantyProvisionPolicy(models.Model):
+    """Automated IAS 37 warranty accrual policy as a percentage of net sales invoices."""
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="warranty_policies")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    name = models.CharField(max_length=140)
+    warranty_months = models.PositiveIntegerField(default=12)
+    provision_rate_pct = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.0250"))
+    provision_case = models.ForeignKey(ProvisionCase, on_delete=models.PROTECT, related_name="warranty_policies")
+    active = models.BooleanField(default=True)
+    updated_by = models.CharField(max_length=150, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-id"]
+
+
+class WarrantyAccrualRecord(models.Model):
+    """Per-invoice IAS 37 warranty accrual tracking with automatic expiry release."""
+    STATUS_ACTIVE = "active"
+    STATUS_RELEASED = "expired_released"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active Warranty Window"),
+        (STATUS_RELEASED, "Expired & Released"),
+    ]
+
+    policy = models.ForeignKey(WarrantyProvisionPolicy, on_delete=models.PROTECT, related_name="accrual_records")
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="warranty_accruals")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="+")
+    invoice_ref = models.CharField(max_length=64)
+    invoice_date = models.DateField()
+    expiry_date = models.DateField()
+    net_sales_base = models.DecimalField(max_digits=18, decimal_places=2)
+    accrued_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    release_entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-invoice_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "invoice_ref"], name="fin_warranty_invoice_ref_uniq"),
+        ]

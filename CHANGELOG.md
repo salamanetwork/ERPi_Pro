@@ -1,5 +1,12 @@
 # Changelog
 
+## `v2.27.0` — 2026-12-08
+- **Priority 15 — Inventory Valuation & NRV (`IAS 2`), Provisions & Contingent Liabilities (`IAS 37`), Automated Sales Warranties, and Period-Close Gates #15 & #16:**
+  - Added `InventoryCostLayer`, `InventoryNRVValuationRun`, and `InventoryNRVValuationLine` (`inventory` migration `0010`, `modules/inventory/valuation.py`) supporting `FIFO` and `AVCO` cost layer tracking and Lower of Cost or NRV write-downs (`INV-NRV-LOSS` / `INV-NRV-ALLOWANCE`).
+  - Added `ProvisionCase`, `ProvisionMovement`, `WarrantyProvisionPolicy`, and `WarrantyAccrualRecord` (`accounting` migration `0037`, `modules/accounting/provisions.py`, `sales/ledger.py`) supporting IAS 37 provision lifecycles, automated invoice warranty accruals during `process_sales`, and expired warranty releases.
+  - Added **Period-Close Gate #15** (`unreconciled_inventory_nrv`) and **Period-Close Gate #16** (`unreviewed_period_provisions`) in `prepayment_audit.py` (**16 total automated close gates**).
+  - Verified with `test_v227_ias2_ias37.py` (`4/4` passing), full `accounting` + `inventory` + `sales` regression suite (**107 / 107** tests passing), and `32 / 32` contracts verified.
+
 ## `v2.26.0` — 2026-12-07
 - **Priority 14 — Leases (`IFRS 16`), Deferred Tax (`IAS 12`), and Period-Close Gates #13 & #14:**
   - Added `LeaseContract` and `LeaseScheduleLine` (`accounting` migration `0036`) with `modules/accounting/leases.py` implementing present-value discounting for `ROU-ASSET` and `LEASE-LIABILITY`, effective-interest & straight-line ROU depreciation schedules, batch period posting (`ifrs16_lease`), and REST APIs (`/api/accounting/leases`, `/api/accounting/leases/<pk>/schedule`, `/api/accounting/leases/period-run`).

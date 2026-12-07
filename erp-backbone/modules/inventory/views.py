@@ -388,3 +388,57 @@ def opening(request):
         return {"items": results, "closed": close}
 
     return once(request, "inventory.opening", data, commit)
+
+
+@endpoint("GET", module="inventory")
+def period_nrv_preview(request, pk):
+    from accounting.models import Period
+    from inventory.valuation import preview_period_nrv
+
+    require(request.user, "inventory.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    site_id = request.GET.get("site_id")
+    method = request.GET.get("method", "AVCO")
+    return preview_period_nrv(period.ledger, period, site_id=int(site_id) if site_id else None, method=method)
+
+
+@endpoint("POST", module="inventory")
+def period_nrv_run(request, pk):
+    from accounting.models import Period
+    from inventory.valuation import execute_period_nrv_run
+
+    require(request.user, "inventory.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    data = body(request)
+    site_id = data.get("site_id")
+    method = data.get("method", "AVCO")
+    overrides = data.get("nrv_overrides") or {}
+
+    def _exec():
+        run = execute_period_nrv_run(
+            period.ledger_id,
+            period.id,
+            request.user,
+            site_id=int(site_id) if site_id else None,
+            nrv_overrides=overrides,
+            method=method,
+        )
+        return {
+            "id": run.id,
+            "ledger_id": run.ledger_id,
+            "period_id": run.period_id,
+            "valuation_method": run.valuation_method,
+            "status": run.status,
+            "total_carrying_cost_base": f"{run.total_carrying_cost_base:.2f}",
+            "total_nrv_base": f"{run.total_nrv_base:.2f}",
+            "required_allowance_base": f"{run.required_allowance_base:.2f}",
+            "prior_allowance_base": f"{run.prior_allowance_base:.2f}",
+            "net_writedown_movement_base": f"{run.net_writedown_movement_base:.2f}",
+            "entry_id": run.entry_id,
+        }
+
+    return once(request, "inventory.nrv.run", {"period_id": period.id, "site_id": site_id}, _exec)

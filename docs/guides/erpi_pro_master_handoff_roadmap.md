@@ -1,3 +1,8 @@
+## Latest Certified Release — `v2.27.0` (2026-12-08)
+- **Priority 15 Completed:** `IAS 2` Inventory Cost Layers (`FIFO`/`AVCO`) & Lower of Cost or NRV (`inventory.0010`), `IAS 37` Provisions, Contingent Liabilities & Automated Sales Warranties (`accounting.0037`), and **16 automated Period-Close Readiness Gates** (`107/107` regression tests, `32/32` contracts).
+
+---
+
 # ERPi Pro — Master handoff and approved release roadmap
 
 

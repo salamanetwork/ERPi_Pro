@@ -971,6 +971,47 @@ def evaluate_period_close_readiness(apps_registry, period):
         "count": unposted_dt_count,
     })
 
+    # Gate 15: IAS 2 Inventory NRV valuation run check
+    InventoryCostLayer = apps_registry.get_model("inventory", "InventoryCostLayer")
+    InventoryNRVValuationRun = apps_registry.get_model("inventory", "InventoryNRVValuationRun")
+    open_layers_count = InventoryCostLayer.objects.filter(
+        receipt_date__lte=period.end,
+        qty_remaining__gt=0,
+    ).count()
+    posted_nrv_run = InventoryNRVValuationRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unreconciled_nrv_count = open_layers_count if (open_layers_count > 0 and not posted_nrv_run) else 0
+    checks.append({
+        "key": "unreconciled_inventory_nrv",
+        "label": "Unposted IAS 2 inventory NRV valuation run",
+        "status": "WARN" if unreconciled_nrv_count else "PASS",
+        "blocking": False,
+        "count": unreconciled_nrv_count,
+    })
+
+    # Gate 16: IAS 37 Provisions review & expired warranty releases
+    ProvisionCase = apps_registry.get_model("accounting", "ProvisionCase")
+    WarrantyAccrualRecord = apps_registry.get_model("accounting", "WarrantyAccrualRecord")
+    unreviewed_cases_count = ProvisionCase.objects.filter(
+        ledger=period.ledger,
+        status="open",
+        recognized_date__lte=period.end,
+    ).exclude(last_reviewed_period=period).count()
+    expired_warranties_count = WarrantyAccrualRecord.objects.filter(
+        ledger=period.ledger,
+        status="active",
+        expiry_date__lte=period.end,
+    ).count()
+    unreviewed_provisions_count = unreviewed_cases_count + expired_warranties_count
+    checks.append({
+        "key": "unreviewed_period_provisions",
+        "label": "Unreviewed IAS 37 provisions or unreleased expired warranties",
+        "status": "WARN" if unreviewed_provisions_count else "PASS",
+        "blocking": False,
+        "count": unreviewed_provisions_count,
+    })
+
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
     warnings_count = (
         orphan_warnings
@@ -1033,6 +1074,14 @@ def evaluate_period_close_readiness(apps_registry, period):
             "unposted_period_deferred_tax": {
                 "active_items_count": active_dt_items,
                 "posted_run_exists": posted_dt_run,
+            },
+            "unreconciled_inventory_nrv": {
+                "open_cost_layers_count": open_layers_count,
+                "posted_run_exists": posted_nrv_run,
+            },
+            "unreviewed_period_provisions": {
+                "unreviewed_cases_count": unreviewed_cases_count,
+                "expired_warranties_count": expired_warranties_count,
             },
         },
     }

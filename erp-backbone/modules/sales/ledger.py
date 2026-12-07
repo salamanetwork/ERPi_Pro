@@ -446,6 +446,17 @@ def process_sales(row, actor, override, note):
             )
             row.state, row.error = "posted", ""
             row.save(update_fields=["entry", "state", "error"])
+            if doc.kind == "invoice":
+                from accounting.provisions import apply_invoice_warranty_provision
+
+                net_sales_base = sum(
+                    (-amount for account, amount, _ in values if account.id != rule.offset_id and amount < ZERO),
+                    ZERO,
+                )
+                if net_sales_base > ZERO:
+                    apply_invoice_warranty_provision(
+                        row.ledger, period, day, doc.number, net_sales_base, actor, site_id=doc.site_id
+                    )
     except Problem as failure:
         row.error = failure.code
         row.save(update_fields=["error"])

@@ -137,3 +137,72 @@ class Movement(models.Model):
             models.Index(fields=['kind', 'site', 'business_date'], name='rpt_move_site_date'),
             models.Index(fields=['original', 'kind', 'business_date'], name='rpt_move_original_date'),
         ]
+
+
+class InventoryCostLayer(models.Model):
+    """IAS 2.25 inventory receipt cost layer supporting FIFO and AVCO tracking."""
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, related_name="inventory_cost_layers")
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="cost_layers")
+    receipt_date = models.DateField()
+    source_ref = models.CharField(max_length=80, blank=True)
+    qty_received = models.DecimalField(max_digits=18, decimal_places=4)
+    qty_remaining = models.DecimalField(max_digits=18, decimal_places=4)
+    unit_cost_base = models.DecimalField(max_digits=18, decimal_places=4)
+    currency = models.CharField(max_length=3, default="AED")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["receipt_date", "id"]
+        indexes = [
+            models.Index(fields=["site", "item", "receipt_date"], name="inv_cost_layer_fifo_idx"),
+        ]
+
+
+class InventoryNRVValuationRun(models.Model):
+    """IAS 2.9-33 period-end Lower of Cost or Net Realizable Value (NRV) valuation run."""
+    METHOD_AVCO = "AVCO"
+    METHOD_FIFO = "FIFO"
+    METHOD_CHOICES = [
+        (METHOD_AVCO, "Weighted Average (AVCO)"),
+        (METHOD_FIFO, "First-In, First-Out (FIFO)"),
+    ]
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey("accounting.Ledger", on_delete=models.PROTECT, related_name="inventory_nrv_runs")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="inventory_nrv_runs")
+    period = models.ForeignKey("accounting.Period", on_delete=models.PROTECT, related_name="inventory_nrv_runs")
+    as_of_date = models.DateField()
+    valuation_method = models.CharField(max_length=8, choices=METHOD_CHOICES, default=METHOD_AVCO)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    total_carrying_cost_base = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total_nrv_base = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    required_allowance_base = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    prior_allowance_base = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    net_writedown_movement_base = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    entry = models.ForeignKey("accounting.Entry", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="inv_nrv_run_ledger_period_uniq"),
+        ]
+
+
+class InventoryNRVValuationLine(models.Model):
+    run = models.ForeignKey(InventoryNRVValuationRun, on_delete=models.CASCADE, related_name="lines")
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="+")
+    qty_on_hand = models.DecimalField(max_digits=18, decimal_places=4)
+    unit_cost_base = models.DecimalField(max_digits=18, decimal_places=4)
+    carrying_cost_base = models.DecimalField(max_digits=18, decimal_places=2)
+    estimated_selling_price_base = models.DecimalField(max_digits=18, decimal_places=4)
+    selling_costs_base = models.DecimalField(max_digits=18, decimal_places=4, default=0)
+    nrv_per_unit_base = models.DecimalField(max_digits=18, decimal_places=4)
+    total_nrv_base = models.DecimalField(max_digits=18, decimal_places=2)
+    writedown_base = models.DecimalField(max_digits=18, decimal_places=2, default=0)
