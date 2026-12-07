@@ -3593,7 +3593,7 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
         self.assertTrue(body_ready["can_close"])
         self.assertEqual(body_ready["blockers_count"], 0)
         self.assertEqual(body_ready["warnings_count"], 0)
-        self.assertEqual(len(body_ready["checks"]), 12)
+        self.assertEqual(len(body_ready["checks"]), 14)
 
         # 2. Unposted draft entry inside period -> BLOCKED
         draft_entry = Entry.objects.create(

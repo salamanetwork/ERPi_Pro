@@ -838,3 +838,129 @@ class ECLRun(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["ledger", "period"], name="fin_ecl_run_ledger_period_uniq"),
         ]
+
+
+class LeaseContract(models.Model):
+    STATUS_DRAFT = "draft"
+    STATUS_ACTIVE = "active"
+    STATUS_TERMINATED = "terminated"
+    STATUS_COMPLETED = "completed"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_ACTIVE, "Active"),
+        (STATUS_TERMINATED, "Terminated"),
+        (STATUS_COMPLETED, "Completed"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="lease_contracts")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    code = models.CharField(max_length=40)
+    lessor_name = models.CharField(max_length=160)
+    asset_description = models.CharField(max_length=240)
+    commencement_date = models.DateField()
+    term_months = models.PositiveIntegerField()
+    monthly_payment = models.DecimalField(max_digits=18, decimal_places=2)
+    annual_discount_rate = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.0600"))
+    initial_direct_costs = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    prepaid_lease_payment = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    initial_lease_liability = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    initial_rou_asset = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    recognition_entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-commencement_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_lease_contract_code_uniq"),
+        ]
+
+
+class LeaseScheduleLine(models.Model):
+    contract = models.ForeignKey(LeaseContract, on_delete=models.CASCADE, related_name="schedule_lines")
+    installment_no = models.PositiveIntegerField()
+    period_month = models.DateField()
+    due_date = models.DateField()
+    opening_liability = models.DecimalField(max_digits=18, decimal_places=2)
+    lease_payment = models.DecimalField(max_digits=18, decimal_places=2)
+    interest_expense = models.DecimalField(max_digits=18, decimal_places=2)
+    principal_reduction = models.DecimalField(max_digits=18, decimal_places=2)
+    closing_liability = models.DecimalField(max_digits=18, decimal_places=2)
+    rou_amortization = models.DecimalField(max_digits=18, decimal_places=2)
+    closing_rou_carrying = models.DecimalField(max_digits=18, decimal_places=2)
+    posted_entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["contract_id", "installment_no"]
+        constraints = [
+            models.UniqueConstraint(fields=["contract", "installment_no"], name="fin_lease_sched_inst_uniq"),
+        ]
+
+
+class DeferredTaxConfig(models.Model):
+    ledger = models.OneToOneField(Ledger, on_delete=models.PROTECT, related_name="deferred_tax_config")
+    corporate_tax_rate = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.0900"))
+    jurisdiction = models.CharField(max_length=40, default="uae_ct")
+    active = models.BooleanField(default=True)
+    updated_by = models.CharField(max_length=150, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class DeferredTaxItem(models.Model):
+    CATEGORY_CHOICES = [
+        ("fixed_assets", "Fixed Assets / Depreciation"),
+        ("eosb_provision", "IAS 19 EOSB Provision"),
+        ("ecl_allowance", "IFRS 9 ECL Allowance"),
+        ("lease_rou_net", "IFRS 16 Net Lease ROU/Liability"),
+        ("other_temp_diff", "Other Temporary Difference"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="deferred_tax_items")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    category = models.CharField(max_length=32, choices=CATEGORY_CHOICES, default="other_temp_diff")
+    carrying_amount = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    tax_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    is_liability_item = models.BooleanField(default=False)
+    active = models.BooleanField(default=True)
+    updated_by = models.CharField(max_length=150, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["code"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_dt_item_code_uniq"),
+        ]
+
+
+class DeferredTaxRun(models.Model):
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="deferred_tax_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="deferred_tax_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    tax_rate = models.DecimalField(max_digits=7, decimal_places=4)
+    deductible_temp_diff = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    taxable_temp_diff = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    required_dta_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    required_dtl_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    prior_net_dta_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    net_dta_movement_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    item_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_dt_run_ledger_period_uniq"),
+        ]

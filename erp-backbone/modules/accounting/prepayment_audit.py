@@ -938,6 +938,39 @@ def evaluate_period_close_readiness(apps_registry, period):
         "count": unposted_ecl_count,
     })
 
+    # Gate 13: IFRS 16 Leases monthly ROU amortization & interest unwinding
+    LeaseScheduleLine = apps_registry.get_model("accounting", "LeaseScheduleLine")
+    unposted_lease_count = LeaseScheduleLine.objects.filter(
+        contract__ledger=period.ledger,
+        contract__status="active",
+        due_date__gte=period.start,
+        due_date__lte=period.end,
+        posted_entry__isnull=True,
+    ).count()
+    checks.append({
+        "key": "unposted_period_leases",
+        "label": "Unposted IFRS 16 lease ROU amortization & interest",
+        "status": "WARN" if unposted_lease_count else "PASS",
+        "blocking": False,
+        "count": unposted_lease_count,
+    })
+
+    # Gate 14: IAS 12 Deferred Tax period movement posting
+    DeferredTaxItem = apps_registry.get_model("accounting", "DeferredTaxItem")
+    DeferredTaxRun = apps_registry.get_model("accounting", "DeferredTaxRun")
+    active_dt_items = DeferredTaxItem.objects.filter(ledger=period.ledger, active=True).count()
+    posted_dt_run = DeferredTaxRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unposted_dt_count = active_dt_items if (active_dt_items > 0 and not posted_dt_run) else 0
+    checks.append({
+        "key": "unposted_period_deferred_tax",
+        "label": "Unposted IAS 12 deferred tax run",
+        "status": "WARN" if unposted_dt_count else "PASS",
+        "blocking": False,
+        "count": unposted_dt_count,
+    })
+
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
     warnings_count = (
         orphan_warnings
@@ -993,6 +1026,13 @@ def evaluate_period_close_readiness(apps_registry, period):
                 "gross_receivables_base": ecl_preview["gross_receivables_base"],
                 "required_allowance_base": ecl_preview["required_allowance_base"],
                 "posted_run_exists": bool(ecl_existing and ecl_existing["status"] == "posted"),
+            },
+            "unposted_period_leases": {
+                "unposted_installments_count": unposted_lease_count,
+            },
+            "unposted_period_deferred_tax": {
+                "active_items_count": active_dt_items,
+                "posted_run_exists": posted_dt_run,
             },
         },
     }

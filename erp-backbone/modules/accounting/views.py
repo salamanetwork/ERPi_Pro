@@ -2352,3 +2352,240 @@ def ecl_runs(request):
     require(request.user, "accounting.view")
     qs = ECLRun.objects.filter(ledger_id=1).order_by("-as_of_date", "-id")
     return {"items": [_ecl_run_data(r) for r in qs[:100]]}
+
+
+def _lease_contract_data(c):
+    return {
+        "id": c.id,
+        "ledger_id": c.ledger_id,
+        "site_id": c.site_id,
+        "code": c.code,
+        "lessor_name": c.lessor_name,
+        "asset_description": c.asset_description,
+        "commencement_date": c.commencement_date.isoformat(),
+        "term_months": c.term_months,
+        "monthly_payment": f"{c.monthly_payment:.2f}",
+        "annual_discount_rate": f"{c.annual_discount_rate:.4f}",
+        "initial_direct_costs": f"{c.initial_direct_costs:.2f}",
+        "prepaid_lease_payment": f"{c.prepaid_lease_payment:.2f}",
+        "initial_lease_liability": f"{c.initial_lease_liability:.2f}",
+        "initial_rou_asset": f"{c.initial_rou_asset:.2f}",
+        "status": c.status,
+        "recognition_entry_id": c.recognition_entry_id,
+    }
+
+
+@endpoint("GET", "POST", module="accounting")
+def lease_contracts(request):
+    from accounting.leases import create_and_activate_lease
+    from accounting.models import LeaseContract
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = LeaseContract.objects.filter(ledger_id=1).order_by("-commencement_date", "-id")
+        return {"items": [_lease_contract_data(c) for c in qs[:200]]}
+
+    require(request.user, "accounting.post")
+    payload = body(request)
+
+    def _exec():
+        contract = create_and_activate_lease(
+            ledger_id=1,
+            payload=payload,
+            user=request.user,
+            activate=bool(payload.get("activate", True)),
+        )
+        return _lease_contract_data(contract)
+
+    return once(request, "accounting.lease.create", {"code": payload.get("code", "")}, _exec)
+
+
+@endpoint("GET", module="accounting")
+def lease_contract_schedule(request, pk):
+    from accounting.models import LeaseContract
+
+    require(request.user, "accounting.view")
+    c = LeaseContract.objects.filter(pk=pk).first()
+    if c is None:
+        raise Problem("not_found", 404)
+    return {
+        "contract": _lease_contract_data(c),
+        "schedule": [
+            {
+                "installment_no": ln.installment_no,
+                "period_month": ln.period_month.isoformat(),
+                "due_date": ln.due_date.isoformat(),
+                "opening_liability": f"{ln.opening_liability:.2f}",
+                "lease_payment": f"{ln.lease_payment:.2f}",
+                "interest_expense": f"{ln.interest_expense:.2f}",
+                "principal_reduction": f"{ln.principal_reduction:.2f}",
+                "closing_liability": f"{ln.closing_liability:.2f}",
+                "rou_amortization": f"{ln.rou_amortization:.2f}",
+                "closing_rou_carrying": f"{ln.closing_rou_carrying:.2f}",
+                "posted_entry_id": ln.posted_entry_id,
+            }
+            for ln in c.schedule_lines.all()
+        ],
+    }
+
+
+@endpoint("GET", module="accounting")
+def period_leases_preview(request, pk):
+    from accounting.leases import preview_period_leases
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_leases(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_leases_run(request, pk):
+    from accounting.leases import execute_period_lease_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        return execute_period_lease_run(period.ledger_id, period, request.user)
+
+    return once(request, "accounting.leases.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def deferred_tax_config(request):
+    from accounting.deferred_tax import get_or_create_dt_config
+
+    ledger = Ledger.objects.get(pk=1)
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        cfg = get_or_create_dt_config(ledger)
+        return {
+            "id": cfg.id,
+            "ledger_id": cfg.ledger_id,
+            "corporate_tax_rate": f"{cfg.corporate_tax_rate:.4f}",
+            "jurisdiction": cfg.jurisdiction,
+            "active": cfg.active,
+        }
+
+    require(request.user, "accounting.post")
+    payload = body(request)
+    cfg = get_or_create_dt_config(ledger)
+    if "corporate_tax_rate" in payload:
+        cfg.corporate_tax_rate = Decimal(str(payload["corporate_tax_rate"]))
+    if "jurisdiction" in payload:
+        cfg.jurisdiction = str(payload["jurisdiction"])
+    if "active" in payload:
+        cfg.active = bool(payload["active"])
+    cfg.updated_by = getattr(request.user, "username", "") or "system"
+    cfg.save()
+    return {
+        "id": cfg.id,
+        "ledger_id": cfg.ledger_id,
+        "corporate_tax_rate": f"{cfg.corporate_tax_rate:.4f}",
+        "jurisdiction": cfg.jurisdiction,
+        "active": cfg.active,
+    }
+
+
+@endpoint("GET", "POST", module="accounting")
+def deferred_tax_items(request):
+    from accounting.models import DeferredTaxItem
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = DeferredTaxItem.objects.filter(ledger_id=1).order_by("code")
+        return {
+            "items": [
+                {
+                    "id": i.id,
+                    "code": i.code,
+                    "name": i.name,
+                    "category": i.category,
+                    "carrying_amount": f"{i.carrying_amount:.2f}",
+                    "tax_base": f"{i.tax_base:.2f}",
+                    "is_liability_item": i.is_liability_item,
+                    "active": i.active,
+                }
+                for i in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    payload = body(request)
+    code = (payload.get("code") or "").strip()
+    if not code:
+        raise Problem("missing_code", 400)
+    item, _ = DeferredTaxItem.objects.update_or_create(
+        ledger_id=1,
+        code=code,
+        defaults={
+            "name": (payload.get("name") or code).strip(),
+            "category": payload.get("category") or "other_temp_diff",
+            "carrying_amount": Decimal(str(payload.get("carrying_amount") or "0.00")),
+            "tax_base": Decimal(str(payload.get("tax_base") or "0.00")),
+            "is_liability_item": bool(payload.get("is_liability_item", False)),
+            "active": bool(payload.get("active", True)),
+            "updated_by": getattr(request.user, "username", "") or "system",
+        },
+    )
+    return {
+        "id": item.id,
+        "code": item.code,
+        "name": item.name,
+        "category": item.category,
+        "carrying_amount": f"{item.carrying_amount:.2f}",
+        "tax_base": f"{item.tax_base:.2f}",
+        "is_liability_item": item.is_liability_item,
+        "active": item.active,
+    }
+
+
+def _dt_run_data(run):
+    return {
+        "id": run.id,
+        "ledger_id": run.ledger_id,
+        "period_id": run.period_id,
+        "as_of_date": run.as_of_date.isoformat(),
+        "status": run.status,
+        "tax_rate": f"{run.tax_rate:.4f}",
+        "deductible_temp_diff": f"{run.deductible_temp_diff:.2f}",
+        "taxable_temp_diff": f"{run.taxable_temp_diff:.2f}",
+        "required_dta_base": f"{run.required_dta_base:.2f}",
+        "required_dtl_base": f"{run.required_dtl_base:.2f}",
+        "prior_net_dta_base": f"{run.prior_net_dta_base:.2f}",
+        "net_dta_movement_base": f"{run.net_dta_movement_base:.2f}",
+        "entry_id": run.entry_id,
+        "posted_by": run.posted_by,
+        "posted_at": run.posted_at.isoformat() if run.posted_at else None,
+    }
+
+
+@endpoint("GET", module="accounting")
+def period_deferred_tax_preview(request, pk):
+    from accounting.deferred_tax import preview_period_deferred_tax
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_deferred_tax(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_deferred_tax_run(request, pk):
+    from accounting.deferred_tax import execute_period_deferred_tax_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        run = execute_period_deferred_tax_run(period.ledger_id, period, request.user)
+        return _dt_run_data(run)
+
+    return once(request, "accounting.deferred_tax.run", {"period_id": period.id}, _exec)
