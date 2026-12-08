@@ -1,3 +1,8 @@
+## Latest Certified Release — `v2.33.0` (2026-12-08)
+- **Priority 21 Completed (Full IFRS/IAS Suite):** Completed `IAS 28`, `IFRS 3`, `IFRS 8`, `IAS 19` Actuarial Plans, `IAS 24`, `IAS 10`, `IAS 41`, and `IFRS 18` (`accounting.0043`), **31 automated Period-Close Readiness Gates**, **20 new REST endpoints**, and **14-locale UI** (`2,548` keys) with **99 / 99** accounting unit tests passing.
+
+---
+
 ## Latest Certified Release — `v2.27.0` (2026-12-08)
 - **Priority 15 Completed:** `IAS 2` Inventory Cost Layers (`FIFO`/`AVCO`) & Lower of Cost or NRV (`inventory.0010`), `IAS 37` Provisions, Contingent Liabilities & Automated Sales Warranties (`accounting.0037`), and **16 automated Period-Close Readiness Gates** (`107/107` regression tests, `32/32` contracts).
 

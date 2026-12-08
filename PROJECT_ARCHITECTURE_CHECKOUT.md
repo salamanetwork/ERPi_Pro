@@ -1,8 +1,8 @@
-# ERPi_Pro — Project Architecture Map & Checkout Reference (v2.20.17)
+# ERPi_Pro — Project Architecture Map & Checkout Reference (v2.33.0)
 
 **Default Git Branch:** `master`  
-**Current Verified Tag:** `v2.20.17`  
-**Snapshot Scope:** 765 source files across Core Backbone, Business Modules, and Vue 3 TypeScript Frontend.
+**Current Verified Tag:** `v2.33.0`  
+**Snapshot Scope:** 795+ source files (including 43 accounting migrations & 31 close gates) across Core Backbone, Business Modules, and Vue 3 TypeScript Frontend.
 
 ---
 
@@ -61,7 +61,7 @@ ERPi_Pro/
 
 ---
 
-## 2. Accounting Domain Reference (`v2.20.17` Baseline)
+## 2. Accounting Domain Reference (`v2.33.0` Baseline)
 
 * **Models (`erp-backbone/modules/accounting/models.py`):**
   * `Ledger`, `Account`, `Period`, `PeriodCloseAuditLog` (migration `0028`), `Entry`, `EntryLine`, `Posting`, `FxRate`, `FxRevaluationRun`, `SupplierPrepayment`, `SupplierPrepaymentAllocation`, `SupplierPrepaymentApplication`, `SupplierPrepaymentRefund`.
@@ -72,7 +72,7 @@ ERPi_Pro/
   * `GET /api/accounting/prepayment-provenance` (`?period_id=...&exceptions_only=1&export=csv`)
   * `POST /api/accounting/fx/revalue` & `GET /api/accounting/fx/revaluations`
 * **Frontend (`erp-backbone/frontend/src/AccountingPage.vue`):**
-  * Period-close readiness drawer with inline FX revaluation wizard (`v2.20.16`), one-click period close, automatic roll-forward to next open period, inline `Open next period` CTA, and inline provenance drill-down + CSV export (`v2.20.17`).
+  * Period-close readiness drawer with inline FX revaluation wizard (`v2.20.16`), one-click period close, automatic roll-forward to next open period, inline `Open next period` CTA, and inline provenance drill-down + CSV export (`v2.33.0`).
 
 ---
 
