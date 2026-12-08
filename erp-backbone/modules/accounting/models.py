@@ -1258,3 +1258,132 @@ class ContractRevenueScheduleRun(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["ledger", "period"], name="fin_rev_run_ledger_period_uniq"),
         ]
+
+
+class CashGeneratingUnit(models.Model):
+    """IAS 36 Cash-Generating Unit (CGU) for asset impairment grouping."""
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="cgus")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    discount_rate = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.1000"))
+    has_impairment_indicator = models.BooleanField(default=True)
+    active = models.BooleanField(default=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_cgu_ledger_code_uniq"),
+        ]
+
+
+class ImpairmentTestRun(models.Model):
+    """IAS 36 Period-end Impairment Testing & Reversal Run."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="impairment_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="impairment_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    total_impairment_loss_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_impairment_reversal_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_impairment_run_ledger_period_uniq"),
+        ]
+
+
+class ImpairmentTestLine(models.Model):
+    """IAS 36 Individual Asset or CGU Recoverable Amount vs Carrying Amount line."""
+    run = models.ForeignKey(ImpairmentTestRun, on_delete=models.CASCADE, related_name="lines")
+    cgu = models.ForeignKey(CashGeneratingUnit, on_delete=models.PROTECT, null=True, blank=True, related_name="test_lines")
+    asset = models.ForeignKey("assets.Asset", on_delete=models.PROTECT, null=True, blank=True, related_name="impairment_lines")
+    carrying_amount_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    prior_accumulated_impairment_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    fair_value_less_costs_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    value_in_use_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    recoverable_amount_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    impairment_loss_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    impairment_reversal_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    depreciated_historical_cap_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+
+
+class QualifyingAssetProject(models.Model):
+    """IAS 23 Qualifying Asset / Capital Project eligible for Borrowing Cost Capitalization."""
+    BORROWING_SPECIFIC = "specific"
+    BORROWING_GENERAL = "general"
+    BORROWING_CHOICES = [
+        (BORROWING_SPECIFIC, "Specific Borrowing Facility"),
+        (BORROWING_GENERAL, "General Weighted-Average Pool"),
+    ]
+
+    STATUS_ACTIVE = "active"
+    STATUS_SUSPENDED = "suspended"
+    STATUS_COMPLETED = "completed"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active Construction"),
+        (STATUS_SUSPENDED, "Suspended"),
+        (STATUS_COMPLETED, "Completed / Ready for Use"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="qualifying_assets")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    project = models.ForeignKey("projects.Project", on_delete=models.PROTECT, null=True, blank=True, related_name="qualifying_assets")
+    asset = models.ForeignKey("assets.Asset", on_delete=models.PROTECT, null=True, blank=True, related_name="qualifying_projects")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    borrowing_type = models.CharField(max_length=16, choices=BORROWING_CHOICES, default=BORROWING_SPECIFIC)
+    annual_interest_rate = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.0600"))
+    accumulated_expenditure_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    specific_borrowing_principal_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    temporary_investment_income_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    capitalized_to_date_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    commencement_date = models.DateField()
+    cessation_date = models.DateField(null=True, blank=True)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_qual_asset_ledger_code_uniq"),
+        ]
+
+
+class BorrowingCostCapitalizationRun(models.Model):
+    """IAS 23 Period-end Borrowing Cost Capitalization batch run."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="borrowing_cap_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="borrowing_cap_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    total_capitalized_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    project_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_borrowing_cap_ledger_period_uniq"),
+        ]

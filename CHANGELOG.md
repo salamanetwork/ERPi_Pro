@@ -1,5 +1,12 @@
 # Changelog
 
+## `v2.29.0` — 2026-12-08
+- **Priority 17 — Asset Impairment & Reversal (`IAS 36`), Borrowing Cost Capitalization (`IAS 23`), and Period-Close Gates #19 & #20:**
+  - Added `CashGeneratingUnit`, `ImpairmentTestRun`, and `ImpairmentTestLine` (`accounting` migration `0039`, `modules/accounting/impairment.py`) implementing recoverable amount evaluation (`max(FVLCD, Value in Use)`), impairment loss recognition (`IMPAIRMENT-LOSS` / `ACCUM-IMPAIRMENT`), and historical depreciated ceiling enforcement (`IAS 36.114`) on impairment reversals (`ACCUM-IMPAIRMENT` / `IMPAIRMENT-REVERSAL`).
+  - Added `QualifyingAssetProject` and `BorrowingCostCapitalizationRun` (`accounting` migration `0039`, `modules/accounting/borrowing_costs.py`) supporting `Specific Borrowing` (with `IAS 23.12` temporary investment income offset) and `General Weighted-Average Pool` (`IAS 23.14`) capitalization (`ASSET-UNDER-CONSTRUCTION` / `FINANCE-COST-CAPITALIZED`).
+  - Added **Period-Close Gate #19** (`unassessed_asset_impairment`) and **Period-Close Gate #20** (`unposted_borrowing_capitalization`) in `prepayment_audit.py` (**20 total automated close gates**), plus REST endpoints (`/api/accounting/cgus`, `/api/accounting/periods/<pk>/impairment-run`, `/api/accounting/qualifying-assets`, `/api/accounting/periods/<pk>/borrowing-costs-preview`, `/api/accounting/periods/<pk>/borrowing-costs-run`).
+  - Verified with `test_v229_ias36_ias23.py`, full cross-release regression suite (**18 / 18** targeted suite tests passing), and `32 / 32` module contracts verified.
+
 ## `v2.28.0` — 2026-12-08
 - **Priority 16 — UAE Corporate Tax (`IAS 12` — 9% above 375,000 AED), Revenue from Contracts with Customers (`IFRS 15` — SSP & POC), and Period-Close Gates #17 & #18:**
   - Added `CorporateTaxAdjustment` and `CorporateTaxReturn` (`accounting` migration `0038`, `modules/accounting/corporate_tax.py`) computing UAE Corporate Tax (`0%` up to `375,000 AED`, `9%` above threshold) with permanent/temporary adjustments and automated journal posting (`CORP-TAX-EXPENSE` / `CORP-TAX-PAYABLE`).

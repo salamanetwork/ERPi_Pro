@@ -1054,6 +1054,46 @@ def evaluate_period_close_readiness(apps_registry, period):
         "count": unrecognized_rev_count,
     })
 
+    # Gate 19: IAS 36 Impairment indicator assessment check
+    CashGeneratingUnit = apps_registry.get_model("accounting", "CashGeneratingUnit")
+    ImpairmentTestRun = apps_registry.get_model("accounting", "ImpairmentTestRun")
+    indicated_cgus_count = CashGeneratingUnit.objects.filter(
+        ledger=period.ledger,
+        active=True,
+        has_impairment_indicator=True,
+    ).count()
+    posted_imp_run = ImpairmentTestRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unassessed_impairment_count = indicated_cgus_count if (indicated_cgus_count > 0 and not posted_imp_run) else 0
+    checks.append({
+        "key": "unassessed_asset_impairment",
+        "label": "Unassessed IAS 36 asset/CGU impairment indicators",
+        "status": "WARN" if unassessed_impairment_count else "PASS",
+        "blocking": False,
+        "count": unassessed_impairment_count,
+    })
+
+    # Gate 20: IAS 23 Borrowing cost capitalization check
+    QualifyingAssetProject = apps_registry.get_model("accounting", "QualifyingAssetProject")
+    BorrowingCostCapitalizationRun = apps_registry.get_model("accounting", "BorrowingCostCapitalizationRun")
+    active_qual_assets_count = QualifyingAssetProject.objects.filter(
+        ledger=period.ledger,
+        status="active",
+        commencement_date__lte=period.end,
+    ).count()
+    posted_borrowing_run = BorrowingCostCapitalizationRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unposted_borrowing_count = active_qual_assets_count if (active_qual_assets_count > 0 and not posted_borrowing_run) else 0
+    checks.append({
+        "key": "unposted_borrowing_capitalization",
+        "label": "Unposted IAS 23 borrowing cost capitalization for qualifying assets",
+        "status": "WARN" if unposted_borrowing_count else "PASS",
+        "blocking": False,
+        "count": unposted_borrowing_count,
+    })
+
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
     warnings_count = (
         orphan_warnings
@@ -1070,6 +1110,8 @@ def evaluate_period_close_readiness(apps_registry, period):
         + unreviewed_provisions_count
         + uncalculated_ct_count
         + unrecognized_rev_count
+        + unassessed_impairment_count
+        + unposted_borrowing_count
     )
 
     if blockers_count > 0:
@@ -1138,6 +1180,14 @@ def evaluate_period_close_readiness(apps_registry, period):
             "unrecognized_contract_revenue": {
                 "active_contracts_count": active_contracts_count,
                 "posted_run_exists": posted_rev_run,
+            },
+            "unassessed_asset_impairment": {
+                "indicated_cgus_count": indicated_cgus_count,
+                "posted_run_exists": posted_imp_run,
+            },
+            "unposted_borrowing_capitalization": {
+                "active_qual_assets_count": active_qual_assets_count,
+                "posted_run_exists": posted_borrowing_run,
             },
         },
     }

@@ -2952,3 +2952,171 @@ def period_contract_revenue_run(request, pk):
         }
 
     return once(request, "accounting.ifrs15.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def cash_generating_units(request):
+    from accounting.impairment import upsert_cgu
+    from accounting.models import CashGeneratingUnit
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = CashGeneratingUnit.objects.all()
+        return {
+            "items": [
+                {
+                    "id": c.id,
+                    "ledger_id": c.ledger_id,
+                    "code": c.code,
+                    "name": c.name,
+                    "discount_rate": f"{c.discount_rate:.4f}",
+                    "has_impairment_indicator": c.has_impairment_indicator,
+                    "active": c.active,
+                }
+                for c in qs[:200]
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        c = upsert_cgu(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            user=request.user,
+            site_id=int(data["site_id"]) if data.get("site_id") else None,
+            discount_rate=data.get("discount_rate", "0.1000"),
+            has_impairment_indicator=bool(data.get("has_impairment_indicator", True)),
+            active=bool(data.get("active", True)),
+            notes=str(data.get("notes", "")),
+        )
+        return {
+            "id": c.id,
+            "code": c.code,
+            "name": c.name,
+            "has_impairment_indicator": c.has_impairment_indicator,
+        }
+
+    return once(request, "accounting.ias36.cgu", data, _exec)
+
+
+@endpoint("POST", module="accounting")
+def period_impairment_run(request, pk):
+    from accounting.impairment import execute_period_impairment_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    data = body(request)
+
+    def _exec():
+        r = execute_period_impairment_run(
+            period.ledger_id,
+            period,
+            list(data.get("assessments", [])),
+            request.user,
+        )
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "total_impairment_loss_base": f"{r.total_impairment_loss_base:.2f}",
+            "total_impairment_reversal_base": f"{r.total_impairment_reversal_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.ias36.run", {"period_id": period.id, **data}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def qualifying_assets(request):
+    from datetime import date
+    from accounting.borrowing_costs import create_qualifying_asset_project
+    from accounting.models import QualifyingAssetProject
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = QualifyingAssetProject.objects.all()
+        return {
+            "items": [
+                {
+                    "id": q.id,
+                    "ledger_id": q.ledger_id,
+                    "code": q.code,
+                    "name": q.name,
+                    "borrowing_type": q.borrowing_type,
+                    "annual_interest_rate": f"{q.annual_interest_rate:.4f}",
+                    "accumulated_expenditure_base": f"{q.accumulated_expenditure_base:.2f}",
+                    "capitalized_to_date_base": f"{q.capitalized_to_date_base:.2f}",
+                    "status": q.status,
+                }
+                for q in qs[:200]
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        q = create_qualifying_asset_project(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            commencement_date=date.fromisoformat(str(data["commencement_date"])),
+            user=request.user,
+            site_id=int(data["site_id"]) if data.get("site_id") else None,
+            project_id=int(data["project_id"]) if data.get("project_id") else None,
+            asset_id=int(data["asset_id"]) if data.get("asset_id") else None,
+            borrowing_type=str(data.get("borrowing_type", QualifyingAssetProject.BORROWING_SPECIFIC)),
+            annual_interest_rate=data.get("annual_interest_rate", "0.0600"),
+            accumulated_expenditure_base=data.get("accumulated_expenditure_base", "0.00"),
+            specific_borrowing_principal_base=data.get("specific_borrowing_principal_base", "0.00"),
+            temporary_investment_income_base=data.get("temporary_investment_income_base", "0.00"),
+            cessation_date=date.fromisoformat(str(data["cessation_date"])) if data.get("cessation_date") else None,
+            status=str(data.get("status", QualifyingAssetProject.STATUS_ACTIVE)),
+            notes=str(data.get("notes", "")),
+        )
+        return {
+            "id": q.id,
+            "code": q.code,
+            "name": q.name,
+            "status": q.status,
+        }
+
+    return once(request, "accounting.ias23.qualifying_asset", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_borrowing_costs_preview(request, pk):
+    from accounting.borrowing_costs import preview_period_borrowing_costs
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_borrowing_costs(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_borrowing_costs_run(request, pk):
+    from accounting.borrowing_costs import execute_period_borrowing_costs_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        r = execute_period_borrowing_costs_run(period.ledger_id, period, request.user)
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "total_capitalized_base": f"{r.total_capitalized_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.ias23.run", {"period_id": period.id}, _exec)
