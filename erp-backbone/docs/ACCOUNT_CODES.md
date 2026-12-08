@@ -34,3 +34,20 @@
 | `CONTRACT-ASSET` | `asset` | IFRS 15.107 | Unbilled revenue recognized in excess of customer billings |
 | `CONTRACT-LIABILITY` | `liability` | IFRS 15.106 | Customer billings/advances in excess of revenue recognized |
 | `CONTRACT-REVENUE` | `revenue` | IFRS 15.31 / IFRS 15.35 | Over-time (POC) and point-in-time contract revenue |
+
+## Associates, Business Combinations, Actuarial & Biological Asset Accounts (`v2.33.0` / `v2.33.1`)
+
+| Canonical Code | Kind | IFRS / IAS Reference | Role |
+| :--- | :--- | :--- | :--- |
+| `INV-ASSOC` | `asset` | IAS 28.10 | Carrying amount of equity-method investments in associates & joint ventures |
+| `ASSOC-DIV-RECV` | `asset` | IAS 28.10 / IFRS 9 | Dividends declared by associate and receivable prior to cash settlement (`v2.33.1`) |
+| `ASSOC-PROFIT-SHARE` | `revenue` | IAS 28.10 | Investor's share of associate profit (`entry` separate from `distribution_entry`) |
+| `ASSOC-LOSS-SHARE` | `expense` | IAS 28.10 / IAS 28.38 | Investor's share of associate loss (capped at zero carrying amount; excess tracked in `unrecognized_losses_base`) |
+| `GOODWILL` | `asset` | IFRS 3.32 | Goodwill recognized on business combination acquisition |
+| `BARGAIN-GAIN` | `revenue` | IFRS 3.34 | Gain from bargain purchase when identifiable net assets exceed consideration + NCI |
+| `DBO-LIABILITY` | `liability` | IAS 19.63 | Defined-benefit obligation net liability |
+| `ACTUARIAL-EXPENSE` | `expense` | IAS 19.120 | Current service cost and net interest cost on defined-benefit plans |
+| `OCI-ACTUARIAL` | `equity` | IAS 19.120(c) | Remeasurements of net defined-benefit liability recognized in OCI |
+| `BIOLOGICAL-ASSET` | `asset` | IAS 41.12 | Living animals and plants measured at fair value less costs to sell (`FVLCD`) |
+| `BIO-FV-GAIN` | `revenue` | IAS 41.26 | Gain arising on initial recognition or change in FVLCD of biological assets |
+| `BIO-FV-LOSS` | `expense` | IAS 41.26 | Loss arising on initial recognition or change in FVLCD of biological assets |

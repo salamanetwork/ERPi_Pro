@@ -2,8 +2,9 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
 from django.utils import timezone
 from backbone.access import audit
+from backbone.http import Problem
 from .models import Account, BusinessCombination, Entry, Line, Period
-from .services import ledger_lock
+from .services import ledger_lock, require_postable
 
 ZERO = Decimal("0.00")
 Q2 = Decimal("0.01")
@@ -55,19 +56,32 @@ def create_business_combination(
 
 
 @transaction.atomic
-def post_business_combination(combination_id: int, period: Period, user):
+def post_business_combination(combination_id: int, period: Period, user, reason: str | None = None):
     ledger = ledger_lock()
     obj = BusinessCombination.objects.get(pk=combination_id, ledger=ledger)
     if obj.status == BusinessCombination.STATUS_POSTED:
+        if obj.entry_id is None and _q2(obj.identifiable_net_assets_fv_base + obj.goodwill_base) != ZERO:
+            raise Problem("finance_orphan_posted_record", 409)
         return obj
 
-    asset_acc = Account.objects.filter(ledger=ledger, detail=True, kind="asset").order_by("code").first()
-    equity_acc = (
-        Account.objects.filter(ledger=ledger, detail=True, kind__in=("equity", "liability", "income")).order_by("code").first()
-    )
-    entry = None
     total_debits = _q2(obj.identifiable_net_assets_fv_base + obj.goodwill_base)
-    if total_debits > ZERO and asset_acc and equity_acc and asset_acc.id != equity_acc.id:
+    guard = require_postable(total_debits, allow_zero=True, reason_if_zero=reason or obj.notes)
+
+    entry = None
+    audit_reason = ""
+    if guard["action"] == "requires_entry":
+        asset_acc = Account.objects.filter(ledger=ledger, detail=True, kind="asset").order_by("code").first()
+        if not asset_acc:
+            raise Problem("finance_missing_required_account", 409)
+        counter_acc = (
+            Account.objects.filter(ledger=ledger, detail=True, kind__in=("equity", "liability", "revenue", "income"))
+            .exclude(id=asset_acc.id)
+            .order_by("code")
+            .first()
+        )
+        if not counter_acc:
+            raise Problem("finance_missing_required_account", 409)
+
         entry = Entry.objects.create(
             ledger=ledger,
             period=period,
@@ -79,12 +93,15 @@ def post_business_combination(combination_id: int, period: Period, user):
             posted_at=timezone.now(),
         )
         Line.objects.create(entry=entry, account=asset_acc, amount=total_debits)
-        Line.objects.create(entry=entry, account=equity_acc, amount=-total_debits)
+        Line.objects.create(entry=entry, account=counter_acc, amount=-total_debits)
+    else:
+        audit_reason = guard["reason"]
 
     obj.status = BusinessCombination.STATUS_POSTED
     obj.entry = entry
+    obj.audit_reason = audit_reason
     obj.posted_by = getattr(user, "username", "") or "system"
     obj.posted_at = timezone.now()
-    obj.save(update_fields=["status", "entry", "posted_by", "posted_at"])
+    obj.save(update_fields=["status", "entry", "audit_reason", "posted_by", "posted_at"])
     audit(user, "accounting.ifrs3.combination.post", f"BusinessCombination:{obj.id}")
     return obj

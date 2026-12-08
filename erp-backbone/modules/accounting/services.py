@@ -24,6 +24,20 @@ def receipt_reference(move):
 from .models import Account, Accrual, Currency, Entry, ExchangeRate, Ledger, Line, Period, Posting, Reference, Rule
 
 
+
+
+def require_postable(entry_impact, *, allow_zero=False, reason_if_zero=None):
+    """Enforce GL integrity before flipping any financial document/run to POSTED."""
+    impact = Decimal(entry_impact).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if impact == Decimal("0.00"):
+        if not allow_zero:
+            raise Problem("finance_zero_impact_not_allowed", 409)
+        cleaned_reason = (reason_if_zero or "").strip()
+        if not cleaned_reason:
+            raise Problem("finance_zero_impact_requires_reason", 409)
+        return {"action": "skip_with_reason", "reason": cleaned_reason}
+    return {"action": "requires_entry", "impact": impact}
+
 def ledger_lock():
     ledger, _ = Ledger.objects.select_for_update().get_or_create(pk=1)
     return ledger

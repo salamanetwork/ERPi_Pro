@@ -2,7 +2,7 @@
 
 **نظام تخطيط موارد المؤسسات المتكامل ومحرك المحاسبة المالية وفق المعايير الدولية (IFRS / IAS)**
 
-[![Release](https://img.shields.io/github/v/release/salamanetwork/ERPi_Pro?style=for-the-badge&color=0ea5e9&label=Release)](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.33.0)
+[![Release](https://img.shields.io/github/v/release/salamanetwork/ERPi_Pro?style=for-the-badge&color=0ea5e9&label=Release)](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.33.1)
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Django](https://img.shields.io/badge/Django_&_DRF-Enterprise_Core-092E20?style=for-the-badge&logo=django&logoColor=white)](https://www.djangoproject.com/)
 [![Vue 3](https://img.shields.io/badge/Vue_3_+_TypeScript-Vite-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white)](https://vuejs.org/)
@@ -191,12 +191,12 @@ Production-ready orchestration templates are located under `erp-backbone/deploy/
 
 ## 📚 Documentation & Release History
 
-- **Current Release (`v2.24.0`):** [`docs/releases/RELEASE_NOTES_V2_24_0.md`](docs/releases/RELEASE_NOTES_V2_24_0.md)
-- **Latest Technical Checkpoint:** [`docs/checkpoints/CHECKPOINT_V2_24_0.md`](docs/checkpoints/CHECKPOINT_V2_24_0.md)
-- **Arabic Acceptance Report:** [`docs/acceptance/ACCEPTANCE_V2_24_0_AR.md`](docs/acceptance/ACCEPTANCE_V2_24_0_AR.md)
+- **Current Release (`v2.33.1`):** [`docs/releases/RELEASE_NOTES_V2_33_1.md`](docs/releases/RELEASE_NOTES_V2_33_1.md)
+- **Previous Major Release (`v2.33.0`):** [`docs/releases/RELEASE_NOTES_V2_33_0.md`](docs/releases/RELEASE_NOTES_V2_33_0.md)
+- **Latest Technical Checkpoint:** [`docs/checkpoints/CHECKPOINT_V2_33_1.md`](docs/checkpoints/CHECKPOINT_V2_33_1.md)
+- **Arabic Acceptance Report:** [`docs/acceptance/ACCEPTANCE_V2_33_1_AR.md`](docs/acceptance/ACCEPTANCE_V2_33_1_AR.md)
 - **Master Feature Roadmap:** [`docs/guides/erpi_pro_master_handoff_roadmap.md`](docs/guides/erpi_pro_master_handoff_roadmap.md)
 - **Full Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
-
 ---
 
 Engineered & Maintained by **Ahmed Salama** ([@salamanetwork](https://github.com/salamanetwork))

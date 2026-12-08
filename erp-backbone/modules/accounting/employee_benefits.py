@@ -4,8 +4,9 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 from backbone.access import audit
+from backbone.http import Problem
 from .models import Account, ActuarialBenefitPlan, EmployeeBenefitValuationRun, Entry, Line, Period
-from .services import ledger_lock
+from .services import ledger_lock, require_postable
 
 ZERO = Decimal("0.00")
 Q2 = Decimal("0.01")
@@ -103,7 +104,7 @@ def preview_period_employee_benefits(ledger, period: Period):
 
 
 @transaction.atomic
-def execute_period_employee_benefits_run(ledger_id: int, period: Period, user):
+def execute_period_employee_benefits_run(ledger_id: int, period: Period, user, reason: str | None = None):
     ledger = ledger_lock()
     existing = EmployeeBenefitValuationRun.objects.filter(
         ledger=ledger, period=period, status=EmployeeBenefitValuationRun.STATUS_POSTED
@@ -113,23 +114,32 @@ def execute_period_employee_benefits_run(ledger_id: int, period: Period, user):
 
     preview = preview_period_employee_benefits(ledger, period)
     total_cost = Decimal(preview["total_service_and_interest_cost_base"])
+    guard = require_postable(total_cost, allow_zero=True, reason_if_zero=reason)
+
     entry = None
-    if total_cost > ZERO:
+    audit_reason = ""
+    if guard["action"] == "requires_entry":
         exp_acc = Account.objects.filter(ledger=ledger, detail=True, kind="expense").order_by("code").first()
+        if not exp_acc:
+            raise Problem("finance_missing_required_account", 409)
         liab_acc = Account.objects.filter(ledger=ledger, detail=True, kind="liability").order_by("code").first()
-        if exp_acc and liab_acc and exp_acc.id != liab_acc.id:
-            entry = Entry.objects.create(
-                ledger=ledger,
-                period=period,
-                date=period.end,
-                description=f"IAS 19 Defined Benefit Service & Interest Cost ({period.start}..{period.end})",
-                kind="adjustment",
-                created_by=getattr(user, "username", "") or "system",
-                posted_by=getattr(user, "username", "") or "system",
-                posted_at=timezone.now(),
-            )
-            Line.objects.create(entry=entry, account=exp_acc, amount=total_cost)
-            Line.objects.create(entry=entry, account=liab_acc, amount=-total_cost)
+        if not liab_acc or exp_acc.id == liab_acc.id:
+            raise Problem("finance_missing_required_account", 409)
+
+        entry = Entry.objects.create(
+            ledger=ledger,
+            period=period,
+            date=period.end,
+            description=f"IAS 19 Defined Benefit Service & Interest Cost ({period.start}..{period.end})",
+            kind="adjustment",
+            created_by=getattr(user, "username", "") or "system",
+            posted_by=getattr(user, "username", "") or "system",
+            posted_at=timezone.now(),
+        )
+        Line.objects.create(entry=entry, account=exp_acc, amount=total_cost)
+        Line.objects.create(entry=entry, account=liab_acc, amount=-total_cost)
+    else:
+        audit_reason = guard["reason"]
 
     run, _ = EmployeeBenefitValuationRun.objects.update_or_create(
         ledger=ledger,
@@ -143,6 +153,7 @@ def execute_period_employee_benefits_run(ledger_id: int, period: Period, user):
             "net_defined_benefit_liability_base": Decimal(preview["net_defined_benefit_liability_base"]),
             "plan_breakdown": preview["plans"],
             "entry": entry,
+            "audit_reason": audit_reason,
             "posted_by": getattr(user, "username", "") or "system",
             "posted_at": timezone.now(),
         },

@@ -3727,6 +3727,7 @@ def period_associates_run(request, pk):
             request.user,
             profit_shares=data.get("profit_shares") or {},
             dividends=data.get("dividends") or {},
+            reason=data.get("reason"),
         )
         return {
             "id": r.id,
@@ -3735,6 +3736,7 @@ def period_associates_run(request, pk):
             "total_share_of_profit_base": f"{r.total_share_of_profit_base:.2f}",
             "total_dividends_received_base": f"{r.total_dividends_received_base:.2f}",
             "entry_id": r.entry_id,
+            "distribution_entry_id": r.distribution_entry_id,
         }
 
     return once(request, "accounting.ias28.run", {"period_id": period.id, **data}, _exec)
@@ -3817,7 +3819,7 @@ def business_combination_post(request, pk):
         raise Problem("no_period", 400)
 
     def _exec():
-        r = post_business_combination(bc.id, period, request.user)
+        r = post_business_combination(bc.id, period, request.user, reason=data.get("reason"))
         return {"id": r.id, "status": r.status, "goodwill_base": f"{r.goodwill_base:.2f}", "entry_id": r.entry_id}
 
     return once(request, "accounting.ifrs3.post", {"id": bc.id, "period_id": period.id}, _exec)
@@ -3952,8 +3954,10 @@ def period_employee_benefits_run(request, pk):
     if period is None:
         raise Problem("not_found", 404)
 
+    data = body(request) if request.body else {}
+
     def _exec():
-        r = execute_period_employee_benefits_run(period.ledger_id, period, request.user)
+        r = execute_period_employee_benefits_run(period.ledger_id, period, request.user, reason=data.get("reason"))
         return {
             "id": r.id,
             "period_id": r.period_id,
@@ -4214,8 +4218,10 @@ def period_biological_assets_run(request, pk):
     if period is None:
         raise Problem("not_found", 404)
 
+    data = body(request) if request.body else {}
+
     def _exec():
-        r = execute_period_biological_assets_run(period.ledger_id, period, request.user)
+        r = execute_period_biological_assets_run(period.ledger_id, period, request.user, reason=data.get("reason"))
         return {
             "id": r.id,
             "period_id": r.period_id,

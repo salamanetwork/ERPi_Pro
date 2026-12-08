@@ -1793,6 +1793,7 @@ class AssociateInvestment(models.Model):
     carrying_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
     cumulative_share_profit_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
     cumulative_dividends_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    unrecognized_losses_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1821,6 +1822,8 @@ class AssociateEquityMethodRun(models.Model):
     total_dividends_received_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
     associate_breakdown = models.JSONField(default=list)
     entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    distribution_entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    audit_reason = models.CharField(max_length=240, blank=True)
     posted_by = models.CharField(max_length=150, blank=True)
     posted_at = models.DateTimeField(null=True, blank=True)
 
@@ -1852,6 +1855,7 @@ class BusinessCombination(models.Model):
     bargain_purchase_gain_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
     entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    audit_reason = models.CharField(max_length=240, blank=True)
     notes = models.TextField(blank=True)
     posted_by = models.CharField(max_length=150, blank=True)
     posted_at = models.DateTimeField(null=True, blank=True)
@@ -1939,6 +1943,7 @@ class EmployeeBenefitValuationRun(models.Model):
     net_defined_benefit_liability_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
     plan_breakdown = models.JSONField(default=list)
     entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    audit_reason = models.CharField(max_length=240, blank=True)
     posted_by = models.CharField(max_length=150, blank=True)
     posted_at = models.DateTimeField(null=True, blank=True)
 
@@ -2096,6 +2101,7 @@ class BiologicalAssetValuationRun(models.Model):
     total_fv_gain_loss_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
     asset_breakdown = models.JSONField(default=list)
     entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    audit_reason = models.CharField(max_length=240, blank=True)
     posted_by = models.CharField(max_length=150, blank=True)
     posted_at = models.DateTimeField(null=True, blank=True)
 

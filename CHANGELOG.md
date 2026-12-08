@@ -1,5 +1,12 @@
 # Changelog
 
+## `v2.33.1` — 2026-12-08
+- **Hotfix & Audit Hardening — IFRS 18 Revenue Completeness, Mandatory GL Posting Guard (`require_postable`), IAS 28 Equity Method Entry Separation & Loss Cap (`IAS 28.38`), and `audit_orphan_entries`:**
+  - **IFRS 18 Income Statement Revenue Completeness (`ifrs18_presentation.py`):** Unified account kind filtering to include both `kind="revenue"` (used by `sales` invoicing and `IFRS 15`) and legacy `kind="income"` alongside `kind="expense"`, preventing operational sales revenue from being omitted from Operating Profit and Net Profit.
+  - **Eliminated Silent `POSTED` State Without GL Entries (`services.py`, `business_combinations.py`, `employee_benefits.py`, `agriculture.py`, `accounting.0044`):** Enforced `require_postable()` across `IFRS 3`, `IAS 19`, and `IAS 41` engines (`HTTP 409` on missing/non-postable accounts), required explicit `audit_reason` for zero-impact `POSTED` runs, and preserved `BiologicalAsset.carrying_amount` on failed postings.
+  - **IAS 28 Equity Method Separation, Loss Floor (`IAS 28.38`), & Dividend Lifecycle (`equity_associates.py`, `views.py`, `accounting.0044`):** Split profit/loss share (`entry`) from distributions (`distribution_entry`) even when equal (`+40k / -40k`), clamped `carrying_amount` at zero with `unrecognized_losses_base` carryforward/recovery, and separated `declared` dividends (`ASSOC-DIV-RECV`) from cash receipt (`POST /api/accounting/associate-investments/<pk>/receive-dividend`).
+  - **Post-Hoc Audit Command & Verification (`audit_orphan_entries.py`, `test_v2331_gl_integration.py`):** Added `python3 manage.py audit_orphan_entries` and 10 acceptance/static-guard tests; verified **123 / 123** tests passing across `accounting` and `sales`, `0` orphan entries, and `makemigrations --check --dry-run` clean.
+
 ## `v2.33.0` — 2026-12-08
 - **Priority 21 — Complete Remaining IFRS/IAS Suite (`IAS 28`, `IFRS 3`, `IFRS 8`, `IAS 19`, `IAS 24`, `IAS 10`, `IAS 41`, `IFRS 18`) and Period-Close Gates #27–#31:**
   - **Investments in Associates & Joint Ventures (`IAS 28`):** Added `AssociateInvestment` and `AssociateEquityMethodRun` (`accounting.0043`, `modules/accounting/equity_associates.py`) for equity-method share of profit/loss and dividend carrying-amount roll-forwards, wired to **Period-Close Gate #27** (`unprocessed_associate_investments`).

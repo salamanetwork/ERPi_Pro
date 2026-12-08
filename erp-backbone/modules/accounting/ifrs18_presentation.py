@@ -1,12 +1,14 @@
 from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
-from django.db.models import Sum
 from backbone.access import audit
-from .models import Line, ManagementPerformanceMeasure, Period
+from backbone.http import Problem
+from .models import Account, Line, ManagementPerformanceMeasure, Period
 from .services import ledger_lock
 
 ZERO = Decimal("0.00")
 Q2 = Decimal("0.01")
+REVENUE_KINDS = ("revenue", "income")
+INCOME_STATEMENT_KINDS = ("revenue", "income", "expense")
 
 
 def _q2(val):
@@ -47,21 +49,31 @@ def upsert_ifrs18_mpm(
 
 def generate_ifrs18_income_statement(ledger, period: Period):
     """IFRS 18 Mandatory Subtotals: Operating, Investing, Financing & Tax Categories + MPM Reconciliation."""
-    lines = Line.objects.select_related("account").filter(
+    all_posted_lines = Line.objects.select_related("account").filter(
         entry__ledger=ledger,
         entry__period=period,
         entry__posted_at__isnull=False,
-        account__kind__in=("income", "expense"),
     )
+    if all_posted_lines.exists() and not Account.objects.filter(ledger=ledger, kind__in=REVENUE_KINDS).exists():
+        raise Problem("ifrs18_no_revenue_accounts_found", 409)
 
+    lines = all_posted_lines.filter(account__kind__in=INCOME_STATEMENT_KINDS)
+
+    total_revenue = ZERO
+    total_expense = ZERO
     operating = ZERO
     investing = ZERO
     financing = ZERO
     income_tax = ZERO
 
     for ln in lines:
-        # Sign convention: credit (income) < 0, debit (expense) > 0 -> profit impact = -base_amount
+        # Sign convention: credit (revenue/income) < 0, debit (expense) > 0 -> profit impact = -amount
         profit_impact = -ln.amount
+        if ln.account.kind in REVENUE_KINDS:
+            total_revenue = _q2(total_revenue + profit_impact)
+        elif ln.account.kind == "expense":
+            total_expense = _q2(total_expense + ln.amount)
+
         code = (ln.account.code or "").strip()
         name_lower = (ln.account.name or "").lower()
         if "tax" in name_lower or code.startswith("89") or code.startswith("9"):
@@ -101,6 +113,8 @@ def generate_ifrs18_income_statement(ledger, period: Period):
 
     return {
         "period_id": period.id,
+        "total_revenue_base": f"{total_revenue:.2f}",
+        "total_expense_base": f"{total_expense:.2f}",
         "operating_profit_base": f"{operating:.2f}",
         "investing_category_base": f"{investing:.2f}",
         "profit_before_financing_and_tax_base": f"{profit_before_financing_and_tax:.2f}",

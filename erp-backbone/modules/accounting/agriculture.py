@@ -2,8 +2,9 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
 from django.utils import timezone
 from backbone.access import audit
+from backbone.http import Problem
 from .models import Account, BiologicalAsset, BiologicalAssetValuationRun, Entry, Line, Period
-from .services import ledger_lock
+from .services import ledger_lock, require_postable
 
 ZERO = Decimal("0.00")
 Q2 = Decimal("0.01")
@@ -80,7 +81,7 @@ def preview_period_biological_assets(ledger, period: Period):
 
 
 @transaction.atomic
-def execute_period_biological_assets_run(ledger_id: int, period: Period, user):
+def execute_period_biological_assets_run(ledger_id: int, period: Period, user, reason: str | None = None):
     ledger = ledger_lock()
     existing = BiologicalAssetValuationRun.objects.filter(
         ledger=ledger, period=period, status=BiologicalAssetValuationRun.STATUS_POSTED
@@ -90,23 +91,37 @@ def execute_period_biological_assets_run(ledger_id: int, period: Period, user):
 
     preview = preview_period_biological_assets(ledger, period)
     total_delta = Decimal(preview["total_fv_gain_loss_base"])
+    guard = require_postable(total_delta, allow_zero=True, reason_if_zero=reason)
+
     entry = None
-    if total_delta != ZERO:
+    audit_reason = ""
+    if guard["action"] == "requires_entry":
         asset_acc = Account.objects.filter(ledger=ledger, detail=True, kind="asset").order_by("code").first()
-        inc_acc = Account.objects.filter(ledger=ledger, detail=True, kind="income").order_by("code").first()
-        if asset_acc and inc_acc and asset_acc.id != inc_acc.id:
-            entry = Entry.objects.create(
-                ledger=ledger,
-                period=period,
-                date=period.end,
-                description=f"IAS 41 Biological Assets Fair Value Re-measurement ({period.start}..{period.end})",
-                kind="adjustment",
-                created_by=getattr(user, "username", "") or "system",
-                posted_by=getattr(user, "username", "") or "system",
-                posted_at=timezone.now(),
-            )
-            Line.objects.create(entry=entry, account=asset_acc, amount=total_delta)
-            Line.objects.create(entry=entry, account=inc_acc, amount=-total_delta)
+        if not asset_acc:
+            raise Problem("finance_missing_required_account", 409)
+        inc_acc = (
+            Account.objects.filter(ledger=ledger, detail=True, kind__in=("revenue", "income"))
+            .exclude(id=asset_acc.id)
+            .order_by("code")
+            .first()
+        )
+        if not inc_acc:
+            raise Problem("finance_missing_required_account", 409)
+
+        entry = Entry.objects.create(
+            ledger=ledger,
+            period=period,
+            date=period.end,
+            description=f"IAS 41 Biological Assets Fair Value Re-measurement ({period.start}..{period.end})",
+            kind="adjustment",
+            created_by=getattr(user, "username", "") or "system",
+            posted_by=getattr(user, "username", "") or "system",
+            posted_at=timezone.now(),
+        )
+        Line.objects.create(entry=entry, account=asset_acc, amount=total_delta)
+        Line.objects.create(entry=entry, account=inc_acc, amount=-total_delta)
+    else:
+        audit_reason = guard["reason"]
 
     for row in preview["assets"]:
         a = BiologicalAsset.objects.get(pk=row["id"])
@@ -122,6 +137,7 @@ def execute_period_biological_assets_run(ledger_id: int, period: Period, user):
             "total_fv_gain_loss_base": total_delta,
             "asset_breakdown": preview["assets"],
             "entry": entry,
+            "audit_reason": audit_reason,
             "posted_by": getattr(user, "username", "") or "system",
             "posted_at": timezone.now(),
         },
