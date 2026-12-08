@@ -1,5 +1,24 @@
 # Changelog
 
+## `v2.32.0` — 2026-12-08
+- **Priority 20 — Share-based Payment (`IFRS 2`), Basic & Diluted Earnings Per Share (`IAS 33`), and Period-Close Gates #25 & #26:**
+  - Added `ShareBasedPaymentPlan` and `ShareBasedPaymentRun` (`accounting` migration `0042`, `modules/accounting/share_based_payment.py`) supporting `equity_settled` (`SBP-COMP-EXPENSE` / `SBP-EQUITY-RESERVE`) and `cash_settled` SARs (`SBP-COMP-EXPENSE` / `SBP-CASH-LIABILITY`) vesting amortization with forfeiture rate adjustments.
+  - Added `EquityShareCapital` and `EarningsPerShareRun` (`accounting` migration `0042`, `modules/accounting/earnings_per_share.py`) computing weighted-average ordinary shares, preference dividend deductions, `basic_eps`, and `diluted_eps` with `IAS 33.41` anti-dilutive filtering.
+  - Added **Period-Close Gate #25** (`unvested_share_based_payments`) and **Period-Close Gate #26** (`uncomputed_earnings_per_share`) in `prepayment_audit.py` (**26 total automated close gates**), plus idempotent MFA-protected REST APIs (`/api/accounting/share-based-payments`, `/api/accounting/periods/<pk>/sbp-preview`, `/api/accounting/periods/<pk>/sbp-run`, `/api/accounting/share-capital`, `/api/accounting/periods/<pk>/eps-preview`, `/api/accounting/periods/<pk>/eps-run`).
+  - Verified with `test_v232_ifrs2_ias33.py`, full cross-release regression suite (**27 / 27** tests passing), and `32 / 32` module contracts verified.
+
+## `v2.31.0` — 2026-12-08
+- **Priority 19 — Non-current Assets Held for Sale (`IFRS 5`), Hedge Accounting (`IFRS 9`), and Period-Close Gates #23 & #24:**
+  - Added `HeldForSaleAsset` and `HeldForSaleValuationRun` (`accounting` migration `0041`, `modules/accounting/held_for_sale.py`) enforcing lower of carrying amount or fair value less costs to sell (`HFS-ASSET`, `HFS-WRITEDOWN-LOSS`, `HFS-REVERSAL-GAIN`) and discontinued operation tagging.
+  - Added `HedgingInstrument` and `HedgeEffectivenessRun` (`accounting` migration `0041`, `modules/accounting/hedge_accounting.py`) evaluating `80%–125%` effectiveness ratios and splitting cash flow hedge effective gains/losses (`OCI-CASH-FLOW-HEDGE`) from fair value hedge / ineffective P&L impacts (`HEDGE-FV-GAIN` / `HEDGE-FV-LOSS`).
+  - Added **Period-Close Gate #23** (`unassessed_held_for_sale_assets`) and **Period-Close Gate #24** (`unassessed_hedge_instruments`) in `prepayment_audit.py` (**24 total automated close gates**).
+
+## `v2.30.0` — 2026-12-08
+- **Priority 18 — Government Grants (`IAS 20`), Investment Property (`IAS 40`), and Period-Close Gates #21 & #22:**
+  - Added `GovernmentGrant` and `GovernmentGrantAmortizationRun` (`accounting` migration `0040`, `modules/accounting/grants.py`) supporting deferred-income asset grants (`DEFERRED-GRANT-INCOME` / `GRANT-OTHER-INCOME`) and immediate income-related grant recognition.
+  - Added `InvestmentProperty` and `InvestmentPropertyValuationRun` (`accounting` migration `0040`, `modules/accounting/investment_property.py`) supporting Fair Value Model (`INV-PROPERTY` / `INV-PROP-FV-GAIN` / `INV-PROP-FV-LOSS`) and Cost Model (`INV-PROP-DEPR` / `INV-PROP-ACCUM-DEPR`).
+  - Added **Period-Close Gate #21** (`unamortized_government_grants`) and **Period-Close Gate #22** (`unvalued_investment_properties`) in `prepayment_audit.py` (**22 total automated close gates**).
+
 ## `v2.29.0` — 2026-12-08
 - **Priority 17 — Asset Impairment & Reversal (`IAS 36`), Borrowing Cost Capitalization (`IAS 23`), and Period-Close Gates #19 & #20:**
   - Added `CashGeneratingUnit`, `ImpairmentTestRun`, and `ImpairmentTestLine` (`accounting` migration `0039`, `modules/accounting/impairment.py`) implementing recoverable amount evaluation (`max(FVLCD, Value in Use)`), impairment loss recognition (`IMPAIRMENT-LOSS` / `ACCUM-IMPAIRMENT`), and historical depreciated ceiling enforcement (`IAS 36.114`) on impairment reversals (`ACCUM-IMPAIRMENT` / `IMPAIRMENT-REVERSAL`).
