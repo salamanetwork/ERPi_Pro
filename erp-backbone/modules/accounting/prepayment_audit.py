@@ -1012,6 +1012,48 @@ def evaluate_period_close_readiness(apps_registry, period):
         "count": unreviewed_provisions_count,
     })
 
+    # Gate 17: UAE Corporate Tax (IAS 12) period calculation & posting check
+    CorporateTaxReturn = apps_registry.get_model("accounting", "CorporateTaxReturn")
+    LineModel = apps_registry.get_model("accounting", "Line")
+    period_gl_activity_count = LineModel.objects.filter(
+        entry__ledger=period.ledger,
+        entry__posted_at__isnull=False,
+        entry__date__gte=period.start,
+        entry__date__lte=period.end,
+        account__kind__in=["income", "expense"],
+    ).exclude(account__code__in=["CORP-TAX-EXPENSE", "DEFERRED-TAX-EXPENSE"]).count()
+    posted_ct_return = CorporateTaxReturn.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    uncalculated_ct_count = 1 if (period_gl_activity_count > 0 and not posted_ct_return) else 0
+    checks.append({
+        "key": "uncalculated_corporate_tax",
+        "label": "Uncalculated UAE Corporate Tax provision for period",
+        "status": "WARN" if uncalculated_ct_count else "PASS",
+        "blocking": False,
+        "count": uncalculated_ct_count,
+    })
+
+    # Gate 18: IFRS 15 Contract Revenue POC recognition check
+    RevenueContract = apps_registry.get_model("accounting", "RevenueContract")
+    ContractRevenueScheduleRun = apps_registry.get_model("accounting", "ContractRevenueScheduleRun")
+    active_contracts_count = RevenueContract.objects.filter(
+        ledger=period.ledger,
+        status="active",
+        contract_date__lte=period.end,
+    ).count()
+    posted_rev_run = ContractRevenueScheduleRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unrecognized_rev_count = active_contracts_count if (active_contracts_count > 0 and not posted_rev_run) else 0
+    checks.append({
+        "key": "unrecognized_contract_revenue",
+        "label": "Unposted IFRS 15 contract POC revenue recognition",
+        "status": "WARN" if unrecognized_rev_count else "PASS",
+        "blocking": False,
+        "count": unrecognized_rev_count,
+    })
+
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
     warnings_count = (
         orphan_warnings
@@ -1022,6 +1064,12 @@ def evaluate_period_close_readiness(apps_registry, period):
         + unfiled_vat_count
         + unposted_eosb_count
         + unposted_ecl_count
+        + unposted_lease_count
+        + unposted_dt_count
+        + unreconciled_nrv_count
+        + unreviewed_provisions_count
+        + uncalculated_ct_count
+        + unrecognized_rev_count
     )
 
     if blockers_count > 0:
@@ -1082,6 +1130,14 @@ def evaluate_period_close_readiness(apps_registry, period):
             "unreviewed_period_provisions": {
                 "unreviewed_cases_count": unreviewed_cases_count,
                 "expired_warranties_count": expired_warranties_count,
+            },
+            "uncalculated_corporate_tax": {
+                "period_gl_activity_count": period_gl_activity_count,
+                "posted_return_exists": posted_ct_return,
+            },
+            "unrecognized_contract_revenue": {
+                "active_contracts_count": active_contracts_count,
+                "posted_run_exists": posted_rev_run,
             },
         },
     }

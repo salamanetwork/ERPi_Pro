@@ -24,3 +24,13 @@
 
 ## Amortization Schedules (`v2.23.0` — IAS 38 / IFRS 15)
 - Uses configured `prepaid_account` (`asset`) and `expense_account` (`expense`) for `prepaid_expense` schedules, and `deferred_account` (`liability`) and `revenue_account` (`revenue`) for `deferred_revenue` schedules (`Entry.kind = "amortization"`).
+
+## UAE Corporate Tax & IFRS 15 Contract Accounts (`v2.28.0` — IAS 12 / IFRS 15)
+
+| Canonical Code | Kind | IFRS / IAS Reference | Role |
+| :--- | :--- | :--- | :--- |
+| `CORP-TAX-EXPENSE` | `expense` | IAS 12.58 / UAE CT Law | Current corporate income tax expense (`9%` above `375,000 AED`) |
+| `CORP-TAX-PAYABLE` | `liability` | IAS 12.12 | Current corporate income tax liability payable to FTA |
+| `CONTRACT-ASSET` | `asset` | IFRS 15.107 | Unbilled revenue recognized in excess of customer billings |
+| `CONTRACT-LIABILITY` | `liability` | IFRS 15.106 | Customer billings/advances in excess of revenue recognized |
+| `CONTRACT-REVENUE` | `revenue` | IFRS 15.31 / IFRS 15.35 | Over-time (POC) and point-in-time contract revenue |

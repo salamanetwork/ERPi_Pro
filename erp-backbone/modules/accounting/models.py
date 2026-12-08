@@ -1096,3 +1096,165 @@ class WarrantyAccrualRecord(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["ledger", "invoice_ref"], name="fin_warranty_invoice_ref_uniq"),
         ]
+
+
+class CorporateTaxAdjustment(models.Model):
+    """UAE Corporate Tax (IAS 12) permanent & temporary taxable profit adjustments."""
+    TYPE_ADDBACK = "non_deductible_addback"
+    TYPE_EXEMPT = "exempt_income"
+    TYPE_CHOICES = [
+        (TYPE_ADDBACK, "Non-Deductible Expense Add-Back"),
+        (TYPE_EXEMPT, "Exempt Income Deduction"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="corporate_tax_adjustments")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="corporate_tax_adjustments")
+    code = models.CharField(max_length=40)
+    description = models.CharField(max_length=180)
+    adjustment_type = models.CharField(max_length=28, choices=TYPE_CHOICES, default=TYPE_ADDBACK)
+    amount_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    notes = models.CharField(max_length=255, blank=True)
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period", "code"], name="fin_ct_adj_period_code_uniq"),
+        ]
+
+
+class CorporateTaxReturn(models.Model):
+    """UAE Corporate Tax (9% above 375,000 AED threshold) period computation & GL posting."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="corporate_tax_returns")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="corporate_tax_returns")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    accounting_profit_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    non_deductible_addbacks_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    exempt_income_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    taxable_income_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    exempt_threshold_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("375000.00"))
+    taxable_above_threshold_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    tax_rate = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.0900"))
+    current_tax_expense_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    deferred_tax_movement_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_tax_expense_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    adjustment_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_ct_return_ledger_period_uniq"),
+        ]
+
+
+class RevenueContract(models.Model):
+    """IFRS 15 Revenue from Contracts with Customers (Multi-Obligation & POC)."""
+    STATUS_ACTIVE = "active"
+    STATUS_COMPLETED = "completed"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active"),
+        (STATUS_COMPLETED, "Completed"),
+        (STATUS_CANCELLED, "Cancelled"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="revenue_contracts")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    project = models.ForeignKey("projects.Project", on_delete=models.PROTECT, null=True, blank=True, related_name="revenue_contracts")
+    contract_number = models.CharField(max_length=48)
+    customer_name = models.CharField(max_length=160)
+    contract_date = models.DateField()
+    total_transaction_price_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    billed_to_date_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    recognized_to_date_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    notes = models.TextField(blank=True)
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-contract_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "contract_number"], name="fin_rev_contract_num_uniq"),
+        ]
+
+    @property
+    def contract_asset_balance_base(self) -> Decimal:
+        diff = self.recognized_to_date_base - self.billed_to_date_base
+        return diff if diff > Decimal("0.00") else Decimal("0.00")
+
+    @property
+    def contract_liability_balance_base(self) -> Decimal:
+        diff = self.billed_to_date_base - self.recognized_to_date_base
+        return diff if diff > Decimal("0.00") else Decimal("0.00")
+
+
+class PerformanceObligation(models.Model):
+    """IFRS 15 distinct performance obligation with SSP allocation & POC measurement."""
+    METHOD_COST = "cost_to_cost"
+    METHOD_HOURS = "hours_to_hours"
+    METHOD_MILESTONE = "milestone_pct"
+    METHOD_CHOICES = [
+        (METHOD_COST, "Input Cost-to-Cost POC"),
+        (METHOD_HOURS, "Input Hours-to-Hours POC"),
+        (METHOD_MILESTONE, "Output Milestone / Direct %"),
+    ]
+
+    contract = models.ForeignKey(RevenueContract, on_delete=models.CASCADE, related_name="obligations")
+    code = models.CharField(max_length=40)
+    description = models.CharField(max_length=180)
+    standalone_selling_price_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    allocated_price_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    recognition_method = models.CharField(max_length=20, choices=METHOD_CHOICES, default=METHOD_COST)
+    estimated_total_cost_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    actual_cost_to_date_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    estimated_total_hours = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    actual_hours_to_date = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    manual_completion_pct = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.0000"))
+    recognized_amount_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["contract", "code"], name="fin_perf_obligation_code_uniq"),
+        ]
+
+
+class ContractRevenueScheduleRun(models.Model):
+    """Period-end IFRS 15 POC revenue recognition and Contract Asset/Liability posting."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="contract_revenue_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="contract_revenue_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    recognized_delta_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    contract_asset_delta_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    contract_liability_delta_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    contract_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_rev_run_ledger_period_uniq"),
+        ]

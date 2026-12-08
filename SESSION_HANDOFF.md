@@ -1,10 +1,10 @@
 # ERPi_Pro — Active Session Handoff (`SESSION_HANDOFF.md`)
 
-- **Baseline Version:** `v2.27.0` (Verified, Tagged, Committed & Pushed to `origin/master`, 2026-12-08)
+- **Baseline Version:** `v2.28.0` (Verified, Tagged, Committed & Pushed to `origin/master`, 2026-12-08)
 - **Primary Reference:** `AI_HANDOFF.md`
-- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_27_0.md`
-- **Latest Acceptance Report:** `docs/acceptance/ACCEPTANCE_V2_27_0_AR.md`
-- **Latest Release Notes:** `docs/releases/RELEASE_NOTES_V2_27_0.md`
+- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_28_0.md`
+- **Latest Acceptance Report:** `docs/acceptance/ACCEPTANCE_V2_28_0_AR.md`
+- **Latest Release Notes:** `docs/releases/RELEASE_NOTES_V2_28_0.md`
 
 ## Completed in Recent Sessions (`v2.25.0` & `v2.26.0`)
 
@@ -31,5 +31,5 @@
 ## Completed in `v2.27.0` — Priority 15 (IAS 2 Inventory Valuation & IAS 37 Provisions)
 - Delivered `InventoryCostLayer`, `InventoryNRVValuationRun`, `InventoryNRVValuationLine` (`inventory.0010`, `modules/inventory/valuation.py`), `ProvisionCase`, `ProvisionMovement`, `WarrantyProvisionPolicy`, `WarrantyAccrualRecord` (`accounting.0037`, `modules/accounting/provisions.py`, `sales/ledger.py`), and Period-Close Gates #15 (`unreconciled_inventory_nrv`) & #16 (`unreviewed_period_provisions`). Verified `107 / 107` tests and `32 / 32` contracts.
 
-## Next Priority (`v2.28.0` — Priority 16)
-- **Scope:** `IAS 2` Inventories (AVCO / FIFO cost layers & Lower of Cost or NRV write-down) + `IAS 37` Provisions & Contingent Liabilities (warranties, legal claims, onerous contracts) + Period-Close Gates #15 (`unreconciled_inventory_nrv`) & #16 (`unreviewed_period_provisions`).
+## Completed in `v2.28.0` — Priority 16 (UAE Corporate Tax IAS 12 & IFRS 15 Revenue Contracts)
+- Delivered `CorporateTaxAdjustment`, `CorporateTaxReturn` (`accounting.0038`, `modules/accounting/corporate_tax.py`), `RevenueContract`, `PerformanceObligation`, `ContractRevenueScheduleRun` (`accounting.0038`, `modules/accounting/ifrs15_contracts.py`), and Period-Close Gates #17 (`uncalculated_corporate_tax`) & #18 (`unrecognized_contract_revenue`). Verified `136 / 136` tests and `32 / 32` contracts.

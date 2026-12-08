@@ -1,5 +1,12 @@
 # Changelog
 
+## `v2.28.0` — 2026-12-08
+- **Priority 16 — UAE Corporate Tax (`IAS 12` — 9% above 375,000 AED), Revenue from Contracts with Customers (`IFRS 15` — SSP & POC), and Period-Close Gates #17 & #18:**
+  - Added `CorporateTaxAdjustment` and `CorporateTaxReturn` (`accounting` migration `0038`, `modules/accounting/corporate_tax.py`) computing UAE Corporate Tax (`0%` up to `375,000 AED`, `9%` above threshold) with permanent/temporary adjustments and automated journal posting (`CORP-TAX-EXPENSE` / `CORP-TAX-PAYABLE`).
+  - Added `RevenueContract`, `PerformanceObligation`, and `ContractRevenueScheduleRun` (`accounting` migration `0038`, `modules/accounting/ifrs15_contracts.py`) implementing SSP allocation, `cost_to_cost` / `milestone_pct` / `point_in_time` POC recognition, and `CONTRACT-ASSET` / `CONTRACT-LIABILITY` tracking.
+  - Added **Period-Close Gate #17** (`uncalculated_corporate_tax`) and **Period-Close Gate #18** (`unrecognized_contract_revenue`) in `prepayment_audit.py` (**18 total automated close gates**).
+  - Verified with `test_v228_corporate_tax_ifrs15.py` (`3/3` passing), full `accounting` + `projects` + `inventory` + `hr` regression suite (**136 / 136** tests passing), and `32 / 32` module contracts verified.
+
 ## `v2.27.0` — 2026-12-08
 - **Priority 15 — Inventory Valuation & NRV (`IAS 2`), Provisions & Contingent Liabilities (`IAS 37`), Automated Sales Warranties, and Period-Close Gates #15 & #16:**
   - Added `InventoryCostLayer`, `InventoryNRVValuationRun`, and `InventoryNRVValuationLine` (`inventory` migration `0010`, `modules/inventory/valuation.py`) supporting `FIFO` and `AVCO` cost layer tracking and Lower of Cost or NRV write-downs (`INV-NRV-LOSS` / `INV-NRV-ALLOWANCE`).

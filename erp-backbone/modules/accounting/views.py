@@ -2741,3 +2741,214 @@ def period_warranty_release(request, pk):
         return release_expired_warranties(period.ledger_id, period.id, request.user)
 
     return once(request, "accounting.warranty.release", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def corporate_tax_adjustments(request):
+    from accounting.corporate_tax import add_corporate_tax_adjustment
+    from accounting.models import CorporateTaxAdjustment
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = CorporateTaxAdjustment.objects.all()
+        if request.GET.get("period_id"):
+            qs = qs.filter(period_id=int(request.GET["period_id"]))
+        return {
+            "items": [
+                {
+                    "id": a.id,
+                    "ledger_id": a.ledger_id,
+                    "period_id": a.period_id,
+                    "code": a.code,
+                    "description": a.description,
+                    "adjustment_type": a.adjustment_type,
+                    "amount_base": f"{a.amount_base:.2f}",
+                    "notes": a.notes,
+                }
+                for a in qs[:200]
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        a = add_corporate_tax_adjustment(
+            ledger_id=int(data["ledger_id"]),
+            period_id=int(data["period_id"]),
+            code=str(data["code"]),
+            description=str(data["description"]),
+            adjustment_type=str(data.get("adjustment_type", "non_deductible_addback")),
+            amount_base=data["amount_base"],
+            user=request.user,
+            notes=str(data.get("notes", "")),
+        )
+        return {
+            "id": a.id,
+            "ledger_id": a.ledger_id,
+            "period_id": a.period_id,
+            "code": a.code,
+            "description": a.description,
+            "adjustment_type": a.adjustment_type,
+            "amount_base": f"{a.amount_base:.2f}",
+        }
+
+    return once(request, "accounting.corporate_tax.adj", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_corporate_tax_preview(request, pk):
+    from accounting.corporate_tax import preview_period_corporate_tax
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_corporate_tax(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_corporate_tax_run(request, pk):
+    from accounting.corporate_tax import execute_period_corporate_tax_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        r = execute_period_corporate_tax_run(period.ledger_id, period, request.user)
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "accounting_profit_base": f"{r.accounting_profit_base:.2f}",
+            "taxable_income_base": f"{r.taxable_income_base:.2f}",
+            "exempt_threshold_base": f"{r.exempt_threshold_base:.2f}",
+            "taxable_above_threshold_base": f"{r.taxable_above_threshold_base:.2f}",
+            "current_tax_expense_base": f"{r.current_tax_expense_base:.2f}",
+            "deferred_tax_movement_base": f"{r.deferred_tax_movement_base:.2f}",
+            "total_tax_expense_base": f"{r.total_tax_expense_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.corporate_tax.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def revenue_contracts(request):
+    from datetime import date
+    from accounting.ifrs15_contracts import create_revenue_contract
+    from accounting.models import RevenueContract
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = RevenueContract.objects.prefetch_related("obligations").all()
+        return {
+            "items": [
+                {
+                    "id": c.id,
+                    "ledger_id": c.ledger_id,
+                    "contract_number": c.contract_number,
+                    "customer_name": c.customer_name,
+                    "contract_date": c.contract_date.isoformat(),
+                    "total_transaction_price_base": f"{c.total_transaction_price_base:.2f}",
+                    "billed_to_date_base": f"{c.billed_to_date_base:.2f}",
+                    "recognized_to_date_base": f"{c.recognized_to_date_base:.2f}",
+                    "contract_asset_balance_base": f"{c.contract_asset_balance_base:.2f}",
+                    "contract_liability_balance_base": f"{c.contract_liability_balance_base:.2f}",
+                    "status": c.status,
+                }
+                for c in qs[:200]
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        c = create_revenue_contract(
+            ledger_id=int(data["ledger_id"]),
+            contract_number=str(data["contract_number"]),
+            customer_name=str(data["customer_name"]),
+            contract_date=date.fromisoformat(str(data["contract_date"])),
+            total_transaction_price_base=data["total_transaction_price_base"],
+            obligations=list(data.get("obligations", [])),
+            user=request.user,
+            site_id=int(data["site_id"]) if data.get("site_id") else None,
+            project_id=int(data["project_id"]) if data.get("project_id") else None,
+            billed_to_date_base=data.get("billed_to_date_base", "0.00"),
+            notes=str(data.get("notes", "")),
+        )
+        return {
+            "id": c.id,
+            "contract_number": c.contract_number,
+            "total_transaction_price_base": f"{c.total_transaction_price_base:.2f}",
+            "obligations_count": c.obligations.count(),
+            "status": c.status,
+        }
+
+    return once(request, "accounting.ifrs15.contract", data, _exec)
+
+
+@endpoint("POST", module="accounting")
+def revenue_obligation_progress(request, pk):
+    from accounting.ifrs15_contracts import update_obligation_progress
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        ob = update_obligation_progress(
+            obligation_id=int(pk),
+            user=request.user,
+            actual_cost_to_date_base=data.get("actual_cost_to_date_base"),
+            actual_hours_to_date=data.get("actual_hours_to_date"),
+            manual_completion_pct=data.get("manual_completion_pct"),
+            billed_to_date_base=data.get("billed_to_date_base"),
+        )
+        return {
+            "id": ob.id,
+            "code": ob.code,
+            "allocated_price_base": f"{ob.allocated_price_base:.2f}",
+            "actual_cost_to_date_base": f"{ob.actual_cost_to_date_base:.2f}",
+            "actual_hours_to_date": f"{ob.actual_hours_to_date:.2f}",
+            "manual_completion_pct": f"{ob.manual_completion_pct:.4f}",
+        }
+
+    return once(request, "accounting.ifrs15.progress", {"pk": pk, **data}, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_contract_revenue_preview(request, pk):
+    from accounting.ifrs15_contracts import preview_period_contract_revenue
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_contract_revenue(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_contract_revenue_run(request, pk):
+    from accounting.ifrs15_contracts import execute_period_contract_revenue_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        r = execute_period_contract_revenue_run(period.ledger_id, period, request.user)
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "recognized_delta_base": f"{r.recognized_delta_base:.2f}",
+            "contract_asset_delta_base": f"{r.contract_asset_delta_base:.2f}",
+            "contract_liability_delta_base": f"{r.contract_liability_delta_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.ifrs15.run", {"period_id": period.id}, _exec)
