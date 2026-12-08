@@ -1516,3 +1516,130 @@ class InvestmentPropertyValuationRun(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["ledger", "period"], name="fin_inv_prop_run_ledger_period_uniq"),
         ]
+
+
+class HeldForSaleAsset(models.Model):
+    """IFRS 5 Non-current Asset (or Disposal Group) Held for Sale."""
+    STATUS_HELD = "held_for_sale"
+    STATUS_SOLD = "sold"
+    STATUS_RECLASSIFIED = "reclassified"
+    STATUS_CHOICES = [
+        (STATUS_HELD, "Held for Sale (Depreciation Ceased)"),
+        (STATUS_SOLD, "Disposed / Sold"),
+        (STATUS_RECLASSIFIED, "Reclassified Back to Held for Use"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="held_for_sale_assets")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    asset = models.ForeignKey("assets.Asset", on_delete=models.PROTECT, null=True, blank=True, related_name="hfs_classifications")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    classification_date = models.DateField()
+    initial_carrying_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    current_carrying_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    fair_value_less_costs_to_sell_base = models.DecimalField(max_digits=18, decimal_places=2)
+    cumulative_writedown_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    is_discontinued_operation = models.BooleanField(default=False)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_HELD)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_hfs_asset_ledger_code_uniq"),
+        ]
+
+
+class HeldForSaleValuationRun(models.Model):
+    """IFRS 5 Period-end Lower of Carrying Amount or Fair Value Less Costs to Sell Run."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="hfs_valuation_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="hfs_valuation_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    total_writedown_loss_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_reversal_gain_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    asset_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_hfs_val_run_ledger_period_uniq"),
+        ]
+
+
+class HedgingInstrument(models.Model):
+    """IFRS 9 Hedge Accounting Relationship & Derivative Instrument."""
+    TYPE_FAIR_VALUE = "fair_value_hedge"
+    TYPE_CASH_FLOW = "cash_flow_hedge"
+    TYPE_CHOICES = [
+        (TYPE_FAIR_VALUE, "Fair Value Hedge (IFRS 9.6.5.8)"),
+        (TYPE_CASH_FLOW, "Cash Flow Hedge (IFRS 9.6.5.11)"),
+    ]
+
+    STATUS_ACTIVE = "active"
+    STATUS_SETTLED = "settled"
+    STATUS_DISCONTINUED = "discontinued"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active Designated Hedge"),
+        (STATUS_SETTLED, "Settled"),
+        (STATUS_DISCONTINUED, "Discontinued"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="hedging_instruments")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    hedge_type = models.CharField(max_length=20, choices=TYPE_CHOICES, default=TYPE_CASH_FLOW)
+    hedged_item_description = models.CharField(max_length=200)
+    notional_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    designation_date = models.DateField()
+    maturity_date = models.DateField()
+    instrument_fv_change_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    hedged_item_fv_change_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_hedge_inst_ledger_code_uniq"),
+        ]
+
+
+class HedgeEffectivenessRun(models.Model):
+    """IFRS 9 Period-end Hedge Effectiveness Testing & MtM Posting Run."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="hedge_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="hedge_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    total_oci_effective_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_pnl_gain_loss_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    instrument_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_hedge_run_ledger_period_uniq"),
+        ]

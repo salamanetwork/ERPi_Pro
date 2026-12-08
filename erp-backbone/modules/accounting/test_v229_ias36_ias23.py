@@ -208,7 +208,7 @@ class Priority17IAS36AndIAS23Tests(TestCase):
         readiness_after = evaluate_period_close_readiness(django_apps, self.period_dec)
         gate_20_after = next(c for c in readiness_after["checks"] if c["key"] == "unposted_borrowing_capitalization")
         self.assertEqual(gate_20_after["status"], "PASS")
-        self.assertEqual(len(readiness_after["checks"]), 22)
+        self.assertEqual(len(readiness_after["checks"]), 24)
 
     def test_rest_api_roundtrip_and_idempotency(self):
         client = self._mfa_client()

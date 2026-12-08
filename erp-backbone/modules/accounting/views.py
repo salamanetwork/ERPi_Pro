@@ -3298,3 +3298,175 @@ def period_investment_properties_run(request, pk):
         }
 
     return once(request, "accounting.ias40.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def held_for_sale_assets(request):
+    from accounting.held_for_sale import classify_held_for_sale_asset
+    from accounting.models import HeldForSaleAsset
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = HeldForSaleAsset.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": a.id,
+                    "ledger_id": a.ledger_id,
+                    "code": a.code,
+                    "name": a.name,
+                    "classification_date": a.classification_date.isoformat(),
+                    "initial_carrying_amount_base": f"{a.initial_carrying_amount_base:.2f}",
+                    "current_carrying_amount_base": f"{a.current_carrying_amount_base:.2f}",
+                    "fair_value_less_costs_to_sell_base": f"{a.fair_value_less_costs_to_sell_base:.2f}",
+                    "is_discontinued_operation": a.is_discontinued_operation,
+                    "status": a.status,
+                }
+                for a in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        a = classify_held_for_sale_asset(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            classification_date=date.fromisoformat(str(data["classification_date"])),
+            initial_carrying_amount_base=data["initial_carrying_amount_base"],
+            fair_value_less_costs_to_sell_base=data["fair_value_less_costs_to_sell_base"],
+            user=request.user,
+            site_id=int(data["site_id"]) if data.get("site_id") else None,
+            asset_id=int(data["asset_id"]) if data.get("asset_id") else None,
+            is_discontinued_operation=bool(data.get("is_discontinued_operation", False)),
+            notes=str(data.get("notes", "")),
+        )
+        return {"id": a.id, "code": a.code, "name": a.name, "status": a.status}
+
+    return once(request, "accounting.ifrs5.asset", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_held_for_sale_preview(request, pk):
+    from accounting.held_for_sale import preview_period_held_for_sale
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_held_for_sale(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_held_for_sale_run(request, pk):
+    from accounting.held_for_sale import execute_period_held_for_sale_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        r = execute_period_held_for_sale_run(period.ledger_id, period, request.user)
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "total_writedown_loss_base": f"{r.total_writedown_loss_base:.2f}",
+            "total_reversal_gain_base": f"{r.total_reversal_gain_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.ifrs5.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def hedging_instruments(request):
+    from accounting.hedge_accounting import upsert_hedging_instrument
+    from accounting.models import HedgingInstrument
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = HedgingInstrument.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": h.id,
+                    "ledger_id": h.ledger_id,
+                    "code": h.code,
+                    "name": h.name,
+                    "hedge_type": h.hedge_type,
+                    "hedged_item_description": h.hedged_item_description,
+                    "notional_amount_base": f"{h.notional_amount_base:.2f}",
+                    "designation_date": h.designation_date.isoformat(),
+                    "maturity_date": h.maturity_date.isoformat(),
+                    "instrument_fv_change_base": f"{h.instrument_fv_change_base:.2f}",
+                    "hedged_item_fv_change_base": f"{h.hedged_item_fv_change_base:.2f}",
+                    "status": h.status,
+                }
+                for h in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        h = upsert_hedging_instrument(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            hedged_item_description=str(data["hedged_item_description"]),
+            notional_amount_base=data["notional_amount_base"],
+            designation_date=date.fromisoformat(str(data["designation_date"])),
+            maturity_date=date.fromisoformat(str(data["maturity_date"])),
+            user=request.user,
+            site_id=int(data["site_id"]) if data.get("site_id") else None,
+            hedge_type=str(data.get("hedge_type", HedgingInstrument.TYPE_CASH_FLOW)),
+            instrument_fv_change_base=data.get("instrument_fv_change_base", "0.00"),
+            hedged_item_fv_change_base=data.get("hedged_item_fv_change_base", "0.00"),
+            notes=str(data.get("notes", "")),
+        )
+        return {"id": h.id, "code": h.code, "name": h.name, "status": h.status}
+
+    return once(request, "accounting.ifrs9.hedge", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_hedges_preview(request, pk):
+    from accounting.hedge_accounting import preview_period_hedges
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_hedges(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_hedges_run(request, pk):
+    from accounting.hedge_accounting import execute_period_hedges_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        r = execute_period_hedges_run(period.ledger_id, period, request.user)
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "total_oci_effective_base": f"{r.total_oci_effective_base:.2f}",
+            "total_pnl_gain_loss_base": f"{r.total_pnl_gain_loss_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.ifrs9.hedge.run", {"period_id": period.id}, _exec)

@@ -1136,6 +1136,47 @@ def evaluate_period_close_readiness(apps_registry, period):
         "count": unvalued_inv_props_count,
     })
 
+
+    # Gate 23: IFRS 5 Held-for-Sale lower of carrying amount or FVLCTS check
+    HeldForSaleAsset = apps_registry.get_model("accounting", "HeldForSaleAsset")
+    HeldForSaleValuationRun = apps_registry.get_model("accounting", "HeldForSaleValuationRun")
+    active_hfs_count = HeldForSaleAsset.objects.filter(
+        ledger=period.ledger,
+        status="held_for_sale",
+        classification_date__lte=period.end,
+    ).count()
+    posted_hfs_run = HeldForSaleValuationRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unassessed_hfs_count = active_hfs_count if (active_hfs_count > 0 and not posted_hfs_run) else 0
+    checks.append({
+        "key": "unassessed_held_for_sale_assets",
+        "label": "Unassessed IFRS 5 held-for-sale assets valuation",
+        "status": "WARN" if unassessed_hfs_count else "PASS",
+        "blocking": False,
+        "count": unassessed_hfs_count,
+    })
+
+    # Gate 24: IFRS 9 Hedge Accounting effectiveness & MtM check
+    HedgingInstrument = apps_registry.get_model("accounting", "HedgingInstrument")
+    HedgeEffectivenessRun = apps_registry.get_model("accounting", "HedgeEffectivenessRun")
+    active_hedges_count = HedgingInstrument.objects.filter(
+        ledger=period.ledger,
+        status="active",
+        designation_date__lte=period.end,
+    ).count()
+    posted_hedge_run = HedgeEffectivenessRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unassessed_hedges_count = active_hedges_count if (active_hedges_count > 0 and not posted_hedge_run) else 0
+    checks.append({
+        "key": "unassessed_hedge_instruments",
+        "label": "Unassessed IFRS 9 hedge effectiveness & derivative MtM",
+        "status": "WARN" if unassessed_hedges_count else "PASS",
+        "blocking": False,
+        "count": unassessed_hedges_count,
+    })
+
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
     warnings_count = (
         orphan_warnings
@@ -1156,6 +1197,8 @@ def evaluate_period_close_readiness(apps_registry, period):
         + unposted_borrowing_count
         + unamortized_grants_count
         + unvalued_inv_props_count
+        + unassessed_hfs_count
+        + unassessed_hedges_count
     )
 
     if blockers_count > 0:
@@ -1240,6 +1283,14 @@ def evaluate_period_close_readiness(apps_registry, period):
             "unvalued_investment_properties": {
                 "active_inv_props_count": active_inv_props_count,
                 "posted_run_exists": posted_inv_prop_run,
+            },
+            "unassessed_held_for_sale_assets": {
+                "active_hfs_count": active_hfs_count,
+                "posted_run_exists": posted_hfs_run,
+            },
+            "unassessed_hedge_instruments": {
+                "active_hedges_count": active_hedges_count,
+                "posted_run_exists": posted_hedge_run,
             },
         },
     }
