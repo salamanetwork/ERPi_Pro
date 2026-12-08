@@ -1094,6 +1094,48 @@ def evaluate_period_close_readiness(apps_registry, period):
         "count": unposted_borrowing_count,
     })
 
+
+    # Gate 21: IAS 20 Government Grant deferred income amortization check
+    GovernmentGrant = apps_registry.get_model("accounting", "GovernmentGrant")
+    GovernmentGrantAmortizationRun = apps_registry.get_model("accounting", "GovernmentGrantAmortizationRun")
+    active_grants_count = GovernmentGrant.objects.filter(
+        ledger=period.ledger,
+        status="active",
+        grant_date__lte=period.end,
+        conditions_met=True,
+    ).count()
+    posted_grant_run = GovernmentGrantAmortizationRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unamortized_grants_count = active_grants_count if (active_grants_count > 0 and not posted_grant_run) else 0
+    checks.append({
+        "key": "unamortized_government_grants",
+        "label": "Unamortized IAS 20 government grants for period",
+        "status": "WARN" if unamortized_grants_count else "PASS",
+        "blocking": False,
+        "count": unamortized_grants_count,
+    })
+
+    # Gate 22: IAS 40 Investment Property fair value / depreciation check
+    InvestmentProperty = apps_registry.get_model("accounting", "InvestmentProperty")
+    InvestmentPropertyValuationRun = apps_registry.get_model("accounting", "InvestmentPropertyValuationRun")
+    active_inv_props_count = InvestmentProperty.objects.filter(
+        ledger=period.ledger,
+        status="active",
+        acquisition_date__lte=period.end,
+    ).count()
+    posted_inv_prop_run = InvestmentPropertyValuationRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unvalued_inv_props_count = active_inv_props_count if (active_inv_props_count > 0 and not posted_inv_prop_run) else 0
+    checks.append({
+        "key": "unvalued_investment_properties",
+        "label": "Unassessed IAS 40 investment property valuation/depreciation",
+        "status": "WARN" if unvalued_inv_props_count else "PASS",
+        "blocking": False,
+        "count": unvalued_inv_props_count,
+    })
+
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
     warnings_count = (
         orphan_warnings
@@ -1112,6 +1154,8 @@ def evaluate_period_close_readiness(apps_registry, period):
         + unrecognized_rev_count
         + unassessed_impairment_count
         + unposted_borrowing_count
+        + unamortized_grants_count
+        + unvalued_inv_props_count
     )
 
     if blockers_count > 0:
@@ -1188,6 +1232,14 @@ def evaluate_period_close_readiness(apps_registry, period):
             "unposted_borrowing_capitalization": {
                 "active_qual_assets_count": active_qual_assets_count,
                 "posted_run_exists": posted_borrowing_run,
+            },
+            "unamortized_government_grants": {
+                "active_grants_count": active_grants_count,
+                "posted_run_exists": posted_grant_run,
+            },
+            "unvalued_investment_properties": {
+                "active_inv_props_count": active_inv_props_count,
+                "posted_run_exists": posted_inv_prop_run,
             },
         },
     }

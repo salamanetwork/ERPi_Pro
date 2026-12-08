@@ -3120,3 +3120,181 @@ def period_borrowing_costs_run(request, pk):
         }
 
     return once(request, "accounting.ias23.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def government_grants(request):
+    from accounting.grants import create_government_grant
+    from accounting.models import GovernmentGrant
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = GovernmentGrant.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": g.id,
+                    "ledger_id": g.ledger_id,
+                    "code": g.code,
+                    "title": g.title,
+                    "grant_type": g.grant_type,
+                    "grant_amount_base": f"{g.grant_amount_base:.2f}",
+                    "recognized_to_date_base": f"{g.recognized_to_date_base:.2f}",
+                    "useful_life_months": g.useful_life_months,
+                    "grant_date": g.grant_date.isoformat(),
+                    "conditions_met": g.conditions_met,
+                    "status": g.status,
+                }
+                for g in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        g = create_government_grant(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            title=str(data["title"]),
+            grant_amount_base=data["grant_amount_base"],
+            grant_date=date.fromisoformat(str(data["grant_date"])),
+            user=request.user,
+            site_id=int(data["site_id"]) if data.get("site_id") else None,
+            asset_id=int(data["asset_id"]) if data.get("asset_id") else None,
+            grant_type=str(data.get("grant_type", GovernmentGrant.TYPE_ASSET)),
+            useful_life_months=int(data.get("useful_life_months", 60)),
+            conditions_met=bool(data.get("conditions_met", True)),
+            notes=str(data.get("notes", "")),
+        )
+        return {"id": g.id, "code": g.code, "title": g.title, "status": g.status}
+
+    return once(request, "accounting.ias20.grant", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_government_grants_preview(request, pk):
+    from accounting.grants import preview_period_government_grants
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_government_grants(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_government_grants_run(request, pk):
+    from accounting.grants import execute_period_government_grants_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        r = execute_period_government_grants_run(period.ledger_id, period, request.user)
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "total_recognized_base": f"{r.total_recognized_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.ias20.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def investment_properties(request):
+    from accounting.investment_property import upsert_investment_property
+    from accounting.models import InvestmentProperty
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = InvestmentProperty.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": p.id,
+                    "ledger_id": p.ledger_id,
+                    "code": p.code,
+                    "name": p.name,
+                    "measurement_model": p.measurement_model,
+                    "acquisition_date": p.acquisition_date.isoformat(),
+                    "initial_cost_base": f"{p.initial_cost_base:.2f}",
+                    "carrying_amount_base": f"{p.carrying_amount_base:.2f}",
+                    "latest_fair_value_base": f"{p.latest_fair_value_base:.2f}",
+                    "useful_life_months": p.useful_life_months,
+                    "status": p.status,
+                }
+                for p in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        p = upsert_investment_property(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            acquisition_date=date.fromisoformat(str(data["acquisition_date"])),
+            initial_cost_base=data["initial_cost_base"],
+            latest_fair_value_base=data.get("latest_fair_value_base", data["initial_cost_base"]),
+            user=request.user,
+            site_id=int(data["site_id"]) if data.get("site_id") else None,
+            measurement_model=str(data.get("measurement_model", InvestmentProperty.MODEL_FAIR_VALUE)),
+            carrying_amount_base=data.get("carrying_amount_base"),
+            useful_life_months=int(data.get("useful_life_months", 240)),
+            notes=str(data.get("notes", "")),
+        )
+        return {
+            "id": p.id,
+            "code": p.code,
+            "name": p.name,
+            "carrying_amount_base": f"{p.carrying_amount_base:.2f}",
+            "latest_fair_value_base": f"{p.latest_fair_value_base:.2f}",
+        }
+
+    return once(request, "accounting.ias40.property", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_investment_properties_preview(request, pk):
+    from accounting.investment_property import preview_period_investment_properties
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_investment_properties(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_investment_properties_run(request, pk):
+    from accounting.investment_property import execute_period_investment_properties_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        r = execute_period_investment_properties_run(period.ledger_id, period, request.user)
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "total_fv_gain_base": f"{r.total_fv_gain_base:.2f}",
+            "total_fv_loss_base": f"{r.total_fv_loss_base:.2f}",
+            "total_cost_depreciation_base": f"{r.total_cost_depreciation_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.ias40.run", {"period_id": period.id}, _exec)

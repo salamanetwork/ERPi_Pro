@@ -1387,3 +1387,132 @@ class BorrowingCostCapitalizationRun(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["ledger", "period"], name="fin_borrowing_cap_ledger_period_uniq"),
         ]
+
+
+class GovernmentGrant(models.Model):
+    """IAS 20 Government Grant (Asset-related deferred income or Income-related)."""
+    TYPE_ASSET = "asset_related"
+    TYPE_INCOME = "income_related"
+    TYPE_CHOICES = [
+        (TYPE_ASSET, "Grant Related to Assets (Deferred Income)"),
+        (TYPE_INCOME, "Grant Related to Income"),
+    ]
+
+    STATUS_ACTIVE = "active"
+    STATUS_COMPLETED = "completed"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active"),
+        (STATUS_COMPLETED, "Fully Recognized"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="government_grants")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    asset = models.ForeignKey("assets.Asset", on_delete=models.PROTECT, null=True, blank=True, related_name="government_grants")
+    code = models.CharField(max_length=40)
+    title = models.CharField(max_length=160)
+    grant_type = models.CharField(max_length=20, choices=TYPE_CHOICES, default=TYPE_ASSET)
+    grant_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    recognized_to_date_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    useful_life_months = models.PositiveIntegerField(default=60)
+    grant_date = models.DateField()
+    conditions_met = models.BooleanField(default=True)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_gov_grant_ledger_code_uniq"),
+        ]
+
+
+class GovernmentGrantAmortizationRun(models.Model):
+    """IAS 20 Period-end Grant Recognition / Deferred Income Amortization Run."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="grant_amort_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="grant_amort_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    total_recognized_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    grant_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_grant_amort_ledger_period_uniq"),
+        ]
+
+
+class InvestmentProperty(models.Model):
+    """IAS 40 Investment Property (Fair Value Model or Cost Model)."""
+    MODEL_FAIR_VALUE = "fair_value"
+    MODEL_COST = "cost"
+    MODEL_CHOICES = [
+        (MODEL_FAIR_VALUE, "Fair Value Model (IAS 40.33)"),
+        (MODEL_COST, "Cost Model (IAS 40.56)"),
+    ]
+
+    STATUS_ACTIVE = "active"
+    STATUS_DISPOSED = "disposed"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active"),
+        (STATUS_DISPOSED, "Disposed"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="investment_properties")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    measurement_model = models.CharField(max_length=16, choices=MODEL_CHOICES, default=MODEL_FAIR_VALUE)
+    acquisition_date = models.DateField()
+    initial_cost_base = models.DecimalField(max_digits=18, decimal_places=2)
+    carrying_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    latest_fair_value_base = models.DecimalField(max_digits=18, decimal_places=2)
+    useful_life_months = models.PositiveIntegerField(default=240)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_inv_prop_ledger_code_uniq"),
+        ]
+
+
+class InvestmentPropertyValuationRun(models.Model):
+    """IAS 40 Period-end Fair Value Remeasurement or Cost Depreciation Run."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="inv_prop_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="inv_prop_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    total_fv_gain_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_fv_loss_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_cost_depreciation_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    property_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_inv_prop_run_ledger_period_uniq"),
+        ]
