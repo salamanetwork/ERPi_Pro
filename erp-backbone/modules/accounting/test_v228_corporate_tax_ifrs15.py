@@ -104,7 +104,7 @@ class Priority16CorporateTaxAndIFRS15Tests(TestCase):
         # Gate #17 must warn prior to corporate tax computation
         readiness_before = evaluate_period_close_readiness(django_apps, self.period)
         checks_before = {c["key"]: c for c in readiness_before["checks"]}
-        self.assertEqual(len(checks_before), 26)
+        self.assertEqual(len(checks_before), 31)
         self.assertEqual(checks_before["uncalculated_corporate_tax"]["status"], "WARN")
 
         # Add 30,000 AED non-deductible fines & 5,000 AED exempt dividend income

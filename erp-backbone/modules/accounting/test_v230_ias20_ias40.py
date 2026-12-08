@@ -52,7 +52,7 @@ class Priority18IAS20AndIAS40Tests(TestCase):
             useful_life_months=60,
         )
         before = evaluate_period_close_readiness(apps, self.period)
-        self.assertEqual(len(before["checks"]), 26)
+        self.assertEqual(len(before["checks"]), 31)
         g21 = next(c for c in before["checks"] if c["key"] == "unamortized_government_grants")
         self.assertEqual(g21["status"], "WARN")
 

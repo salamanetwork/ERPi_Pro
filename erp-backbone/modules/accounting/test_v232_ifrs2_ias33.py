@@ -53,7 +53,7 @@ class Priority20IFRS2AndIAS33Tests(TestCase):
             user=self.user,
         )
         before = evaluate_period_close_readiness(apps, self.period)
-        self.assertEqual(len(before["checks"]), 26)
+        self.assertEqual(len(before["checks"]), 31)
         g25 = next(c for c in before["checks"] if c["key"] == "unvested_share_based_payments")
         self.assertEqual(g25["status"], "WARN")
 

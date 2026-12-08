@@ -1218,6 +1218,84 @@ def evaluate_period_close_readiness(apps_registry, period):
         "count": uncomputed_eps_count,
     })
 
+    # Gate 27: IAS 28 Associate Investments Equity Method check
+    AssociateInvestment = apps_registry.get_model("accounting", "AssociateInvestment")
+    AssociateEquityMethodRun = apps_registry.get_model("accounting", "AssociateEquityMethodRun")
+    active_assoc_count = AssociateInvestment.objects.filter(
+        ledger=period.ledger, status="active", acquisition_date__lte=period.end
+    ).count()
+    posted_assoc_run = AssociateEquityMethodRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unprocessed_assoc_count = active_assoc_count if (active_assoc_count > 0 and not posted_assoc_run) else 0
+    checks.append({
+        "key": "unprocessed_associate_investments",
+        "label": "Unposted IAS 28 equity method share of associates",
+        "status": "WARN" if unprocessed_assoc_count else "PASS",
+        "blocking": False,
+        "count": unprocessed_assoc_count,
+    })
+
+    # Gate 28: IFRS 3 Unposted Business Combinations in period
+    BusinessCombination = apps_registry.get_model("accounting", "BusinessCombination")
+    unposted_bc_count = BusinessCombination.objects.filter(
+        ledger=period.ledger, status="draft", acquisition_date__lte=period.end
+    ).count()
+    checks.append({
+        "key": "unposted_business_combinations",
+        "label": "Unposted IFRS 3 business combination acquisition entries",
+        "status": "WARN" if unposted_bc_count else "PASS",
+        "blocking": False,
+        "count": unposted_bc_count,
+    })
+
+    # Gate 29: IAS 19 Employee Benefits Actuarial Valuation check
+    ActuarialBenefitPlan = apps_registry.get_model("accounting", "ActuarialBenefitPlan")
+    EmployeeBenefitValuationRun = apps_registry.get_model("accounting", "EmployeeBenefitValuationRun")
+    active_plans_count = ActuarialBenefitPlan.objects.filter(ledger=period.ledger, active=True).count()
+    posted_ias19_run = EmployeeBenefitValuationRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unvalued_ias19_count = active_plans_count if (active_plans_count > 0 and not posted_ias19_run) else 0
+    checks.append({
+        "key": "unvalued_employee_benefits",
+        "label": "Unposted IAS 19 defined benefit valuation run",
+        "status": "WARN" if unvalued_ias19_count else "PASS",
+        "blocking": False,
+        "count": unvalued_ias19_count,
+    })
+
+    # Gate 30: IAS 10 Unresolved Adjusting Subsequent Events
+    SubsequentEvent = apps_registry.get_model("accounting", "SubsequentEvent")
+    unresolved_events_count = SubsequentEvent.objects.filter(
+        ledger=period.ledger, period=period, event_type="adjusting", status="open"
+    ).count()
+    checks.append({
+        "key": "unresolved_adjusting_events",
+        "label": "Unresolved IAS 10 adjusting events after the reporting period",
+        "status": "WARN" if unresolved_events_count else "PASS",
+        "blocking": False,
+        "count": unresolved_events_count,
+    })
+
+    # Gate 31: IAS 41 Biological Assets Fair Value Re-measurement check
+    BiologicalAsset = apps_registry.get_model("accounting", "BiologicalAsset")
+    BiologicalAssetValuationRun = apps_registry.get_model("accounting", "BiologicalAssetValuationRun")
+    active_bio_count = BiologicalAsset.objects.filter(
+        ledger=period.ledger, status="active", acquisition_date__lte=period.end
+    ).count()
+    posted_bio_run = BiologicalAssetValuationRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unvalued_bio_count = active_bio_count if (active_bio_count > 0 and not posted_bio_run) else 0
+    checks.append({
+        "key": "unvalued_biological_assets",
+        "label": "Unposted IAS 41 biological assets fair value measurement",
+        "status": "WARN" if unvalued_bio_count else "PASS",
+        "blocking": False,
+        "count": unvalued_bio_count,
+    })
+
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
     warnings_count = (
         orphan_warnings
@@ -1242,6 +1320,11 @@ def evaluate_period_close_readiness(apps_registry, period):
         + unassessed_hedges_count
         + unvested_sbp_count
         + uncomputed_eps_count
+        + unprocessed_assoc_count
+        + unposted_bc_count
+        + unvalued_ias19_count
+        + unresolved_events_count
+        + unvalued_bio_count
     )
 
     if blockers_count > 0:

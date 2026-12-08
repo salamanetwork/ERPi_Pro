@@ -3648,3 +3648,640 @@ def period_eps_run(request, pk):
         }
 
     return once(request, "accounting.ias33.run", {"period_id": period.id, **data}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def associate_investments(request):
+    from accounting.equity_associates import upsert_associate_investment
+    from accounting.models import AssociateInvestment
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = AssociateInvestment.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": a.id,
+                    "ledger_id": a.ledger_id,
+                    "code": a.code,
+                    "associate_name": a.associate_name,
+                    "ownership_pct": f"{a.ownership_pct:.4f}",
+                    "acquisition_date": a.acquisition_date.isoformat(),
+                    "initial_cost_base": f"{a.initial_cost_base:.2f}",
+                    "carrying_amount_base": f"{a.carrying_amount_base:.2f}",
+                    "cumulative_share_profit_base": f"{a.cumulative_share_profit_base:.2f}",
+                    "cumulative_dividends_base": f"{a.cumulative_dividends_base:.2f}",
+                    "status": a.status,
+                }
+                for a in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        a = upsert_associate_investment(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            associate_name=str(data["associate_name"]),
+            ownership_pct=data["ownership_pct"],
+            acquisition_date=date.fromisoformat(str(data["acquisition_date"])),
+            initial_cost_base=data["initial_cost_base"],
+            user=request.user,
+            status=str(data.get("status", AssociateInvestment.STATUS_ACTIVE)),
+            notes=str(data.get("notes", "")),
+        )
+        return {"id": a.id, "code": a.code, "associate_name": a.associate_name, "carrying_amount_base": f"{a.carrying_amount_base:.2f}"}
+
+    return once(request, "accounting.ias28.associate", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_associates_preview(request, pk):
+    from accounting.equity_associates import preview_period_associates
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_associates(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_associates_run(request, pk):
+    from accounting.equity_associates import execute_period_associates_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    data = body(request) if request.body else {}
+
+    def _exec():
+        r = execute_period_associates_run(
+            period.ledger_id,
+            period,
+            request.user,
+            profit_shares=data.get("profit_shares") or {},
+            dividends=data.get("dividends") or {},
+        )
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "total_share_of_profit_base": f"{r.total_share_of_profit_base:.2f}",
+            "total_dividends_received_base": f"{r.total_dividends_received_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.ias28.run", {"period_id": period.id, **data}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def business_combinations(request):
+    from accounting.business_combinations import create_business_combination
+    from accounting.models import BusinessCombination
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = BusinessCombination.objects.all().order_by("-acquisition_date", "code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": b.id,
+                    "ledger_id": b.ledger_id,
+                    "code": b.code,
+                    "acquiree_name": b.acquiree_name,
+                    "acquisition_date": b.acquisition_date.isoformat(),
+                    "ownership_acquired_pct": f"{b.ownership_acquired_pct:.4f}",
+                    "consideration_transferred_base": f"{b.consideration_transferred_base:.2f}",
+                    "non_controlling_interest_base": f"{b.non_controlling_interest_base:.2f}",
+                    "identifiable_net_assets_fv_base": f"{b.identifiable_net_assets_fv_base:.2f}",
+                    "goodwill_base": f"{b.goodwill_base:.2f}",
+                    "bargain_purchase_gain_base": f"{b.bargain_purchase_gain_base:.2f}",
+                    "status": b.status,
+                    "entry_id": b.entry_id,
+                }
+                for b in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        b = create_business_combination(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            acquiree_name=str(data["acquiree_name"]),
+            acquisition_date=date.fromisoformat(str(data["acquisition_date"])),
+            consideration_transferred_base=data["consideration_transferred_base"],
+            identifiable_net_assets_fv_base=data["identifiable_net_assets_fv_base"],
+            user=request.user,
+            ownership_acquired_pct=data.get("ownership_acquired_pct", "100.0000"),
+            non_controlling_interest_base=data.get("non_controlling_interest_base", "0.00"),
+            notes=str(data.get("notes", "")),
+        )
+        return {
+            "id": b.id,
+            "code": b.code,
+            "goodwill_base": f"{b.goodwill_base:.2f}",
+            "bargain_purchase_gain_base": f"{b.bargain_purchase_gain_base:.2f}",
+            "status": b.status,
+        }
+
+    return once(request, "accounting.ifrs3.combination", data, _exec)
+
+
+@endpoint("POST", module="accounting")
+def business_combination_post(request, pk):
+    from accounting.business_combinations import post_business_combination
+    from accounting.models import BusinessCombination
+
+    require(request.user, "accounting.post")
+    bc = BusinessCombination.objects.select_related("ledger").filter(pk=pk).first()
+    if bc is None:
+        raise Problem("not_found", 404)
+    data = body(request) if request.body else {}
+    period = None
+    if data.get("period_id"):
+        period = Period.objects.filter(pk=int(data["period_id"]), ledger=bc.ledger).first()
+    if period is None:
+        period = Period.objects.filter(ledger=bc.ledger, closed_at__isnull=True).order_by("-start").first() or Period.objects.filter(ledger=bc.ledger).order_by("-start").first()
+    if period is None:
+        raise Problem("no_period", 400)
+
+    def _exec():
+        r = post_business_combination(bc.id, period, request.user)
+        return {"id": r.id, "status": r.status, "goodwill_base": f"{r.goodwill_base:.2f}", "entry_id": r.entry_id}
+
+    return once(request, "accounting.ifrs3.post", {"id": bc.id, "period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def operating_segments(request):
+    from accounting.models import OperatingSegment
+    from accounting.segment_reporting import upsert_operating_segment
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = OperatingSegment.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": s.id,
+                    "ledger_id": s.ledger_id,
+                    "code": s.code,
+                    "name": s.name,
+                    "segment_type": s.segment_type,
+                    "cost_center_prefix": s.cost_center_prefix,
+                    "allocated_assets_base": f"{s.allocated_assets_base:.2f}",
+                    "allocated_liabilities_base": f"{s.allocated_liabilities_base:.2f}",
+                    "active": s.active,
+                }
+                for s in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        s = upsert_operating_segment(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            user=request.user,
+            segment_type=str(data.get("segment_type", OperatingSegment.TYPE_OPERATING)),
+            cost_center_prefix=str(data.get("cost_center_prefix", "")),
+            allocated_assets_base=data.get("allocated_assets_base", "0.00"),
+            allocated_liabilities_base=data.get("allocated_liabilities_base", "0.00"),
+            active=bool(data.get("active", True)),
+        )
+        return {"id": s.id, "code": s.code, "name": s.name}
+
+    return once(request, "accounting.ifrs8.segment", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_segment_report(request, pk):
+    from accounting.segment_reporting import compute_segment_report
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return compute_segment_report(period.ledger, period)
+
+
+@endpoint("GET", "POST", module="accounting")
+def employee_benefit_plans(request):
+    from accounting.employee_benefits import upsert_benefit_plan
+    from accounting.models import ActuarialBenefitPlan
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = ActuarialBenefitPlan.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": p.id,
+                    "ledger_id": p.ledger_id,
+                    "code": p.code,
+                    "name": p.name,
+                    "plan_type": p.plan_type,
+                    "discount_rate_pct": f"{p.discount_rate_pct:.4f}",
+                    "present_value_obligation_base": f"{p.present_value_obligation_base:.2f}",
+                    "plan_assets_fv_base": f"{p.plan_assets_fv_base:.2f}",
+                    "current_service_cost_base": f"{p.current_service_cost_base:.2f}",
+                    "actuarial_gain_loss_oci_base": f"{p.actuarial_gain_loss_oci_base:.2f}",
+                    "active": p.active,
+                }
+                for p in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        p = upsert_benefit_plan(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            user=request.user,
+            plan_type=str(data.get("plan_type", ActuarialBenefitPlan.TYPE_EOSB)),
+            discount_rate_pct=data.get("discount_rate_pct", "4.5000"),
+            present_value_obligation_base=data.get("present_value_obligation_base", "0.00"),
+            plan_assets_fv_base=data.get("plan_assets_fv_base", "0.00"),
+            current_service_cost_base=data.get("current_service_cost_base", "0.00"),
+            actuarial_gain_loss_oci_base=data.get("actuarial_gain_loss_oci_base", "0.00"),
+            active=bool(data.get("active", True)),
+        )
+        return {"id": p.id, "code": p.code, "name": p.name}
+
+    return once(request, "accounting.ias19.plan", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_employee_benefits_preview(request, pk):
+    from accounting.employee_benefits import preview_period_employee_benefits
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_employee_benefits(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_employee_benefits_run(request, pk):
+    from accounting.employee_benefits import execute_period_employee_benefits_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        r = execute_period_employee_benefits_run(period.ledger_id, period, request.user)
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "total_service_and_interest_cost_base": f"{r.total_service_and_interest_cost_base:.2f}",
+            "net_defined_benefit_liability_base": f"{r.net_defined_benefit_liability_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.ias19.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def related_parties(request):
+    from accounting.models import RelatedParty
+    from accounting.related_parties import upsert_related_party
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = RelatedParty.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": rp.id,
+                    "ledger_id": rp.ledger_id,
+                    "code": rp.code,
+                    "name": rp.name,
+                    "relationship_type": rp.relationship_type,
+                    "tax_id": rp.tax_id,
+                    "active": rp.active,
+                }
+                for rp in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        rp = upsert_related_party(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            user=request.user,
+            relationship_type=str(data.get("relationship_type", RelatedParty.REL_KMP)),
+            tax_id=str(data.get("tax_id", "")),
+            active=bool(data.get("active", True)),
+        )
+        return {"id": rp.id, "code": rp.code, "name": rp.name}
+
+    return once(request, "accounting.ias24.party", data, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def related_party_transactions(request):
+    from accounting.models import RelatedPartyTransaction
+    from accounting.related_parties import record_related_party_transaction
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = RelatedPartyTransaction.objects.select_related("related_party").all().order_by("-transaction_date", "-id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        if request.GET.get("period_id"):
+            qs = qs.filter(period_id=int(request.GET["period_id"]))
+        return {
+            "items": [
+                {
+                    "id": tx.id,
+                    "period_id": tx.period_id,
+                    "related_party_id": tx.related_party_id,
+                    "related_party_name": tx.related_party.name,
+                    "relationship_type": tx.related_party.relationship_type,
+                    "transaction_date": tx.transaction_date.isoformat(),
+                    "nature": tx.nature,
+                    "description": tx.description,
+                    "transaction_amount_base": f"{tx.transaction_amount_base:.2f}",
+                    "outstanding_balance_base": f"{tx.outstanding_balance_base:.2f}",
+                    "arms_length": tx.arms_length,
+                }
+                for tx in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+    period = Period.objects.filter(pk=int(data["period_id"])).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        tx = record_related_party_transaction(
+            ledger_id=int(data["ledger_id"]),
+            period=period,
+            related_party_id=int(data["related_party_id"]),
+            transaction_date=date.fromisoformat(str(data["transaction_date"])),
+            description=str(data["description"]),
+            transaction_amount_base=data["transaction_amount_base"],
+            user=request.user,
+            nature=str(data.get("nature", RelatedPartyTransaction.NATURE_GOODS_SERVICES)),
+            outstanding_balance_base=data.get("outstanding_balance_base", "0.00"),
+            arms_length=bool(data.get("arms_length", True)),
+        )
+        return {"id": tx.id, "transaction_amount_base": f"{tx.transaction_amount_base:.2f}"}
+
+    return once(request, "accounting.ias24.tx", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_related_party_disclosures(request, pk):
+    from accounting.related_parties import get_related_party_disclosure_report
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return get_related_party_disclosure_report(period.ledger, period)
+
+
+@endpoint("GET", "POST", module="accounting")
+def subsequent_events(request):
+    from accounting.models import SubsequentEvent
+    from accounting.subsequent_events import upsert_subsequent_event
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = SubsequentEvent.objects.all().order_by("-event_date", "code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        if request.GET.get("period_id"):
+            qs = qs.filter(period_id=int(request.GET["period_id"]))
+        return {
+            "items": [
+                {
+                    "id": e.id,
+                    "period_id": e.period_id,
+                    "code": e.code,
+                    "title": e.title,
+                    "event_date": e.event_date.isoformat(),
+                    "event_type": e.event_type,
+                    "financial_impact_base": f"{e.financial_impact_base:.2f}",
+                    "status": e.status,
+                    "entry_id": e.entry_id,
+                }
+                for e in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+    period = Period.objects.filter(pk=int(data["period_id"])).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        e = upsert_subsequent_event(
+            ledger_id=int(data["ledger_id"]),
+            period=period,
+            code=str(data["code"]),
+            title=str(data["title"]),
+            event_date=date.fromisoformat(str(data["event_date"])),
+            user=request.user,
+            event_type=str(data.get("event_type", SubsequentEvent.TYPE_NON_ADJUSTING)),
+            financial_impact_base=data.get("financial_impact_base", "0.00"),
+            description=str(data.get("description", "")),
+        )
+        return {"id": e.id, "code": e.code, "status": e.status}
+
+    return once(request, "accounting.ias10.event", data, _exec)
+
+
+@endpoint("POST", module="accounting")
+def subsequent_event_resolve(request, pk):
+    from accounting.models import SubsequentEvent
+    from accounting.subsequent_events import resolve_subsequent_event
+
+    require(request.user, "accounting.post")
+    ev = SubsequentEvent.objects.filter(pk=pk).first()
+    if ev is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        r = resolve_subsequent_event(ev.id, request.user)
+        return {"id": r.id, "status": r.status, "entry_id": r.entry_id}
+
+    return once(request, "accounting.ias10.resolve", {"id": ev.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def biological_assets(request):
+    from accounting.agriculture import upsert_biological_asset
+    from accounting.models import BiologicalAsset
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = BiologicalAsset.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": a.id,
+                    "ledger_id": a.ledger_id,
+                    "code": a.code,
+                    "name": a.name,
+                    "category": a.category,
+                    "acquisition_date": a.acquisition_date.isoformat(),
+                    "quantity": f"{a.quantity:.2f}",
+                    "carrying_amount_base": f"{a.carrying_amount_base:.2f}",
+                    "fair_value_less_costs_to_sell_base": f"{a.fair_value_less_costs_to_sell_base:.2f}",
+                    "status": a.status,
+                }
+                for a in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        a = upsert_biological_asset(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            acquisition_date=date.fromisoformat(str(data["acquisition_date"])),
+            carrying_amount_base=data["carrying_amount_base"],
+            fair_value_less_costs_to_sell_base=data["fair_value_less_costs_to_sell_base"],
+            user=request.user,
+            category=str(data.get("category", BiologicalAsset.CATEGORY_CROPS)),
+            quantity=data.get("quantity", "1.00"),
+            status=str(data.get("status", BiologicalAsset.STATUS_ACTIVE)),
+            notes=str(data.get("notes", "")),
+        )
+        return {"id": a.id, "code": a.code, "name": a.name}
+
+    return once(request, "accounting.ias41.asset", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_biological_assets_preview(request, pk):
+    from accounting.agriculture import preview_period_biological_assets
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_biological_assets(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_biological_assets_run(request, pk):
+    from accounting.agriculture import execute_period_biological_assets_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        r = execute_period_biological_assets_run(period.ledger_id, period, request.user)
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "total_fv_gain_loss_base": f"{r.total_fv_gain_loss_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.ias41.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def ifrs18_mpms(request):
+    from accounting.ifrs18_presentation import upsert_ifrs18_mpm
+    from accounting.models import ManagementPerformanceMeasure
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = ManagementPerformanceMeasure.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": m.id,
+                    "ledger_id": m.ledger_id,
+                    "code": m.code,
+                    "name": m.name,
+                    "subtotal_category": m.subtotal_category,
+                    "adjustment_amount_base": f"{m.adjustment_amount_base:.2f}",
+                    "tax_effect_base": f"{m.tax_effect_base:.2f}",
+                    "nci_effect_base": f"{m.nci_effect_base:.2f}",
+                    "rationale": m.rationale,
+                    "active": m.active,
+                }
+                for m in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        m = upsert_ifrs18_mpm(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            user=request.user,
+            subtotal_category=str(data.get("subtotal_category", ManagementPerformanceMeasure.CATEGORY_OPERATING)),
+            adjustment_amount_base=data.get("adjustment_amount_base", "0.00"),
+            tax_effect_base=data.get("tax_effect_base", "0.00"),
+            nci_effect_base=data.get("nci_effect_base", "0.00"),
+            rationale=str(data.get("rationale", "")),
+            active=bool(data.get("active", True)),
+        )
+        return {"id": m.id, "code": m.code, "name": m.name}
+
+    return once(request, "accounting.ifrs18.mpm", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_ifrs18_statement(request, pk):
+    from accounting.ifrs18_presentation import generate_ifrs18_income_statement
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return generate_ifrs18_income_statement(period.ledger, period)

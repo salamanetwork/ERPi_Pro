@@ -6,7 +6,7 @@ function queryPage(){return new URLSearchParams({page:String(pg.value),page_size
 
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { allows, api, createRequest, type Workspace } from './api'
+import { allows, api, createRequest, requestKey, type Workspace } from './api'
 import { locale, message, t } from './i18n'
 
 type Account = {id: number; code: string; name: string; kind: string; parent_id: number | null; detail: boolean; control: boolean; active: boolean}
@@ -585,10 +585,244 @@ async function postings(before?: number) {
 function navigate(section: string) {
   void router.push('/accounting/' + section)
 }
+type IfrsStandardTab = 'ias20' | 'ias40' | 'ifrs5' | 'ifrs9' | 'ifrs2' | 'ias33' | 'ias28' | 'ifrs3' | 'ifrs8' | 'ias19' | 'ias24' | 'ias10' | 'ias41' | 'ifrs18'
+const ifrsSubTab = ref<IfrsStandardTab>('ias20')
+const ifrsPeriodId = ref<number | ''>('')
+const ifrsPreview = ref<Record<string, unknown> | null>(null)
+const ifrsRunResult = ref<Record<string, unknown> | null>(null)
+const ias20Grants = ref<Array<Record<string, unknown>>>([])
+const ias40Properties = ref<Array<Record<string, unknown>>>([])
+const ifrs5Assets = ref<Array<Record<string, unknown>>>([])
+const ifrs9Hedges = ref<Array<Record<string, unknown>>>([])
+const ifrs2Plans = ref<Array<Record<string, unknown>>>([])
+const ias33Capital = ref<Array<Record<string, unknown>>>([])
+const ias28Associates = ref<Array<Record<string, unknown>>>([])
+const ifrs3Combinations = ref<Array<Record<string, unknown>>>([])
+const ifrs8Segments = ref<Array<Record<string, unknown>>>([])
+const ias19Plans = ref<Array<Record<string, unknown>>>([])
+const ias24Parties = ref<Array<Record<string, unknown>>>([])
+const ias24Transactions = ref<Array<Record<string, unknown>>>([])
+const ias10Events = ref<Array<Record<string, unknown>>>([])
+const ias41Assets = ref<Array<Record<string, unknown>>>([])
+const ifrs18Mpms = ref<Array<Record<string, unknown>>>([])
+const epsProfitOverride = ref('')
+
+const ias20Form = ref({ code: '', title: '', grant_type: 'asset', grant_amount_base: '', grant_date: '', useful_life_months: 60, conditions_met: true, notes: '' })
+const ias40Form = ref({ code: '', name: '', measurement_model: 'fair_value', acquisition_date: '', initial_cost_base: '', latest_fair_value_base: '', useful_life_months: 240, notes: '' })
+const ifrs5Form = ref({ code: '', name: '', classification_date: '', initial_carrying_amount_base: '', fair_value_less_costs_to_sell_base: '', is_discontinued_operation: false, notes: '' })
+const ifrs9Form = ref({ code: '', name: '', hedge_type: 'cash_flow', hedged_item_description: '', notional_amount_base: '', designation_date: '', maturity_date: '', instrument_fv_change_base: '0.00', hedged_item_fv_change_base: '0.00', notes: '' })
+const ifrs2Form = ref({ code: '', name: '', settlement_type: 'equity', grant_date: '', granted_units: '', grant_date_fair_value_base: '', vesting_months: 36, elapsed_months: 0, expected_forfeiture_rate_pct: '0.0000', current_fair_value_base: '', notes: '' })
+const ias33Form = ref({ code: '', name: '', share_class: 'ordinary', shares_count: '', effective_date: '', weighting_factor: '1.0000', preference_dividend_base: '0.00', incremental_earnings_effect_base: '0.00', active: true })
+const ias28Form = ref({ code: '', associate_name: '', ownership_pct: '25.0000', acquisition_date: '', initial_cost_base: '', notes: '' })
+const ias28ShareProfit = ref('0.00')
+const ias28Dividends = ref('0.00')
+const ifrs3Form = ref({ code: '', acquiree_name: '', acquisition_date: '', ownership_acquired_pct: '100.0000', consideration_transferred_base: '', non_controlling_interest_base: '0.00', identifiable_net_assets_fv_base: '', notes: '' })
+const ifrs8Form = ref({ code: '', name: '', segment_type: 'operating', cost_center_prefix: '', allocated_assets_base: '0.00', allocated_liabilities_base: '0.00', active: true })
+const ias19Form = ref({ code: '', name: '', plan_type: 'eosb', discount_rate_pct: '4.5000', present_value_obligation_base: '0.00', plan_assets_fv_base: '0.00', current_service_cost_base: '0.00', actuarial_gain_loss_oci_base: '0.00', active: true })
+const ias24PartyForm = ref({ code: '', name: '', relationship_type: 'kmp', tax_id: '', active: true })
+const ias24TxForm = ref({ related_party_id: '', transaction_date: '', nature: 'goods_services', description: '', transaction_amount_base: '', outstanding_balance_base: '0.00', arms_length: true })
+const ias10Form = ref({ code: '', title: '', event_date: '', event_type: 'non_adjusting', financial_impact_base: '0.00', description: '' })
+const ias41Form = ref({ code: '', name: '', category: 'consumable_crops', acquisition_date: '', quantity: '1.00', carrying_amount_base: '', fair_value_less_costs_to_sell_base: '', notes: '' })
+const ifrs18Form = ref({ code: '', name: '', subtotal_category: 'operating', adjustment_amount_base: '0.00', tax_effect_base: '0.00', nci_effect_base: '0.00', rationale: '', active: true })
+
+function activeIfrsPeriodId(): number | undefined {
+  if (typeof ifrsPeriodId.value === 'number') return ifrsPeriodId.value
+  if (typeof readinessPeriodId.value === 'number') {
+    ifrsPeriodId.value = readinessPeriodId.value
+    return readinessPeriodId.value
+  }
+  const openP = config.value?.periods?.find(p => !p.closed_at) ?? config.value?.periods?.[0]
+  if (openP) {
+    ifrsPeriodId.value = openP.id
+    return openP.id
+  }
+  return undefined
+}
+
+async function loadIfrsStandardsData() {
+  const pid = activeIfrsPeriodId()
+  const pidQuery = pid ? `&period_id=${pid}` : ''
+  const [g, ip, hfs, hdg, sbp, eps, assoc, bc, seg, ben, rp, rptx, evt, bio, mpm] = await Promise.all([
+    api<{items: Array<Record<string, unknown>>}>('/accounting/government-grants?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/investment-properties?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/held-for-sale?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/hedging-instruments?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/share-based-payments?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/share-capital?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/associate-investments?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/business-combinations?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/operating-segments?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/employee-benefit-plans?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/related-parties?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>(`/accounting/related-party-transactions?ledger_id=1${pidQuery}`),
+    api<{items: Array<Record<string, unknown>>}>(`/accounting/subsequent-events?ledger_id=1${pidQuery}`),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/biological-assets?ledger_id=1'),
+    api<{items: Array<Record<string, unknown>>}>('/accounting/ifrs18-mpms?ledger_id=1'),
+  ])
+  ias20Grants.value = g.items ?? []
+  ias40Properties.value = ip.items ?? []
+  ifrs5Assets.value = hfs.items ?? []
+  ifrs9Hedges.value = hdg.items ?? []
+  ifrs2Plans.value = sbp.items ?? []
+  ias33Capital.value = eps.items ?? []
+  ias28Associates.value = assoc.items ?? []
+  ifrs3Combinations.value = bc.items ?? []
+  ifrs8Segments.value = seg.items ?? []
+  ias19Plans.value = ben.items ?? []
+  ias24Parties.value = rp.items ?? []
+  ias24Transactions.value = rptx.items ?? []
+  ias10Events.value = evt.items ?? []
+  ias41Assets.value = bio.items ?? []
+  ifrs18Mpms.value = mpm.items ?? []
+}
+
+function submitIfrsEntity(kind: IfrsStandardTab | 'ias24_tx') {
+  const pid = activeIfrsPeriodId()
+  void run(async () => {
+    if (kind === 'ias20') {
+      await api('/accounting/government-grants', 'POST', { ledger_id: 1, ...ias20Form.value }, requestKey())
+      ias20Form.value = { code: '', title: '', grant_type: 'asset', grant_amount_base: '', grant_date: '', useful_life_months: 60, conditions_met: true, notes: '' }
+    } else if (kind === 'ias40') {
+      const fv = ias40Form.value.latest_fair_value_base || ias40Form.value.initial_cost_base
+      await api('/accounting/investment-properties', 'POST', { ledger_id: 1, ...ias40Form.value, latest_fair_value_base: fv }, requestKey())
+      ias40Form.value = { code: '', name: '', measurement_model: 'fair_value', acquisition_date: '', initial_cost_base: '', latest_fair_value_base: '', useful_life_months: 240, notes: '' }
+    } else if (kind === 'ifrs5') {
+      await api('/accounting/held-for-sale', 'POST', { ledger_id: 1, ...ifrs5Form.value }, requestKey())
+      ifrs5Form.value = { code: '', name: '', classification_date: '', initial_carrying_amount_base: '', fair_value_less_costs_to_sell_base: '', is_discontinued_operation: false, notes: '' }
+    } else if (kind === 'ifrs9') {
+      await api('/accounting/hedging-instruments', 'POST', { ledger_id: 1, ...ifrs9Form.value }, requestKey())
+      ifrs9Form.value = { code: '', name: '', hedge_type: 'cash_flow', hedged_item_description: '', notional_amount_base: '', designation_date: '', maturity_date: '', instrument_fv_change_base: '0.00', hedged_item_fv_change_base: '0.00', notes: '' }
+    } else if (kind === 'ifrs2') {
+      const payload: Record<string, unknown> = { ledger_id: 1, ...ifrs2Form.value }
+      if (!payload.current_fair_value_base) delete payload.current_fair_value_base
+      await api('/accounting/share-based-payments', 'POST', payload, requestKey())
+      ifrs2Form.value = { code: '', name: '', settlement_type: 'equity', grant_date: '', granted_units: '', grant_date_fair_value_base: '', vesting_months: 36, elapsed_months: 0, expected_forfeiture_rate_pct: '0.0000', current_fair_value_base: '', notes: '' }
+    } else if (kind === 'ias33') {
+      await api('/accounting/share-capital', 'POST', { ledger_id: 1, ...ias33Form.value }, requestKey())
+      ias33Form.value = { code: '', name: '', share_class: 'ordinary', shares_count: '', effective_date: '', weighting_factor: '1.0000', preference_dividend_base: '0.00', incremental_earnings_effect_base: '0.00', active: true }
+    } else if (kind === 'ias28') {
+      await api('/accounting/associate-investments', 'POST', { ledger_id: 1, ...ias28Form.value }, requestKey())
+      ias28Form.value = { code: '', associate_name: '', ownership_pct: '25.0000', acquisition_date: '', initial_cost_base: '', notes: '' }
+    } else if (kind === 'ifrs3') {
+      await api('/accounting/business-combinations', 'POST', { ledger_id: 1, ...ifrs3Form.value }, requestKey())
+      ifrs3Form.value = { code: '', acquiree_name: '', acquisition_date: '', ownership_acquired_pct: '100.0000', consideration_transferred_base: '', non_controlling_interest_base: '0.00', identifiable_net_assets_fv_base: '', notes: '' }
+    } else if (kind === 'ifrs8') {
+      await api('/accounting/operating-segments', 'POST', { ledger_id: 1, ...ifrs8Form.value }, requestKey())
+      ifrs8Form.value = { code: '', name: '', segment_type: 'operating', cost_center_prefix: '', allocated_assets_base: '0.00', allocated_liabilities_base: '0.00', active: true }
+    } else if (kind === 'ias19') {
+      await api('/accounting/employee-benefit-plans', 'POST', { ledger_id: 1, ...ias19Form.value }, requestKey())
+      ias19Form.value = { code: '', name: '', plan_type: 'eosb', discount_rate_pct: '4.5000', present_value_obligation_base: '0.00', plan_assets_fv_base: '0.00', current_service_cost_base: '0.00', actuarial_gain_loss_oci_base: '0.00', active: true }
+    } else if (kind === 'ias24') {
+      await api('/accounting/related-parties', 'POST', { ledger_id: 1, ...ias24PartyForm.value }, requestKey())
+      ias24PartyForm.value = { code: '', name: '', relationship_type: 'kmp', tax_id: '', active: true }
+    } else if (kind === 'ias24_tx') {
+      if (!pid) return
+      await api('/accounting/related-party-transactions', 'POST', { ledger_id: 1, period_id: pid, ...ias24TxForm.value }, requestKey())
+      ias24TxForm.value = { related_party_id: '', transaction_date: '', nature: 'goods_services', description: '', transaction_amount_base: '', outstanding_balance_base: '0.00', arms_length: true }
+    } else if (kind === 'ias10') {
+      if (!pid) return
+      await api('/accounting/subsequent-events', 'POST', { ledger_id: 1, period_id: pid, ...ias10Form.value }, requestKey())
+      ias10Form.value = { code: '', title: '', event_date: '', event_type: 'non_adjusting', financial_impact_base: '0.00', description: '' }
+    } else if (kind === 'ias41') {
+      await api('/accounting/biological-assets', 'POST', { ledger_id: 1, ...ias41Form.value }, requestKey())
+      ias41Form.value = { code: '', name: '', category: 'consumable_crops', acquisition_date: '', quantity: '1.00', carrying_amount_base: '', fair_value_less_costs_to_sell_base: '', notes: '' }
+    } else if (kind === 'ifrs18') {
+      await api('/accounting/ifrs18-mpms', 'POST', { ledger_id: 1, ...ifrs18Form.value }, requestKey())
+      ifrs18Form.value = { code: '', name: '', subtotal_category: 'operating', adjustment_amount_base: '0.00', tax_effect_base: '0.00', nci_effect_base: '0.00', rationale: '', active: true }
+    }
+    await loadIfrsStandardsData()
+    notice.value = t('Record saved.')
+  })
+}
+
+function previewIfrsPeriod(kind: IfrsStandardTab) {
+  const pid = activeIfrsPeriodId()
+  if (!pid) return
+  const slugMap: Partial<Record<IfrsStandardTab, string>> = {
+    ias20: 'government-grants-preview',
+    ias40: 'investment-properties-preview',
+    ifrs5: 'held-for-sale-preview',
+    ifrs9: 'hedges-preview',
+    ifrs2: 'sbp-preview',
+    ias33: 'eps-preview',
+    ias28: 'associates-preview',
+    ifrs8: 'segment-report',
+    ias19: 'employee-benefits-preview',
+    ias24: 'related-party-disclosures',
+    ias41: 'biological-assets-preview',
+    ifrs18: 'ifrs18-statement',
+  }
+  const slug = slugMap[kind]
+  if (!slug) return
+  const qs = kind === 'ias33' && epsProfitOverride.value.trim() ? `?net_profit_override=${encodeURIComponent(epsProfitOverride.value.trim())}` : ''
+  void run(async () => {
+    ifrsPreview.value = await api<Record<string, unknown>>(`/accounting/periods/${pid}/${slug}${qs}`)
+  })
+}
+
+function executeIfrsPeriod(kind: IfrsStandardTab) {
+  const pid = activeIfrsPeriodId()
+  if (!pid) return
+  const slugMap: Partial<Record<IfrsStandardTab, string>> = {
+    ias20: 'government-grants-run',
+    ias40: 'investment-properties-run',
+    ifrs5: 'held-for-sale-run',
+    ifrs9: 'hedges-run',
+    ifrs2: 'sbp-run',
+    ias33: 'eps-run',
+    ias28: 'associates-run',
+    ias19: 'employee-benefits-run',
+    ias41: 'biological-assets-run',
+  }
+  const slug = slugMap[kind]
+  if (!slug) return
+  let bodyPayload: Record<string, unknown> = {}
+  if (kind === 'ias33' && epsProfitOverride.value.trim()) {
+    bodyPayload = { net_profit_override: epsProfitOverride.value.trim() }
+  } else if (kind === 'ias28') {
+    const shares: Record<string, string> = {}
+    const divs: Record<string, string> = {}
+    for (const inv of ias28Associates.value) {
+      const code = String(inv.code ?? '')
+      if (code) {
+        shares[code] = ias28ShareProfit.value || '0.00'
+        divs[code] = ias28Dividends.value || '0.00'
+      }
+    }
+    bodyPayload = { profit_shares: shares, dividends: divs }
+  }
+  void run(async () => {
+    ifrsRunResult.value = await api<Record<string, unknown>>(`/accounting/periods/${pid}/${slug}`, 'POST', bodyPayload, requestKey())
+    await loadIfrsStandardsData()
+    if (typeof readinessPeriodId.value === 'number') await loadPeriodReadiness(readinessPeriodId.value)
+    notice.value = t('Period run executed.')
+  })
+}
+
+function postBusinessCombinationAction(id: unknown) {
+  const pid = activeIfrsPeriodId()
+  void run(async () => {
+    ifrsRunResult.value = await api<Record<string, unknown>>(`/accounting/business-combinations/${id}/post`, 'POST', pid ? { period_id: pid } : {}, requestKey())
+    await loadIfrsStandardsData()
+    if (typeof readinessPeriodId.value === 'number') await loadPeriodReadiness(readinessPeriodId.value)
+    notice.value = t('Period run executed.')
+  })
+}
+
+function resolveSubsequentEventAction(id: unknown) {
+  void run(async () => {
+    ifrsRunResult.value = await api<Record<string, unknown>>(`/accounting/subsequent-events/${id}/resolve`, 'POST', {}, requestKey())
+    await loadIfrsStandardsData()
+    if (typeof readinessPeriodId.value === 'number') await loadPeriodReadiness(readinessPeriodId.value)
+    notice.value = t('Record saved.')
+  })
+}
+
 function showSetup(section: string) {
   if (section === 'periods') navigate('periods')
   else {
     setupForm.value = section
+    if (section === 'standards') void loadIfrsStandardsData()
     if (route.params.section === 'periods') navigate('setup')
   }
 }
@@ -843,6 +1077,21 @@ function navigateToAuditTarget(section: string) {
       provenancePeriodId.value = readinessPeriodId.value
     }
     navigate('reports')
+  } else if (['government_grants', 'investment_properties', 'held_for_sale', 'hedges', 'sbp', 'eps', 'standards'].includes(section)) {
+    const subMap: Record<string, 'ias20' | 'ias40' | 'ifrs5' | 'ifrs9' | 'ifrs2' | 'ias33'> = {
+      government_grants: 'ias20',
+      investment_properties: 'ias40',
+      held_for_sale: 'ifrs5',
+      hedges: 'ifrs9',
+      sbp: 'ifrs2',
+      eps: 'ias33',
+    }
+    if (subMap[section]) ifrsSubTab.value = subMap[section]
+    if (typeof readinessPeriodId.value === 'number') {
+      ifrsPeriodId.value = readinessPeriodId.value
+    }
+    showSetup('standards')
+    void loadIfrsStandardsData()
   }
 }
 function readinessCheckTitle(key: string) {
@@ -855,6 +1104,12 @@ function readinessCheckTitle(key: string) {
   if (key === 'provenance_exceptions') return t('Prepayment provenance')
   if (key === 'unposted_period_depreciation') return t('Period-end asset depreciation')
   if (key === 'unposted_period_amortization') return t('Period-end amortization schedules')
+  if (key === 'unamortized_government_grants') return t('Period-end government grants recognition (IAS 20)')
+  if (key === 'unvalued_investment_properties') return t('Period-end investment property valuation (IAS 40)')
+  if (key === 'unassessed_held_for_sale_assets') return t('Period-end held-for-sale assessment (IFRS 5)')
+  if (key === 'unassessed_hedge_instruments') return t('Period-end hedge effectiveness assessment (IFRS 9)')
+  if (key === 'unvested_share_based_payments') return t('Period-end share-based payment vesting (IFRS 2)')
+  if (key === 'uncomputed_earnings_per_share') return t('Period-end earnings per share computation (IAS 33)')
   return t(key)
 }
 function cutover(activate = false) {
@@ -1942,7 +2197,7 @@ import DateInput from './DateInput.vue'
   </template>
   <template v-if="tab === 'Accounting setup' && config">
     <nav class="section-tabs">
-      <button v-for="item in [{id:'accounts',label: t('Chart of accounts')},{id:'periods',label: t('Financial periods')},{id:'rules',label: t('Posting rules')},{id:'cutover',label: t('Cutover')},{id:'references',label: t('Reference data')},{id:'rates',label: t('Exchange rates')},{id:'revaluation',label: t('FX revaluation')},{id:'amortization',label: t('Amortization')}]" :key="item.id" class="tab-link"
+      <button v-for="item in [{id:'accounts',label: t('Chart of accounts')},{id:'periods',label: t('Financial periods')},{id:'rules',label: t('Posting rules')},{id:'cutover',label: t('Cutover')},{id:'references',label: t('Reference data')},{id:'rates',label: t('Exchange rates')},{id:'revaluation',label: t('FX revaluation')},{id:'amortization',label: t('Amortization')},{id:'standards',label: t('IFRS / IAS Standards')}]" :key="item.id" class="tab-link"
         :aria-current="form === item.id ? 'page' : undefined" @click="showSetup(item.id)">{{ t(item.label) }}</button>
     </nav>
     <template v-if="form === 'accounts'">
@@ -2852,6 +3107,458 @@ import DateInput from './DateInput.vue'
           </table>
         </div>
       </section>
+    </template>
+    <template v-if="form === 'standards'">
+      <section class="panel" style="margin-block-end: 14px;">
+        <div class="row-actions" style="justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <h2 style="margin: 0;">{{ t('IFRS / IAS Accounting Standards') }}</h2>
+            <p class="muted" style="margin: 2px 0 0;">IAS 20 · IAS 40 · IFRS 5 · IFRS 9 · IFRS 2 · IAS 33 · IAS 28 · IFRS 3 · IFRS 8 · IAS 19 · IAS 24 · IAS 10 · IAS 41 · IFRS 18</p>
+          </div>
+          <div class="row-actions" style="gap: 8px; align-items: flex-end; flex-wrap: wrap;">
+            <div class="field-wrap">
+              <label>{{ t('Financial periods') }}
+                <select v-model="ifrsPeriodId" @change="ifrsPreview = null; ifrsRunResult = null; void loadIfrsStandardsData()">
+                  <option v-for="p in (config?.periods ?? [])" :key="p.id" :value="p.id">{{ p.start }} → {{ p.end }}</option>
+                </select>
+              </label>
+            </div>
+            <button type="button" class="secondary" :disabled="busy" @click="run(loadIfrsStandardsData)">{{ t('Refresh') }}</button>
+          </div>
+        </div>
+        <nav class="section-tabs" style="margin-block-start: 12px; flex-wrap: wrap;">
+          <button v-for="st in [{id:'ias20',label: t('IAS 20 Grants')},{id:'ias40',label: t('IAS 40 Property')},{id:'ifrs5',label: t('IFRS 5 Held for Sale')},{id:'ifrs9',label: t('IFRS 9 Hedges')},{id:'ifrs2',label: t('IFRS 2 Share-based')},{id:'ias33',label: t('IAS 33 EPS')},{id:'ias28',label: t('IAS 28 Associates')},{id:'ifrs3',label: t('IFRS 3 Combinations')},{id:'ifrs8',label: t('IFRS 8 Segments')},{id:'ias19',label: t('IAS 19 Benefits')},{id:'ias24',label: t('IAS 24 Related Parties')},{id:'ias10',label: t('IAS 10 Events')},{id:'ias41',label: t('IAS 41 Agriculture')},{id:'ifrs18',label: t('IFRS 18 Presentation')}]" :key="st.id" type="button" class="tab-link"
+            :aria-current="ifrsSubTab === st.id ? 'page' : undefined" @click="ifrsSubTab = st.id as IfrsStandardTab; ifrsPreview = null; ifrsRunResult = null">{{ st.label }}</button>
+        </nav>
+      </section>
+
+      <!-- IAS 20 Government Grants -->
+      <template v-if="ifrsSubTab === 'ias20'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ias20')">
+          <h3>{{ t('New Government Grant (IAS 20)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ias20Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Title') }}<input v-model="ias20Form.title" required maxlength="160"></label></div>
+          <div class="field-wrap"><label>{{ t('Grant type') }}<select v-model="ias20Form.grant_type"><option value="asset">{{ t('Asset-related') }}</option><option value="income">{{ t('Income-related') }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('Grant amount') }}<input v-model="ias20Form.grant_amount_base" required inputmode="decimal"></label></div>
+          <DateInput :label="t('Grant date')" v-model="ias20Form.grant_date" required type="date" />
+          <div class="field-wrap"><label>{{ t('Useful life (months)') }}<input v-model.number="ias20Form.useful_life_months" type="number" min="1"></label></div>
+          <label class="checkbox-row"><input type="checkbox" v-model="ias20Form.conditions_met"> {{ t('Grant conditions satisfied') }}</label>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ias20')">{{ t('Preview') }}</button>
+            <button type="button" class="primary" :disabled="busy || !ifrsPeriodId" @click="executeIfrsPeriod('ias20')">{{ t('Execute period run') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Title') }}</th><th>{{ t('Type') }}</th><th>{{ t('Grant date') }}</th><th class="num">{{ t('Grant amount') }}</th><th class="num">{{ t('Recognized') }}</th><th>{{ t('Status') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="g in ias20Grants" :key="String(g.id)">
+                <td>{{ g.code }}</td><td>{{ g.title }}</td><td>{{ g.grant_type }}</td><td>{{ g.grant_date }}</td><td class="num">{{ g.grant_amount_base }}</td><td class="num">{{ g.recognized_to_date_base }}</td><td>{{ g.status }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ias20Grants.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IAS 40 Investment Property -->
+      <template v-if="ifrsSubTab === 'ias40'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ias40')">
+          <h3>{{ t('Investment Property (IAS 40)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ias40Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Name') }}<input v-model="ias40Form.name" required maxlength="160"></label></div>
+          <div class="field-wrap"><label>{{ t('Measurement model') }}<select v-model="ias40Form.measurement_model"><option value="fair_value">{{ t('Fair value model') }}</option><option value="cost">{{ t('Cost model') }}</option></select></label></div>
+          <DateInput :label="t('Acquisition date')" v-model="ias40Form.acquisition_date" required type="date" />
+          <div class="field-wrap"><label>{{ t('Initial cost') }}<input v-model="ias40Form.initial_cost_base" required inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Latest fair value') }}<input v-model="ias40Form.latest_fair_value_base" inputmode="decimal"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ias40')">{{ t('Preview') }}</button>
+            <button type="button" class="primary" :disabled="busy || !ifrsPeriodId" @click="executeIfrsPeriod('ias40')">{{ t('Execute period run') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Measurement model') }}</th><th class="num">{{ t('Initial cost') }}</th><th class="num">{{ t('Carrying amount') }}</th><th class="num">{{ t('Latest fair value') }}</th><th>{{ t('Status') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="p in ias40Properties" :key="String(p.id)">
+                <td>{{ p.code }}</td><td>{{ p.name }}</td><td>{{ p.measurement_model }}</td><td class="num">{{ p.initial_cost_base }}</td><td class="num">{{ p.carrying_amount_base }}</td><td class="num">{{ p.latest_fair_value_base }}</td><td>{{ p.status }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ias40Properties.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IFRS 5 Held-for-Sale Assets -->
+      <template v-if="ifrsSubTab === 'ifrs5'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ifrs5')">
+          <h3>{{ t('Non-Current Asset Held for Sale (IFRS 5)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ifrs5Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Name') }}<input v-model="ifrs5Form.name" required maxlength="160"></label></div>
+          <DateInput :label="t('Classification date')" v-model="ifrs5Form.classification_date" required type="date" />
+          <div class="field-wrap"><label>{{ t('Carrying amount') }}<input v-model="ifrs5Form.initial_carrying_amount_base" required inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Fair value less costs to sell') }}<input v-model="ifrs5Form.fair_value_less_costs_to_sell_base" required inputmode="decimal"></label></div>
+          <label class="checkbox-row"><input type="checkbox" v-model="ifrs5Form.is_discontinued_operation"> {{ t('Discontinued operation') }}</label>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ifrs5')">{{ t('Preview') }}</button>
+            <button type="button" class="primary" :disabled="busy || !ifrsPeriodId" @click="executeIfrsPeriod('ifrs5')">{{ t('Execute period run') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Classification date') }}</th><th class="num">{{ t('Carrying amount') }}</th><th class="num">{{ t('Fair value less costs to sell') }}</th><th>{{ t('Status') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="a in ifrs5Assets" :key="String(a.id)">
+                <td>{{ a.code }}</td><td>{{ a.name }}</td><td>{{ a.classification_date }}</td><td class="num">{{ a.carrying_amount_base }}</td><td class="num">{{ a.fair_value_less_costs_to_sell_base }}</td><td>{{ a.status }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ifrs5Assets.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IFRS 9 Hedge Accounting -->
+      <template v-if="ifrsSubTab === 'ifrs9'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ifrs9')">
+          <h3>{{ t('Hedging Instrument (IFRS 9)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ifrs9Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Name') }}<input v-model="ifrs9Form.name" required maxlength="160"></label></div>
+          <div class="field-wrap"><label>{{ t('Hedge type') }}<select v-model="ifrs9Form.hedge_type"><option value="cash_flow">{{ t('Cash flow hedge') }}</option><option value="fair_value">{{ t('Fair value hedge') }}</option><option value="net_investment">{{ t('Net investment hedge') }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('Hedged item') }}<input v-model="ifrs9Form.hedged_item_description" required maxlength="200"></label></div>
+          <div class="field-wrap"><label>{{ t('Notional amount') }}<input v-model="ifrs9Form.notional_amount_base" required inputmode="decimal"></label></div>
+          <DateInput :label="t('Designation date')" v-model="ifrs9Form.designation_date" required type="date" />
+          <DateInput :label="t('Maturity date')" v-model="ifrs9Form.maturity_date" required type="date" />
+          <div class="field-wrap"><label>{{ t('Instrument FV change') }}<input v-model="ifrs9Form.instrument_fv_change_base" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Hedged item FV change') }}<input v-model="ifrs9Form.hedged_item_fv_change_base" inputmode="decimal"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ifrs9')">{{ t('Preview') }}</button>
+            <button type="button" class="primary" :disabled="busy || !ifrsPeriodId" @click="executeIfrsPeriod('ifrs9')">{{ t('Execute period run') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Hedge type') }}</th><th>{{ t('Hedged item') }}</th><th class="num">{{ t('Notional amount') }}</th><th>{{ t('Status') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="h in ifrs9Hedges" :key="String(h.id)">
+                <td>{{ h.code }}</td><td>{{ h.name }}</td><td>{{ h.hedge_type }}</td><td>{{ h.hedged_item_description }}</td><td class="num">{{ h.notional_amount_base }}</td><td>{{ h.status }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ifrs9Hedges.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IFRS 2 Share-based Payment -->
+      <template v-if="ifrsSubTab === 'ifrs2'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ifrs2')">
+          <h3>{{ t('Share-based Payment Plan (IFRS 2)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ifrs2Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Name') }}<input v-model="ifrs2Form.name" required maxlength="160"></label></div>
+          <div class="field-wrap"><label>{{ t('Settlement type') }}<select v-model="ifrs2Form.settlement_type"><option value="equity">{{ t('Equity-settled') }}</option><option value="cash">{{ t('Cash-settled') }}</option></select></label></div>
+          <DateInput :label="t('Grant date')" v-model="ifrs2Form.grant_date" required type="date" />
+          <div class="field-wrap"><label>{{ t('Granted units') }}<input v-model="ifrs2Form.granted_units" required inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Grant-date fair value') }}<input v-model="ifrs2Form.grant_date_fair_value_base" required inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Vesting months') }}<input v-model.number="ifrs2Form.vesting_months" type="number" min="1"></label></div>
+          <div class="field-wrap"><label>{{ t('Elapsed months') }}<input v-model.number="ifrs2Form.elapsed_months" type="number" min="0"></label></div>
+          <div class="field-wrap"><label>{{ t('Expected forfeiture (%)') }}<input v-model="ifrs2Form.expected_forfeiture_rate_pct" inputmode="decimal"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ifrs2')">{{ t('Preview') }}</button>
+            <button type="button" class="primary" :disabled="busy || !ifrsPeriodId" @click="executeIfrsPeriod('ifrs2')">{{ t('Execute period run') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Settlement type') }}</th><th>{{ t('Grant date') }}</th><th class="num">{{ t('Granted units') }}</th><th class="num">{{ t('Recognized') }}</th><th>{{ t('Status') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="p in ifrs2Plans" :key="String(p.id)">
+                <td>{{ p.code }}</td><td>{{ p.name }}</td><td>{{ p.settlement_type }}</td><td>{{ p.grant_date }}</td><td class="num">{{ p.granted_units }}</td><td class="num">{{ p.cumulative_expense_recognized_base }}</td><td>{{ p.status }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ifrs2Plans.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IAS 33 Earnings Per Share -->
+      <template v-if="ifrsSubTab === 'ias33'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ias33')">
+          <h3>{{ t('Equity Share Capital Tranche (IAS 33)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ias33Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Name') }}<input v-model="ias33Form.name" required maxlength="160"></label></div>
+          <div class="field-wrap"><label>{{ t('Share class') }}<select v-model="ias33Form.share_class"><option value="ordinary">{{ t('Ordinary shares') }}</option><option value="preference">{{ t('Preference shares') }}</option><option value="dilutive_potential">{{ t('Dilutive potential shares') }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('Shares count') }}<input v-model="ias33Form.shares_count" required inputmode="decimal"></label></div>
+          <DateInput :label="t('Effective date')" v-model="ias33Form.effective_date" required type="date" />
+          <div class="field-wrap"><label>{{ t('Weighting factor') }}<input v-model="ias33Form.weighting_factor" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Preference dividend') }}<input v-model="ias33Form.preference_dividend_base" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Net profit override (optional)') }}<input v-model="epsProfitOverride" inputmode="decimal"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ias33')">{{ t('Preview') }}</button>
+            <button type="button" class="primary" :disabled="busy || !ifrsPeriodId" @click="executeIfrsPeriod('ias33')">{{ t('Execute period run') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Share class') }}</th><th class="num">{{ t('Shares count') }}</th><th class="num">{{ t('Weighting factor') }}</th><th>{{ t('Effective date') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="c in ias33Capital" :key="String(c.id)">
+                <td>{{ c.code }}</td><td>{{ c.name }}</td><td>{{ c.share_class }}</td><td class="num">{{ c.shares_count }}</td><td class="num">{{ c.weighting_factor }}</td><td>{{ c.effective_date }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ias33Capital.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IAS 28 Associates & Joint Ventures -->
+      <template v-if="ifrsSubTab === 'ias28'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ias28')">
+          <h3>{{ t('Associate Investment (IAS 28)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ias28Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Associate name') }}<input v-model="ias28Form.associate_name" required maxlength="160"></label></div>
+          <div class="field-wrap"><label>{{ t('Ownership (%)') }}<input v-model="ias28Form.ownership_pct" required inputmode="decimal"></label></div>
+          <DateInput :label="t('Acquisition date')" v-model="ias28Form.acquisition_date" required type="date" />
+          <div class="field-wrap"><label>{{ t('Initial cost') }}<input v-model="ias28Form.initial_cost_base" required inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Period share of profit') }}<input v-model="ias28ShareProfit" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Period dividends received') }}<input v-model="ias28Dividends" inputmode="decimal"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ias28')">{{ t('Preview') }}</button>
+            <button type="button" class="primary" :disabled="busy || !ifrsPeriodId" @click="executeIfrsPeriod('ias28')">{{ t('Execute period run') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Associate name') }}</th><th class="num">{{ t('Ownership (%)') }}</th><th class="num">{{ t('Initial cost') }}</th><th class="num">{{ t('Carrying amount') }}</th><th>{{ t('Status') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="a in ias28Associates" :key="String(a.id)">
+                <td>{{ a.code }}</td><td>{{ a.associate_name }}</td><td class="num">{{ a.ownership_pct }}</td><td class="num">{{ a.initial_cost_base }}</td><td class="num">{{ a.carrying_amount_base }}</td><td>{{ a.status }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ias28Associates.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IFRS 3 Business Combinations -->
+      <template v-if="ifrsSubTab === 'ifrs3'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ifrs3')">
+          <h3>{{ t('Business Combination (IFRS 3)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ifrs3Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Acquiree name') }}<input v-model="ifrs3Form.acquiree_name" required maxlength="160"></label></div>
+          <DateInput :label="t('Acquisition date')" v-model="ifrs3Form.acquisition_date" required type="date" />
+          <div class="field-wrap"><label>{{ t('Ownership (%)') }}<input v-model="ifrs3Form.ownership_acquired_pct" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Consideration transferred') }}<input v-model="ifrs3Form.consideration_transferred_base" required inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Non-controlling interest') }}<input v-model="ifrs3Form.non_controlling_interest_base" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Identifiable net assets (FV)') }}<input v-model="ifrs3Form.identifiable_net_assets_fv_base" required inputmode="decimal"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Acquiree name') }}</th><th>{{ t('Acquisition date') }}</th><th class="num">{{ t('Consideration transferred') }}</th><th class="num">{{ t('Goodwill') }}</th><th class="num">{{ t('Bargain purchase gain') }}</th><th>{{ t('Status') }}</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="b in ifrs3Combinations" :key="String(b.id)">
+                <td>{{ b.code }}</td><td>{{ b.acquiree_name }}</td><td>{{ b.acquisition_date }}</td><td class="num">{{ b.consideration_transferred_base }}</td><td class="num">{{ b.goodwill_base }}</td><td class="num">{{ b.bargain_purchase_gain_base }}</td><td>{{ b.status }}</td>
+                <td><button v-if="b.status !== 'posted' && permissions('post')" type="button" class="secondary" :disabled="busy" @click="postBusinessCombinationAction(b.id)">{{ t('Post acquisition') }}</button></td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ifrs3Combinations.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IFRS 8 Operating Segments -->
+      <template v-if="ifrsSubTab === 'ifrs8'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ifrs8')">
+          <h3>{{ t('Operating Segment (IFRS 8)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ifrs8Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Name') }}<input v-model="ifrs8Form.name" required maxlength="160"></label></div>
+          <div class="field-wrap"><label>{{ t('Segment type') }}<select v-model="ifrs8Form.segment_type"><option value="operating">{{ t('Operating segment') }}</option><option value="geographical">{{ t('Geographical segment') }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('Cost center prefix') }}<input v-model="ifrs8Form.cost_center_prefix" maxlength="40"></label></div>
+          <div class="field-wrap"><label>{{ t('Allocated assets') }}<input v-model="ifrs8Form.allocated_assets_base" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Allocated liabilities') }}<input v-model="ifrs8Form.allocated_liabilities_base" inputmode="decimal"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ifrs8')">{{ t('Generate segment report') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Type') }}</th><th>{{ t('Cost center prefix') }}</th><th class="num">{{ t('Allocated assets') }}</th><th class="num">{{ t('Allocated liabilities') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="s in ifrs8Segments" :key="String(s.id)">
+                <td>{{ s.code }}</td><td>{{ s.name }}</td><td>{{ s.segment_type }}</td><td>{{ s.cost_center_prefix || '—' }}</td><td class="num">{{ s.allocated_assets_base }}</td><td class="num">{{ s.allocated_liabilities_base }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ifrs8Segments.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IAS 19 Employee Benefits -->
+      <template v-if="ifrsSubTab === 'ias19'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ias19')">
+          <h3>{{ t('Employee Benefit Plan (IAS 19)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ias19Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Name') }}<input v-model="ias19Form.name" required maxlength="160"></label></div>
+          <div class="field-wrap"><label>{{ t('Plan type') }}<select v-model="ias19Form.plan_type"><option value="eosb">{{ t('End of Service Benefit (EOSB)') }}</option><option value="pension">{{ t('Defined benefit pension') }}</option><option value="long_term">{{ t('Other long-term benefit') }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('Discount rate (%)') }}<input v-model="ias19Form.discount_rate_pct" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Present value obligation') }}<input v-model="ias19Form.present_value_obligation_base" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Plan assets fair value') }}<input v-model="ias19Form.plan_assets_fv_base" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Current service cost') }}<input v-model="ias19Form.current_service_cost_base" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Actuarial gain / loss (OCI)') }}<input v-model="ias19Form.actuarial_gain_loss_oci_base" inputmode="decimal"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ias19')">{{ t('Preview') }}</button>
+            <button type="button" class="primary" :disabled="busy || !ifrsPeriodId" @click="executeIfrsPeriod('ias19')">{{ t('Execute period run') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Type') }}</th><th class="num">{{ t('Discount rate (%)') }}</th><th class="num">{{ t('Present value obligation') }}</th><th class="num">{{ t('Current service cost') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="p in ias19Plans" :key="String(p.id)">
+                <td>{{ p.code }}</td><td>{{ p.name }}</td><td>{{ p.plan_type }}</td><td class="num">{{ p.discount_rate_pct }}</td><td class="num">{{ p.present_value_obligation_base }}</td><td class="num">{{ p.current_service_cost_base }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ias19Plans.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IAS 24 Related Party Disclosures -->
+      <template v-if="ifrsSubTab === 'ias24'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ias24')">
+          <h3>{{ t('Related Party Register (IAS 24)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ias24PartyForm.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Name') }}<input v-model="ias24PartyForm.name" required maxlength="160"></label></div>
+          <div class="field-wrap"><label>{{ t('Relationship type') }}<select v-model="ias24PartyForm.relationship_type"><option value="kmp">{{ t('Key Management Personnel (KMP)') }}</option><option value="parent">{{ t('Parent entity') }}</option><option value="subsidiary">{{ t('Subsidiary') }}</option><option value="associate">{{ t('Associate / JV') }}</option><option value="shareholder">{{ t('Major shareholder') }}</option></select></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ias24')">{{ t('Generate disclosure report') }}</button>
+          </div>
+        </form>
+        <form v-if="permissions('post') && ias24Parties.length" class="panel record-form" @submit.prevent="submitIfrsEntity('ias24_tx')">
+          <h3>{{ t('Record Related Party Transaction') }}</h3>
+          <div class="field-wrap"><label>{{ t('Related party') }}<select v-model="ias24TxForm.related_party_id" required><option v-for="rp in ias24Parties" :key="String(rp.id)" :value="rp.id">{{ rp.code }} · {{ rp.name }}</option></select></label></div>
+          <DateInput :label="t('Date')" v-model="ias24TxForm.transaction_date" required type="date" />
+          <div class="field-wrap"><label>{{ t('Nature') }}<select v-model="ias24TxForm.nature"><option value="goods_services">{{ t('Goods & services') }}</option><option value="kmp_compensation">{{ t('KMP compensation') }}</option><option value="loan_financing">{{ t('Loan / financing') }}</option><option value="dividend">{{ t('Dividend distribution') }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('Description') }}<input v-model="ias24TxForm.description" required maxlength="240"></label></div>
+          <div class="field-wrap"><label>{{ t('Transaction volume') }}<input v-model="ias24TxForm.transaction_amount_base" required inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Outstanding balance') }}<input v-model="ias24TxForm.outstanding_balance_base" inputmode="decimal"></label></div>
+          <div class="actions"><button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button></div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Date') }}</th><th>{{ t('Related party') }}</th><th>{{ t('Nature') }}</th><th>{{ t('Description') }}</th><th class="num">{{ t('Transaction volume') }}</th><th class="num">{{ t('Outstanding balance') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="tx in ias24Transactions" :key="String(tx.id)">
+                <td>{{ tx.transaction_date }}</td><td>{{ tx.related_party_name }}</td><td>{{ tx.nature }}</td><td>{{ tx.description }}</td><td class="num">{{ tx.transaction_amount_base }}</td><td class="num">{{ tx.outstanding_balance_base }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ias24Transactions.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IAS 10 Events After the Reporting Period -->
+      <template v-if="ifrsSubTab === 'ias10'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ias10')">
+          <h3>{{ t('Subsequent Event (IAS 10)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ias10Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Title') }}<input v-model="ias10Form.title" required maxlength="160"></label></div>
+          <DateInput :label="t('Event date')" v-model="ias10Form.event_date" required type="date" />
+          <div class="field-wrap"><label>{{ t('Event classification') }}<select v-model="ias10Form.event_type"><option value="adjusting">{{ t('Adjusting event') }}</option><option value="non_adjusting">{{ t('Non-adjusting event') }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('Financial impact') }}<input v-model="ias10Form.financial_impact_base" inputmode="decimal"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy || !ifrsPeriodId">{{ t('Save') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Title') }}</th><th>{{ t('Event date') }}</th><th>{{ t('Event classification') }}</th><th class="num">{{ t('Financial impact') }}</th><th>{{ t('Status') }}</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="ev in ias10Events" :key="String(ev.id)">
+                <td>{{ ev.code }}</td><td>{{ ev.title }}</td><td>{{ ev.event_date }}</td><td>{{ ev.event_type }}</td><td class="num">{{ ev.financial_impact_base }}</td><td>{{ ev.status }}</td>
+                <td><button v-if="ev.status !== 'resolved' && permissions('post')" type="button" class="secondary" :disabled="busy" @click="resolveSubsequentEventAction(ev.id)">{{ t('Resolve event') }}</button></td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ias10Events.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IAS 41 Agriculture & Biological Assets -->
+      <template v-if="ifrsSubTab === 'ias41'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ias41')">
+          <h3>{{ t('Biological Asset (IAS 41)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ias41Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Name') }}<input v-model="ias41Form.name" required maxlength="160"></label></div>
+          <div class="field-wrap"><label>{{ t('Category') }}<select v-model="ias41Form.category"><option value="consumable_crops">{{ t('Consumable crops / plantations') }}</option><option value="livestock">{{ t('Livestock / herd') }}</option><option value="agricultural_produce">{{ t('Agricultural produce at harvest') }}</option></select></label></div>
+          <DateInput :label="t('Acquisition date')" v-model="ias41Form.acquisition_date" required type="date" />
+          <div class="field-wrap"><label>{{ t('Quantity') }}<input v-model="ias41Form.quantity" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Carrying amount') }}<input v-model="ias41Form.carrying_amount_base" required inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Fair value less costs to sell') }}<input v-model="ias41Form.fair_value_less_costs_to_sell_base" required inputmode="decimal"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ias41')">{{ t('Preview') }}</button>
+            <button type="button" class="primary" :disabled="busy || !ifrsPeriodId" @click="executeIfrsPeriod('ias41')">{{ t('Execute period run') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Category') }}</th><th class="num">{{ t('Quantity') }}</th><th class="num">{{ t('Carrying amount') }}</th><th class="num">{{ t('Fair value less costs to sell') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="bio in ias41Assets" :key="String(bio.id)">
+                <td>{{ bio.code }}</td><td>{{ bio.name }}</td><td>{{ bio.category }}</td><td class="num">{{ bio.quantity }}</td><td class="num">{{ bio.carrying_amount_base }}</td><td class="num">{{ bio.fair_value_less_costs_to_sell_base }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ias41Assets.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- IFRS 18 Presentation & Disclosure in Financial Statements -->
+      <template v-if="ifrsSubTab === 'ifrs18'">
+        <form v-if="permissions('post')" class="panel record-form" @submit.prevent="submitIfrsEntity('ifrs18')">
+          <h3>{{ t('Management Performance Measure (IFRS 18)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ifrs18Form.code" required maxlength="32"></label></div>
+          <div class="field-wrap"><label>{{ t('Name') }}<input v-model="ifrs18Form.name" required maxlength="160"></label></div>
+          <div class="field-wrap"><label>{{ t('Subtotal category') }}<select v-model="ifrs18Form.subtotal_category"><option value="operating">{{ t('Operating') }}</option><option value="investing">{{ t('Investing') }}</option><option value="financing">{{ t('Financing') }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('MPM adjustment') }}<input v-model="ifrs18Form.adjustment_amount_base" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Tax effect') }}<input v-model="ifrs18Form.tax_effect_base" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('NCI effect') }}<input v-model="ifrs18Form.nci_effect_base" inputmode="decimal"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
+            <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ifrs18')">{{ t('Generate IFRS 18 statement') }}</button>
+          </div>
+        </form>
+        <section class="panel table-panel">
+          <table>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Subtotal category') }}</th><th class="num">{{ t('MPM adjustment') }}</th><th class="num">{{ t('Tax effect') }}</th><th class="num">{{ t('NCI effect') }}</th></tr></thead>
+            <tbody>
+              <tr v-for="m in ifrs18Mpms" :key="String(m.id)">
+                <td>{{ m.code }}</td><td>{{ m.name }}</td><td>{{ m.subtotal_category }}</td><td class="num">{{ m.adjustment_amount_base }}</td><td class="num">{{ m.tax_effect_base }}</td><td class="num">{{ m.nci_effect_base }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="!ifrs18Mpms.length" class="empty">{{ t('No report rows.') }}</p>
+        </section>
+      </template>
+
+      <!-- Preview & Execution Output Panel -->
+      <section v-if="ifrsPreview || ifrsRunResult" class="panel" style="margin-block-start: 14px; background: var(--subtle);">
+        <h3 style="margin: 0 0 8px;">{{ ifrsRunResult ? t('Execution summary') : t('Period preview') }}</h3>
+        <pre style="margin: 0; white-space: pre-wrap; font-size: 0.85rem;">{{ JSON.stringify(ifrsRunResult || ifrsPreview, null, 2) }}</pre>
+      </section>
+    </template>
     <section v-if="cashFlowReport" class="panel table-panel approval-section">
       <div class="row-actions" style="justify-content:space-between;align-items:center;margin-bottom:10px;">
         <div>
@@ -2960,6 +3667,5 @@ import DateInput from './DateInput.vue'
         </table>
       </div>
     </section>
-    </template>
   </template>
 </template>

@@ -1773,3 +1773,363 @@ class EarningsPerShareRun(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["ledger", "period"], name="fin_eps_run_ledger_period_uniq"),
         ]
+
+
+class AssociateInvestment(models.Model):
+    """IAS 28 Investment in Associates & Joint Ventures (Equity Method)."""
+    STATUS_ACTIVE = "active"
+    STATUS_DISPOSED = "disposed"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active"),
+        (STATUS_DISPOSED, "Disposed"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="associate_investments")
+    code = models.CharField(max_length=40)
+    associate_name = models.CharField(max_length=160)
+    ownership_pct = models.DecimalField(max_digits=7, decimal_places=4)
+    acquisition_date = models.DateField()
+    initial_cost_base = models.DecimalField(max_digits=18, decimal_places=2)
+    carrying_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    cumulative_share_profit_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    cumulative_dividends_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_assoc_inv_ledger_code_uniq"),
+        ]
+
+
+class AssociateEquityMethodRun(models.Model):
+    """IAS 28 Period-end Equity Method Share of Profit & Dividends Run."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="associate_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="associate_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    total_share_of_profit_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_dividends_received_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    associate_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_assoc_run_ledger_period_uniq"),
+        ]
+
+
+class BusinessCombination(models.Model):
+    """IFRS 3 Business Combinations & Goodwill / Bargain Purchase Register."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="business_combinations")
+    code = models.CharField(max_length=40)
+    acquiree_name = models.CharField(max_length=160)
+    acquisition_date = models.DateField()
+    ownership_acquired_pct = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("100.0000"))
+    consideration_transferred_base = models.DecimalField(max_digits=18, decimal_places=2)
+    non_controlling_interest_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    identifiable_net_assets_fv_base = models.DecimalField(max_digits=18, decimal_places=2)
+    goodwill_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    bargain_purchase_gain_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    notes = models.TextField(blank=True)
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-acquisition_date", "code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_bus_comb_ledger_code_uniq"),
+        ]
+
+
+class OperatingSegment(models.Model):
+    """IFRS 8 Operating & Geographical Segment Definition."""
+    TYPE_OPERATING = "operating"
+    TYPE_GEOGRAPHICAL = "geographical"
+    TYPE_CHOICES = [
+        (TYPE_OPERATING, "Operating Segment"),
+        (TYPE_GEOGRAPHICAL, "Geographical Segment"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="operating_segments")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    segment_type = models.CharField(max_length=20, choices=TYPE_CHOICES, default=TYPE_OPERATING)
+    cost_center_prefix = models.CharField(max_length=40, blank=True)
+    allocated_assets_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    allocated_liabilities_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_op_seg_ledger_code_uniq"),
+        ]
+
+
+class ActuarialBenefitPlan(models.Model):
+    """IAS 19 Defined Benefit & Long-Term Employee Benefit Plan."""
+    TYPE_EOSB = "eosb"
+    TYPE_PENSION = "pension"
+    TYPE_LONG_TERM = "long_term"
+    TYPE_CHOICES = [
+        (TYPE_EOSB, "End of Service Benefit (EOSB)"),
+        (TYPE_PENSION, "Defined Benefit Pension"),
+        (TYPE_LONG_TERM, "Other Long-Term Benefit"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="benefit_plans")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    plan_type = models.CharField(max_length=20, choices=TYPE_CHOICES, default=TYPE_EOSB)
+    discount_rate_pct = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("4.5000"))
+    present_value_obligation_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    plan_assets_fv_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    current_service_cost_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    actuarial_gain_loss_oci_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_ias19_plan_ledger_code_uniq"),
+        ]
+
+
+class EmployeeBenefitValuationRun(models.Model):
+    """IAS 19 Period-end Defined Benefit & HR EOSB Reconciliation Run."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="benefit_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="benefit_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    hr_eosb_liability_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_service_and_interest_cost_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_actuarial_oci_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    net_defined_benefit_liability_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    plan_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_ias19_run_ledger_period_uniq"),
+        ]
+
+
+class RelatedParty(models.Model):
+    """IAS 24 Related Party Register."""
+    REL_PARENT = "parent"
+    REL_SUBSIDIARY = "subsidiary"
+    REL_ASSOCIATE = "associate"
+    REL_KMP = "kmp"
+    REL_SHAREHOLDER = "shareholder"
+    REL_CHOICES = [
+        (REL_PARENT, "Parent Entity"),
+        (REL_SUBSIDIARY, "Subsidiary"),
+        (REL_ASSOCIATE, "Associate / JV"),
+        (REL_KMP, "Key Management Personnel (KMP)"),
+        (REL_SHAREHOLDER, "Major Shareholder"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="related_parties")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    relationship_type = models.CharField(max_length=20, choices=REL_CHOICES, default=REL_KMP)
+    tax_id = models.CharField(max_length=64, blank=True)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_rel_party_ledger_code_uniq"),
+        ]
+
+
+class RelatedPartyTransaction(models.Model):
+    """IAS 24 Disclosable Related Party Transaction & Outstanding Balance."""
+    NATURE_GOODS_SERVICES = "goods_services"
+    NATURE_COMPENSATION = "kmp_compensation"
+    NATURE_FINANCING = "loan_financing"
+    NATURE_DIVIDEND = "dividend"
+    NATURE_CHOICES = [
+        (NATURE_GOODS_SERVICES, "Goods & Services"),
+        (NATURE_COMPENSATION, "KMP Compensation"),
+        (NATURE_FINANCING, "Loan / Financing"),
+        (NATURE_DIVIDEND, "Dividend Distribution"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="related_party_transactions")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="related_party_transactions")
+    related_party = models.ForeignKey(RelatedParty, on_delete=models.PROTECT, related_name="transactions")
+    transaction_date = models.DateField()
+    nature = models.CharField(max_length=24, choices=NATURE_CHOICES, default=NATURE_GOODS_SERVICES)
+    description = models.CharField(max_length=240)
+    transaction_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    outstanding_balance_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    arms_length = models.BooleanField(default=True)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-transaction_date", "-id"]
+
+
+class SubsequentEvent(models.Model):
+    """IAS 10 Events After the Reporting Period Register."""
+    TYPE_ADJUSTING = "adjusting"
+    TYPE_NON_ADJUSTING = "non_adjusting"
+    TYPE_CHOICES = [
+        (TYPE_ADJUSTING, "Adjusting Event"),
+        (TYPE_NON_ADJUSTING, "Non-Adjusting Event (Disclosure Only)"),
+    ]
+    STATUS_OPEN = "open"
+    STATUS_RESOLVED = "resolved"
+    STATUS_CHOICES = [
+        (STATUS_OPEN, "Open / Pending"),
+        (STATUS_RESOLVED, "Resolved / Disclosed"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="subsequent_events")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="subsequent_events")
+    code = models.CharField(max_length=40)
+    title = models.CharField(max_length=160)
+    event_date = models.DateField()
+    event_type = models.CharField(max_length=20, choices=TYPE_CHOICES, default=TYPE_NON_ADJUSTING)
+    financial_impact_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_OPEN)
+    description = models.TextField(blank=True)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    resolved_by = models.CharField(max_length=150, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-event_date", "code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_sub_evt_ledger_code_uniq"),
+        ]
+
+
+class BiologicalAsset(models.Model):
+    """IAS 41 Agriculture & Biological Assets Register."""
+    CATEGORY_BEARER_PRODUCE = "agricultural_produce"
+    CATEGORY_LIVESTOCK = "livestock"
+    CATEGORY_CROPS = "consumable_crops"
+    CATEGORY_CHOICES = [
+        (CATEGORY_LIVESTOCK, "Livestock / Herd"),
+        (CATEGORY_CROPS, "Consumable Crops / Plantations"),
+        (CATEGORY_BEARER_PRODUCE, "Agricultural Produce at Harvest"),
+    ]
+    STATUS_ACTIVE = "active"
+    STATUS_HARVESTED = "harvested"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active"),
+        (STATUS_HARVESTED, "Harvested / Sold"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="biological_assets")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    category = models.CharField(max_length=24, choices=CATEGORY_CHOICES, default=CATEGORY_CROPS)
+    acquisition_date = models.DateField()
+    quantity = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("1.00"))
+    carrying_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    fair_value_less_costs_to_sell_base = models.DecimalField(max_digits=18, decimal_places=2)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_bio_asset_ledger_code_uniq"),
+        ]
+
+
+class BiologicalAssetValuationRun(models.Model):
+    """IAS 41 Period-end Fair Value Less Costs to Sell Re-measurement Run."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="biological_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="biological_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    total_fv_gain_loss_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    asset_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_bio_run_ledger_period_uniq"),
+        ]
+
+
+class ManagementPerformanceMeasure(models.Model):
+    """IFRS 18 Management-Defined Performance Measures (MPMs) & Reconciliation Register."""
+    CATEGORY_OPERATING = "operating"
+    CATEGORY_INVESTING = "investing"
+    CATEGORY_FINANCING = "financing"
+    CATEGORY_CHOICES = [
+        (CATEGORY_OPERATING, "Operating Category"),
+        (CATEGORY_INVESTING, "Investing Category"),
+        (CATEGORY_FINANCING, "Financing Category"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="ifrs18_mpms")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    subtotal_category = models.CharField(max_length=20, choices=CATEGORY_CHOICES, default=CATEGORY_OPERATING)
+    adjustment_amount_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    tax_effect_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    nci_effect_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    rationale = models.TextField(blank=True)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_ifrs18_mpm_ledger_code_uniq"),
+        ]
