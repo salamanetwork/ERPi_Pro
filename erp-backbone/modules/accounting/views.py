@@ -3470,3 +3470,181 @@ def period_hedges_run(request, pk):
         }
 
     return once(request, "accounting.ifrs9.hedge.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def share_based_payment_plans(request):
+    from accounting.models import ShareBasedPaymentPlan
+    from accounting.share_based_payment import upsert_sbp_plan
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = ShareBasedPaymentPlan.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": p.id,
+                    "ledger_id": p.ledger_id,
+                    "code": p.code,
+                    "name": p.name,
+                    "settlement_type": p.settlement_type,
+                    "grant_date": p.grant_date.isoformat(),
+                    "vesting_months": p.vesting_months,
+                    "elapsed_months": p.elapsed_months,
+                    "granted_units": f"{p.granted_units:.2f}",
+                    "cumulative_recognized_base": f"{p.cumulative_recognized_base:.2f}",
+                    "status": p.status,
+                }
+                for p in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        p = upsert_sbp_plan(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            grant_date=date.fromisoformat(str(data["grant_date"])),
+            granted_units=data["granted_units"],
+            grant_date_fair_value_base=data["grant_date_fair_value_base"],
+            user=request.user,
+            site_id=int(data["site_id"]) if data.get("site_id") else None,
+            settlement_type=str(data.get("settlement_type", ShareBasedPaymentPlan.SETTLEMENT_EQUITY)),
+            vesting_months=int(data.get("vesting_months", 36)),
+            elapsed_months=int(data.get("elapsed_months", 0)),
+            expected_forfeiture_rate_pct=data.get("expected_forfeiture_rate_pct", "0.0000"),
+            current_fair_value_base=data.get("current_fair_value_base"),
+            notes=str(data.get("notes", "")),
+        )
+        return {"id": p.id, "code": p.code, "name": p.name, "status": p.status}
+
+    return once(request, "accounting.ifrs2.plan", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_sbp_preview(request, pk):
+    from accounting.share_based_payment import preview_period_sbp
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    return preview_period_sbp(period.ledger, period)
+
+
+@endpoint("POST", module="accounting")
+def period_sbp_run(request, pk):
+    from accounting.share_based_payment import execute_period_sbp_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    def _exec():
+        r = execute_period_sbp_run(period.ledger_id, period, request.user)
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "total_equity_settled_expense_base": f"{r.total_equity_settled_expense_base:.2f}",
+            "total_cash_settled_expense_base": f"{r.total_cash_settled_expense_base:.2f}",
+            "entry_id": r.entry_id,
+        }
+
+    return once(request, "accounting.ifrs2.run", {"period_id": period.id}, _exec)
+
+
+@endpoint("GET", "POST", module="accounting")
+def equity_share_capital(request):
+    from accounting.earnings_per_share import upsert_share_capital_class
+    from accounting.models import EquityShareCapital
+
+    if request.method == "GET":
+        require(request.user, "accounting.view")
+        qs = EquityShareCapital.objects.all().order_by("code", "id")
+        if request.GET.get("ledger_id"):
+            qs = qs.filter(ledger_id=int(request.GET["ledger_id"]))
+        return {
+            "items": [
+                {
+                    "id": c.id,
+                    "ledger_id": c.ledger_id,
+                    "code": c.code,
+                    "name": c.name,
+                    "share_class": c.share_class,
+                    "shares_count": f"{c.shares_count:.2f}",
+                    "weighting_factor": f"{c.weighting_factor:.4f}",
+                    "preference_dividend_base": f"{c.preference_dividend_base:.2f}",
+                    "active": c.active,
+                    "effective_date": c.effective_date.isoformat(),
+                }
+                for c in qs
+            ]
+        }
+
+    require(request.user, "accounting.post")
+    data = body(request)
+
+    def _exec():
+        c = upsert_share_capital_class(
+            ledger_id=int(data["ledger_id"]),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            shares_count=data["shares_count"],
+            effective_date=date.fromisoformat(str(data["effective_date"])),
+            user=request.user,
+            share_class=str(data.get("share_class", EquityShareCapital.CLASS_ORDINARY)),
+            weighting_factor=data.get("weighting_factor", "1.0000"),
+            preference_dividend_base=data.get("preference_dividend_base", "0.00"),
+            incremental_earnings_effect_base=data.get("incremental_earnings_effect_base", "0.00"),
+            active=bool(data.get("active", True)),
+        )
+        return {"id": c.id, "code": c.code, "name": c.name, "share_class": c.share_class}
+
+    return once(request, "accounting.ias33.shares", data, _exec)
+
+
+@endpoint("GET", module="accounting")
+def period_eps_preview(request, pk):
+    from accounting.earnings_per_share import preview_period_eps
+
+    require(request.user, "accounting.view")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    override = request.GET.get("net_profit_override")
+    return preview_period_eps(period.ledger, period, net_profit_override=override)
+
+
+@endpoint("POST", module="accounting")
+def period_eps_run(request, pk):
+    from accounting.earnings_per_share import execute_period_eps_run
+
+    require(request.user, "accounting.post")
+    period = Period.objects.select_related("ledger").filter(pk=pk).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    data = body(request) if request.body else {}
+
+    def _exec():
+        r = execute_period_eps_run(
+            period.ledger_id,
+            period,
+            request.user,
+            net_profit_override=data.get("net_profit_override"),
+        )
+        return {
+            "id": r.id,
+            "period_id": r.period_id,
+            "status": r.status,
+            "basic_eps": f"{r.basic_eps:.4f}",
+            "diluted_eps": f"{r.diluted_eps:.4f}",
+        }
+
+    return once(request, "accounting.ias33.run", {"period_id": period.id, **data}, _exec)

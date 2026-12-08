@@ -1643,3 +1643,133 @@ class HedgeEffectivenessRun(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["ledger", "period"], name="fin_hedge_run_ledger_period_uniq"),
         ]
+
+
+class ShareBasedPaymentPlan(models.Model):
+    """IFRS 2 Share-based Payment Plan (Equity-settled or Cash-settled SARs)."""
+    SETTLEMENT_EQUITY = "equity_settled"
+    SETTLEMENT_CASH = "cash_settled"
+    SETTLEMENT_CHOICES = [
+        (SETTLEMENT_EQUITY, "Equity-Settled (IFRS 2.10)"),
+        (SETTLEMENT_CASH, "Cash-Settled SARs (IFRS 2.30)"),
+    ]
+
+    STATUS_ACTIVE = "active"
+    STATUS_VESTED = "vested"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active Vesting"),
+        (STATUS_VESTED, "Fully Vested"),
+        (STATUS_CANCELLED, "Forfeited / Cancelled"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="sbp_plans")
+    site = models.ForeignKey("backbone.Site", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    settlement_type = models.CharField(max_length=20, choices=SETTLEMENT_CHOICES, default=SETTLEMENT_EQUITY)
+    grant_date = models.DateField()
+    vesting_months = models.PositiveIntegerField(default=36)
+    elapsed_months = models.PositiveIntegerField(default=0)
+    granted_units = models.DecimalField(max_digits=18, decimal_places=2)
+    expected_forfeiture_rate_pct = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("0.0000"))
+    grant_date_fair_value_base = models.DecimalField(max_digits=18, decimal_places=4)
+    current_fair_value_base = models.DecimalField(max_digits=18, decimal_places=4)
+    cumulative_recognized_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_sbp_plan_ledger_code_uniq"),
+        ]
+
+
+class ShareBasedPaymentRun(models.Model):
+    """IFRS 2 Period-end Vesting Expense & Liability/Equity Reserve Run."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="sbp_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="sbp_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    total_equity_settled_expense_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    total_cash_settled_expense_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    plan_breakdown = models.JSONField(default=list)
+    entry = models.ForeignKey(Entry, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_sbp_run_ledger_period_uniq"),
+        ]
+
+
+class EquityShareCapital(models.Model):
+    """IAS 33 Share Capital & Potential Dilutive Instruments Register."""
+    CLASS_ORDINARY = "ordinary"
+    CLASS_PREFERENCE = "preference"
+    CLASS_DILUTIVE_OPTION = "dilutive_option"
+    CLASS_CHOICES = [
+        (CLASS_ORDINARY, "Ordinary Shares"),
+        (CLASS_PREFERENCE, "Cumulative Preference Shares"),
+        (CLASS_DILUTIVE_OPTION, "Dilutive Options / Convertibles"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="share_capital_classes")
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    share_class = models.CharField(max_length=20, choices=CLASS_CHOICES, default=CLASS_ORDINARY)
+    shares_count = models.DecimalField(max_digits=18, decimal_places=2)
+    weighting_factor = models.DecimalField(max_digits=7, decimal_places=4, default=Decimal("1.0000"))
+    preference_dividend_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    incremental_earnings_effect_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    active = models.BooleanField(default=True)
+    effective_date = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="fin_share_cap_ledger_code_uniq"),
+        ]
+
+
+class EarningsPerShareRun(models.Model):
+    """IAS 33 Period-end Basic & Diluted EPS Computation Run."""
+    STATUS_DRAFT = "draft"
+    STATUS_POSTED = "posted"
+    STATUS_CHOICES = [
+        (STATUS_DRAFT, "Draft"),
+        (STATUS_POSTED, "Posted"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="eps_runs")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="eps_runs")
+    as_of_date = models.DateField()
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    net_profit_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    preference_dividends_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    attributable_ordinary_earnings_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    weighted_avg_ordinary_shares = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    dilutive_incremental_shares = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    basic_eps = models.DecimalField(max_digits=18, decimal_places=4, default=Decimal("0.0000"))
+    diluted_eps = models.DecimalField(max_digits=18, decimal_places=4, default=Decimal("0.0000"))
+    eps_breakdown = models.JSONField(default=dict)
+    posted_by = models.CharField(max_length=150, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-as_of_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "period"], name="fin_eps_run_ledger_period_uniq"),
+        ]

@@ -1177,6 +1177,47 @@ def evaluate_period_close_readiness(apps_registry, period):
         "count": unassessed_hedges_count,
     })
 
+
+    # Gate 25: IFRS 2 Share-based Payment vesting expense check
+    ShareBasedPaymentPlan = apps_registry.get_model("accounting", "ShareBasedPaymentPlan")
+    ShareBasedPaymentRun = apps_registry.get_model("accounting", "ShareBasedPaymentRun")
+    active_sbp_count = ShareBasedPaymentPlan.objects.filter(
+        ledger=period.ledger,
+        status="active",
+        grant_date__lte=period.end,
+    ).count()
+    posted_sbp_run = ShareBasedPaymentRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    unvested_sbp_count = active_sbp_count if (active_sbp_count > 0 and not posted_sbp_run) else 0
+    checks.append({
+        "key": "unvested_share_based_payments",
+        "label": "Unposted IFRS 2 share-based payment vesting expense",
+        "status": "WARN" if unvested_sbp_count else "PASS",
+        "blocking": False,
+        "count": unvested_sbp_count,
+    })
+
+    # Gate 26: IAS 33 Earnings Per Share (Basic & Diluted) computation check
+    EquityShareCapital = apps_registry.get_model("accounting", "EquityShareCapital")
+    EarningsPerShareRun = apps_registry.get_model("accounting", "EarningsPerShareRun")
+    active_shares_count = EquityShareCapital.objects.filter(
+        ledger=period.ledger,
+        active=True,
+        effective_date__lte=period.end,
+    ).count()
+    posted_eps_run = EarningsPerShareRun.objects.filter(
+        ledger=period.ledger, period=period, status="posted"
+    ).exists()
+    uncomputed_eps_count = active_shares_count if (active_shares_count > 0 and not posted_eps_run) else 0
+    checks.append({
+        "key": "uncomputed_earnings_per_share",
+        "label": "Uncomputed IAS 33 basic and diluted earnings per share",
+        "status": "WARN" if uncomputed_eps_count else "PASS",
+        "blocking": False,
+        "count": uncomputed_eps_count,
+    })
+
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
     warnings_count = (
         orphan_warnings
@@ -1199,6 +1240,8 @@ def evaluate_period_close_readiness(apps_registry, period):
         + unvalued_inv_props_count
         + unassessed_hfs_count
         + unassessed_hedges_count
+        + unvested_sbp_count
+        + uncomputed_eps_count
     )
 
     if blockers_count > 0:
@@ -1291,6 +1334,14 @@ def evaluate_period_close_readiness(apps_registry, period):
             "unassessed_hedge_instruments": {
                 "active_hedges_count": active_hedges_count,
                 "posted_run_exists": posted_hedge_run,
+            },
+            "unvested_share_based_payments": {
+                "active_sbp_count": active_sbp_count,
+                "posted_run_exists": posted_sbp_run,
+            },
+            "uncomputed_earnings_per_share": {
+                "active_shares_count": active_shares_count,
+                "posted_run_exists": posted_eps_run,
             },
         },
     }
