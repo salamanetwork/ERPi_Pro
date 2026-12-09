@@ -2,10 +2,10 @@
 
 > **AI Agent Rule:** This is the ONLY canonical handoff file in the repository. Do not look for duplicates in `docs/` or `erp-backbone/`.
 
-## 1. Current Verified Release (`v2.33.2` — 2026-12-09)
-- **Branch:** `master` (tagged `v2.33.2`, committed & pushed to `origin/master`)
-- **Official Release Tag:** `v2.33.2` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.33.2`)
-- **Previous Release Tag:** `v2.33.1` (`921ae3b` — IFRS 18 revenue completeness, `require_postable()` GL posting guard, IAS 28 equity-method hardening & `audit_orphan_entries`)
+## 1. Current Verified Release (`v2.33.4` — 2026-12-09)
+- **Branch:** `master` (tagged `v2.33.4`, committed & pushed to `origin/master`)
+- **Official Release Tag:** `v2.33.4` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.33.4`)
+- **Previous Release Tag:** `v2.33.4` (`921ae3b` — IFRS 18 revenue completeness, `require_postable()` GL posting guard, IAS 28 equity-method hardening & `audit_orphan_entries`)
 - **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_33_2.md`
 - **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_33_2_AR.md`
 - **Release Notes:** `docs/releases/RELEASE_NOTES_V2_33_2.md` (and `docs/releases/RELEASE_NOTES.md`)
@@ -21,7 +21,7 @@
   - `docs/releases/RELEASE_NOTES_V2_33_2.md` (Latest release notes)
   - `docs/guides/erpi_pro_master_handoff_roadmap.md` (Master feature roadmap)
 
-## 3. Verified Quality Gates (`v2.33.2`)
+## 3. Verified Quality Gates (`v2.33.4`)
 - **Django System Check:** `python3 manage.py check` → `System check identified no issues (0 silenced).`
 - **Accounting & Sales Regression Suite:** `129 / 129` tests passing (`python3 manage.py test --noinput accounting sales -v 2`, including `test_v2332_gl_integration_gaps.py` `6/6`, `test_v2331_gl_integration.py` `10/10`, and `test_v233_all_remaining_ifrs_ias.py` covering `IAS 28`, `IFRS 3`, `IFRS 8`, `IAS 19`, `IAS 24`, `IAS 10`, `IAS 41`, `IFRS 18`, and Close Gates #27–#31)
 - **Module Contracts Audit:** `python3 manage.py audit_modules` → `32 contracts passed.`
@@ -36,7 +36,7 @@
   - Gate #30: `unresolved_adjusting_events` (`IAS 10`)
   - Gate #31: `unvalued_biological_assets` (`IAS 41`)
 
-## 4. Architecture & Technical Review Notes (`v2.33.2`)
+## 4. Architecture & Technical Review Notes (`v2.33.4`)
 - **GL Posting Invariants:**
   - All IFRS/IAS valuation and period-run engines (`IFRS 3`, `IAS 19`, `IAS 41`, `IAS 28`) validate target GL accounts via `require_postable()` before creating journal entries or mutating asset carrying values; inactive/non-postable accounts fail fast with `HTTP 409` (`finance_missing_posting_account`) and explicit account purpose diagnostics.
   - Zero-impact `POSTED` runs require an explicit `audit_reason` (`finance_zero_impact_reason_required`); narrative `notes` are strictly decoupled and never substitute for `audit_reason`.
