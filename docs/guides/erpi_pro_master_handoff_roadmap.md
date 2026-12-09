@@ -1,3 +1,8 @@
+## Latest Certified Release — `v2.33.4` (2026-12-09)
+- **Dividend Receivable Lock & As-Of Migration Audit Completed:** Locked `receivable_account` ForeignKey on `AssociateDividendDeclaration` (`accounting.0047`), enforced DB `CheckConstraint` (`fin_assoc_div_decl_entry_or_opening_reason_chk`), and upgraded `audit_associate_dividend_migration` with point-in-time `--as-of` cutoff balances, explicit multi-associate `--allocations`, zero-tolerance reconciliation checks, and negative diff rejection (**136 / 136** accounting & sales tests passing, `32 / 32` module contracts, `0` orphan entries).
+
+---
+
 ## Latest Certified Release — `v2.33.2` (2026-12-08)
 - **Hotfix & Audit Hardening Completed:** Unified `IFRS 18` revenue account filtering (`revenue` + `income`), enforced `require_postable()` and audited `audit_reason` across `IFRS 3` / `IAS 19` / `IAS 41` (`accounting.0044`), split `IAS 28` profit/loss `entry` from `distribution_entry`, implemented `IAS 28.38` zero carrying-amount floor (`unrecognized_losses_base`) and `ASSOC-DIV-RECV` declared-vs-received dividend lifecycle, and added `audit_orphan_entries` (**123 / 123** accounting & sales tests passing, `0` orphans).
 

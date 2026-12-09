@@ -3,12 +3,12 @@
 > **AI Agent Rule:** This is the ONLY canonical handoff file in the repository. Do not look for duplicates in `docs/` or `erp-backbone/`.
 
 ## 1. Current Verified Release (`v2.33.4` — 2026-12-09)
-- **Branch:** `master` (tagged `v2.33.4`, committed & pushed to `origin/master`)
+- **Branch:** `master` (tagged `v2.33.4`, merged, committed & pushed to `origin/master`)
 - **Official Release Tag:** `v2.33.4` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.33.4`)
-- **Previous Release Tag:** `v2.33.4` (`921ae3b` — IFRS 18 revenue completeness, `require_postable()` GL posting guard, IAS 28 equity-method hardening & `audit_orphan_entries`)
-- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_33_2.md`
-- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_33_2_AR.md`
-- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_33_2.md` (and `docs/releases/RELEASE_NOTES.md`)
+- **Previous Release Tags:** `v2.33.3` (`061a334` — strict period guards, `AccountPurposeMapping`, and dividend migration audit) and `v2.33.2` (`194c800` — dividend lifecycle & strict orphan audit)
+- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_33_4.md`
+- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_33_4_AR.md` (and `erp-backbone/ACCEPTANCE_V2_33_4_AR.md`)
+- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_33_4.md` (and `docs/releases/RELEASE_NOTES.md`)
 
 ## 2. Canonical Monorepo Structure
 - **Backend (Django + DRF):** `erp-backbone/` (Python 3.11 venv: `.venv/bin/python`)
@@ -16,17 +16,17 @@
 - **Canonical Handoff & Checkpoint Files:**
   - `AI_HANDOFF.md` (Root — Architecture, verified baseline, technical audit checklist, release timeline)
   - `SESSION_HANDOFF.md` (Root — Active session state & release completion status)
-  - `docs/checkpoints/CHECKPOINT_V2_33_2.md` (Latest verified checkpoint)
-  - `docs/acceptance/ACCEPTANCE_V2_33_2_AR.md` (Latest Arabic acceptance report)
-  - `docs/releases/RELEASE_NOTES_V2_33_2.md` (Latest release notes)
+  - `docs/checkpoints/CHECKPOINT_V2_33_4.md` (Latest verified checkpoint)
+  - `docs/acceptance/ACCEPTANCE_V2_33_4_AR.md` (Latest Arabic acceptance report)
+  - `docs/releases/RELEASE_NOTES_V2_33_4.md` (Latest release notes)
   - `docs/guides/erpi_pro_master_handoff_roadmap.md` (Master feature roadmap)
 
 ## 3. Verified Quality Gates (`v2.33.4`)
 - **Django System Check:** `python3 manage.py check` → `System check identified no issues (0 silenced).`
-- **Accounting & Sales Regression Suite:** `129 / 129` tests passing (`python3 manage.py test --noinput accounting sales -v 2`, including `test_v2332_gl_integration_gaps.py` `6/6`, `test_v2331_gl_integration.py` `10/10`, and `test_v233_all_remaining_ifrs_ias.py` covering `IAS 28`, `IFRS 3`, `IFRS 8`, `IAS 19`, `IAS 24`, `IAS 10`, `IAS 41`, `IFRS 18`, and Close Gates #27–#31)
+- **Accounting & Sales Regression Suite:** `136 / 136` tests passing (`python3 manage.py test accounting sales -v 1`, including `v2.33.1`–`v2.33.4` acceptance suite `23/23`: `test_v2334_dividend_asof_and_receivable_lock.py` `3/3`, `test_v2333_period_account_and_migration.py` `4/4`, `test_v2332_gl_integration_gaps.py` `6/6`, `test_v2331_gl_integration.py` `10/10`, and `test_v233_all_remaining_ifrs_ias.py` covering `IAS 28`, `IFRS 3`, `IFRS 8`, `IAS 19`, `IAS 24`, `IAS 10`, `IAS 41`, `IFRS 18`, and Close Gates #27–#31)
 - **Module Contracts Audit:** `python3 manage.py audit_modules` → `32 contracts passed.`
 - **Strict Orphan GL Audit Command:** `python3 manage.py audit_orphan_entries --strict` → `OK: 0 orphan POSTED financial records found.` (exit code `0`)
-- **Migrations & Schema:** `makemigrations --check --dry-run` → `No changes detected` (latest accounting migration: `accounting.0045_v2332_dividend_tracking_and_gl_hardening`)
+- **Migrations & Schema:** `makemigrations --check --dry-run` → `No changes detected` (latest accounting migration: `accounting.0047_v2334_declaration_receivable_account_and_constraint`)
 - **Frontend & Localization:** `npm run check:i18n` (`2,548` keys across `14` locales), `vue-tsc --noEmit`, and `vite build` clean
 - **Period-Close Governance Readiness Gates:** **31 automated gates** active in `modules/accounting/prepayment_audit.py`:
   - Gates #1–#26: Core GL, sequential lock, bank rec, GRNI, IAS 21 FX, IAS 16 depreciation, IAS 38 amortization, IAS 7/VAT/IFRS 10, IAS 19 EOSB, IFRS 9 ECL, IFRS 16 leases, IAS 12 deferred/corporate tax, IAS 2 NRV, IAS 37 provisions/warranties, IFRS 15 contracts, IAS 36 impairment, IAS 23 borrowing costs, IAS 20 grants, IAS 40 investment property, IFRS 5 held-for-sale, IFRS 9 hedge accounting, IFRS 2 SBP, IAS 33 EPS.

@@ -1,8 +1,8 @@
-# ERPi_Pro — Project Architecture Map & Checkout Reference (v2.33.1)
+# ERPi_Pro — Project Architecture Map & Checkout Reference (v2.33.4)
 
 **Default Git Branch:** `master`  
-**Current Verified Tag:** `v2.33.1`  
-**Snapshot Scope:** 795+ source files (including 44 accounting migrations & 31 close gates) across Core Backbone, Business Modules, and Vue 3 TypeScript Frontend.
+**Current Verified Tag:** `v2.33.4`  
+**Snapshot Scope:** 795+ source files (including 47 accounting migrations & 31 close gates) across Core Backbone, Business Modules, and Vue 3 TypeScript Frontend.
 
 ---
 
@@ -72,7 +72,7 @@ ERPi_Pro/
   * `GET /api/accounting/prepayment-provenance` (`?period_id=...&exceptions_only=1&export=csv`)
   * `POST /api/accounting/fx/revalue` & `GET /api/accounting/fx/revaluations`
 * **Frontend (`erp-backbone/frontend/src/AccountingPage.vue`):**
-  * Period-close readiness drawer with inline FX revaluation wizard (`v2.20.16`), one-click period close, automatic roll-forward to next open period, inline `Open next period` CTA, and inline provenance drill-down + CSV export (`v2.33.1`).
+  * Period-close readiness drawer with inline FX revaluation wizard (`v2.20.16`), one-click period close, automatic roll-forward to next open period, inline `Open next period` CTA, and inline provenance drill-down + CSV export (`v2.33.4`).
 
 ---
 
@@ -88,4 +88,4 @@ npm --prefix erp-backbone/frontend run build
 
 - **Latest Verified Baseline (`v2.21.0` — 2026-12-06):** Priority 9 Automated Fixed-Asset Straight-Line Depreciation Engine (`assets` `0005`, `accounting` `0030`, `depreciation-preview` / `depreciation-run` / `depreciation-runs`), `unposted_period_depreciation` 8th period-close readiness gate, `AssetDetailPage.vue` & `AccountingPage.vue` UI across `14` locales (`66/66` accounting/assets/contract tests, `32/32` module contracts).
 
-- **Latest Verified Baseline (`v2.33.1` — 2026-12-08):** Hotfix & Audit Hardening — `IFRS 18` revenue completeness (`revenue` + `income`), mandatory `require_postable()` & `audit_reason` across `IFRS 3` / `IAS 19` / `IAS 41` (`accounting.0044`), `IAS 28` entry separation (`entry` vs. `distribution_entry`), `IAS 28.38` zero carrying-amount floor & `unrecognized_losses_base`, `ASSOC-DIV-RECV` dividend lifecycle, and `audit_orphan_entries` (`123/123` accounting & sales tests passing, `0` orphans, `31` close gates).
+- **Latest Verified Baseline (`v2.33.4` — 2026-12-08):** Hotfix & Audit Hardening — `IFRS 18` revenue completeness (`revenue` + `income`), mandatory `require_postable()` & `audit_reason` across `IFRS 3` / `IAS 19` / `IAS 41` (`accounting.0044`), `IAS 28` entry separation (`entry` vs. `distribution_entry`), `IAS 28.38` zero carrying-amount floor & `unrecognized_losses_base`, `ASSOC-DIV-RECV` dividend lifecycle, and `audit_orphan_entries` (`123/123` accounting & sales tests passing, `0` orphans, `31` close gates).

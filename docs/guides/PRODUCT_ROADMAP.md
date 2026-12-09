@@ -1,3 +1,8 @@
+## Latest Certified Release — `v2.33.4` (2026-12-09)
+- **Dividend Receivable Lock & As-Of Migration Audit Completed:** Locked `receivable_account` ForeignKey on `AssociateDividendDeclaration` (`accounting.0047`), enforced DB `CheckConstraint` (`fin_assoc_div_decl_entry_or_opening_reason_chk`), and upgraded `audit_associate_dividend_migration` with point-in-time `--as-of` cutoff balances, explicit multi-associate `--allocations`, zero-tolerance reconciliation checks, and negative diff rejection (**136 / 136** accounting & sales tests passing, `32 / 32` module contracts, `0` orphan entries).
+
+---
+
 ## Latest Certified Release — `v2.33.0` (2026-12-08)
 - **Priority 21 Completed (Full IFRS/IAS Suite):** Completed `IAS 28`, `IFRS 3`, `IFRS 8`, `IAS 19` Actuarial Plans, `IAS 24`, `IAS 10`, `IAS 41`, and `IFRS 18` (`accounting.0043`), **31 automated Period-Close Readiness Gates**, **20 new REST endpoints**, and **14-locale UI** (`2,548` keys) with **99 / 99** accounting unit tests passing.
 

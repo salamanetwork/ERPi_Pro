@@ -1,5 +1,18 @@
 # Changelog
 
+## `v2.33.4` — 2026-12-09
+- **Declaration Receivable Account Lock, DB CheckConstraint Integrity & Point-in-Time Multi-Associate Migration Audit (`accounting.0047`):**
+  - **Locked Declaration Receivable Account (`models.py`, `equity_associates.py`, `accounting.0047`):** Added `receivable_account` ForeignKey on `AssociateDividendDeclaration` so each declaration persists the exact receivable account debited at declaration time (`AccountPurposeMapping` or fallback `ASSOC-DIV-RECV`), and enforced `receive_associate_distribution` to credit `decl.receivable_account` exclusively upon cash receipt.
+  - **Database-Level CheckConstraint (`fin_assoc_div_decl_entry_or_opening_reason_chk`):** Enforced at the schema level that every `AssociateDividendDeclaration` carries either a posted `declaration_entry` or a non-empty `audit_reason` for migrated opening balances.
+  - **Point-in-Time (`--as-of`) & Explicit Multi-Associate (`--allocations`) Migration Audit (`audit_associate_dividend_migration.py`):** Calculated subledger balances strictly as of `--as-of` (`declarations <= as_of` minus `receipts <= as_of`), mandated explicit `--allocations` when multiple associates exist, enforced zero-tolerance post-reconciliation verification, and rejected negative diffs (`GL < Subledger`).
+  - **Verification (`test_v2334_dividend_asof_and_receivable_lock.py`):** Verified **136 / 136** passing tests across `accounting` and `sales` (`23 / 23` across `v2.33.1`–`v2.33.4`), `32 / 32` passing module contracts, `0` orphan entries (`--strict`), and `No changes detected` on `makemigrations --check --dry-run`.
+
+## `v2.33.3` — 2026-12-09
+- **Strict Period Guards, `AccountPurposeMapping`, Account Kind Validation & Associate Dividend Migration Audit (`accounting.0046`):**
+  - **Period Boundary & Chronological Receipt Guards (`equity_associates.py`):** Enforced open accounting period validation for dividend declarations and cash receipts, and rejected receipts dated earlier than `declared_date`.
+  - **Account Purpose Mapping & Account Kind Checks (`models.py`, `services.py`, `accounting.0046`):** Added `AccountPurposeMapping` to bind custom postable accounts to standard purposes (`associate_dividend_receivable`) with strict account `kind` and active status checks.
+  - **Dividend Migration Audit Command (`audit_associate_dividend_migration.py`, `test_v2333_period_account_and_migration.py`):** Added opening-balance reconciliation command and 4 acceptance tests; verified **133 / 133** tests passing across `accounting` and `sales`.
+
 ## `v2.33.2` — 2026-12-09
 - **Dividend Lifecycle Hardening & GL Integration Gap Closure (`accounting.0045`):**
   - **IAS 28 Dividend Lifecycle & Partial Receipt Tracking (`equity_associates.py`, `models.py`, `views.py`, `accounting.0045`):** Hardened declared vs. received associate dividend accounting (`ASSOC-DIV-RECV`), tracking partial cash collections, remaining receivable balances, and idempotent dividend receipt entries (`POST /api/accounting/associate-investments/<pk>/receive-dividend`).
