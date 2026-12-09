@@ -6,7 +6,7 @@ from django.utils import timezone
 from backbone.access import audit
 from backbone.http import Problem
 from .models import Account, ActuarialBenefitPlan, EmployeeBenefitValuationRun, Entry, Line, Period
-from .services import ledger_lock, require_postable
+from .services import ledger_lock, require_postable, resolve_active_account
 
 ZERO = Decimal("0.00")
 Q2 = Decimal("0.01")
@@ -119,12 +119,21 @@ def execute_period_employee_benefits_run(ledger_id: int, period: Period, user, r
     entry = None
     audit_reason = ""
     if guard["action"] == "requires_entry":
-        exp_acc = Account.objects.filter(ledger=ledger, detail=True, kind="expense").order_by("code").first()
-        if not exp_acc:
-            raise Problem("finance_missing_required_account", 409)
-        liab_acc = Account.objects.filter(ledger=ledger, detail=True, kind="liability").order_by("code").first()
-        if not liab_acc or exp_acc.id == liab_acc.id:
-            raise Problem("finance_missing_required_account", 409)
+        exp_acc = resolve_active_account(
+            ledger,
+            purpose="employee_benefit_service_and_interest_expense",
+            code="ACTUARIAL-EXPENSE",
+            kinds=("expense",),
+            required=True,
+        )
+        liab_acc = resolve_active_account(
+            ledger,
+            purpose="defined_benefit_obligation_liability",
+            code="DBO-LIABILITY",
+            kinds=("liability",),
+            exclude_ids=(exp_acc.id,),
+            required=True,
+        )
 
         entry = Entry.objects.create(
             ledger=ledger,

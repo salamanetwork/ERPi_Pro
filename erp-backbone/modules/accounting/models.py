@@ -1834,6 +1834,51 @@ class AssociateEquityMethodRun(models.Model):
         ]
 
 
+class AssociateDividendDeclaration(models.Model):
+    """IAS 28.10 Declared Dividend Receivable Tracker for Associates & Joint Ventures."""
+    STATUS_OPEN = "open"
+    STATUS_SETTLED = "settled"
+    STATUS_CHOICES = [
+        (STATUS_OPEN, "Open"),
+        (STATUS_SETTLED, "Settled"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="associate_dividend_declarations")
+    associate = models.ForeignKey(AssociateInvestment, on_delete=models.PROTECT, related_name="dividend_declarations")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="associate_dividend_declarations")
+    declared_date = models.DateField()
+    declared_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    collected_amount_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_OPEN)
+    declaration_entry = models.ForeignKey(Entry, on_delete=models.PROTECT, related_name="+")
+    notes = models.TextField(blank=True)
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-declared_date", "-id"]
+
+    @property
+    def open_receivable_base(self) -> Decimal:
+        return (self.declared_amount_base - self.collected_amount_base).quantize(Decimal("0.01"))
+
+
+class AssociateDividendReceipt(models.Model):
+    """IAS 28 Cash Settlement Receipt Against a Declared Associate Dividend."""
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="associate_dividend_receipts")
+    declaration = models.ForeignKey(AssociateDividendDeclaration, on_delete=models.PROTECT, related_name="receipts")
+    associate = models.ForeignKey(AssociateInvestment, on_delete=models.PROTECT, related_name="dividend_receipts")
+    period = models.ForeignKey(Period, on_delete=models.PROTECT, related_name="associate_dividend_receipts")
+    receipt_date = models.DateField()
+    amount_base = models.DecimalField(max_digits=18, decimal_places=2)
+    receipt_entry = models.ForeignKey(Entry, on_delete=models.PROTECT, related_name="+")
+    created_by = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-receipt_date", "-id"]
+
+
 class BusinessCombination(models.Model):
     """IFRS 3 Business Combinations & Goodwill / Bargain Purchase Register."""
     STATUS_DRAFT = "draft"

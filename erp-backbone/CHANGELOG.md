@@ -1,5 +1,12 @@
 # Changelog
 
+## `v2.33.2` — 2026-12-09
+- **Dividend Lifecycle Hardening & GL Integration Gap Closure (`accounting.0045`):**
+  - **IAS 28 Dividend Lifecycle & Partial Receipt Tracking (`equity_associates.py`, `models.py`, `views.py`, `accounting.0045`):** Hardened declared vs. received associate dividend accounting (`ASSOC-DIV-RECV`), tracking partial cash collections, remaining receivable balances, and idempotent dividend receipt entries (`POST /api/accounting/associate-investments/<pk>/receive-dividend`).
+  - **Multi-Entity / Multi-Asset Opposite-Sign GL Posting (`equity_associates.py`, `agriculture.py`):** Prevented netting/suppression of GL journal entries when multiple associates or biological assets record offsetting positive and negative period changes (`+X` and `-X`), guaranteeing full gross journal line creation.
+  - **Strict Postable Account & Audit Reason Hardening (`services.py`, `business_combinations.py`, `employee_benefits.py`, `agriculture.py`, `audit_orphan_entries.py`):** Rejected inactive or non-postable accounts with explicit account purpose diagnostics (`require_postable()`), decoupled `notes` from `audit_reason` so narrative notes never bypass zero-impact audit justification, and upgraded `audit_orphan_entries --strict` to detect both non-zero orphan runs and zero-impact runs lacking `audit_reason`.
+  - **Acceptance & Regression Verification (`test_v2332_gl_integration_gaps.py`):** Added 6 targeted HTTP/GL gap tests (`test_01`–`test_06`); verified **129 / 129** tests passing across `accounting` and `sales`, `audit_orphan_entries --strict` (`0` orphans), `audit_modules` (`32/32` contracts), and `makemigrations --check --dry-run` (`No changes detected`).
+
 ## `v2.33.1` — 2026-12-08
 - **Hotfix & Audit Hardening — IFRS 18 Revenue Completeness, Mandatory GL Posting Guard (`require_postable`), IAS 28 Equity Method Entry Separation & Loss Cap (`IAS 28.38`), and `audit_orphan_entries`:**
   - **IFRS 18 Income Statement Revenue Completeness (`ifrs18_presentation.py`):** Unified account kind filtering to include both `kind="revenue"` (used by `sales` invoicing and `IFRS 15`) and legacy `kind="income"` alongside `kind="expense"`, preventing operational sales revenue from being omitted from Operating Profit and Net Profit.

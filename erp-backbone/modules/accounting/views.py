@@ -3742,6 +3742,87 @@ def period_associates_run(request, pk):
     return once(request, "accounting.ias28.run", {"period_id": period.id, **data}, _exec)
 
 
+@endpoint("POST", module="accounting")
+def associate_declare_dividend(request, pk):
+    from accounting.equity_associates import declare_associate_distribution
+
+    require(request.user, "accounting.post")
+    data = body(request)
+    period = period_for(Ledger.objects.get(pk=1), day_field(data, "declared_date")) if not data.get("period_id") else Period.objects.filter(pk=int(data["period_id"])).first()
+    if period is None:
+        raise Problem("not_found", 404)
+    declared_date = day_field(data, "declared_date") if data.get("declared_date") else period.end
+    amount = decimal_value(data.get("amount"), 15, 2, "amount")
+    if amount <= Decimal("0.00"):
+        raise Problem("invalid_amount", 400, field="amount", reason="must_be_positive")
+
+    def _exec():
+        decl = declare_associate_distribution(
+            associate_id=int(pk),
+            period=period,
+            amount=amount,
+            user=request.user,
+            declaration_date=declared_date,
+            notes=str(data.get("notes", "")),
+            return_record=True,
+        )
+        return {
+            "declaration_id": decl.id,
+            "associate_id": decl.associate_id,
+            "period_id": decl.period_id,
+            "declared_amount_base": f"{decl.declared_amount_base:.2f}",
+            "open_receivable_base": f"{decl.open_receivable_base:.2f}",
+            "status": decl.status,
+            "entry_id": decl.declaration_entry_id,
+        }
+
+    return once(request, "accounting.ias28.dividend.declare", {"associate_id": int(pk), **data}, _exec)
+
+
+@endpoint("POST", module="accounting")
+def associate_receive_dividend(request, pk):
+    from accounting.equity_associates import receive_associate_distribution
+
+    require(request.user, "accounting.post")
+    data = body(request)
+    receipt_date = day_field(data, "receipt_date") if data.get("receipt_date") else None
+    if data.get("period_id"):
+        period = Period.objects.filter(pk=int(data["period_id"])).first()
+    elif receipt_date is not None:
+        period = period_for(Ledger.objects.get(pk=1), receipt_date)
+    else:
+        period = Period.objects.filter(ledger_id=1, closed_at__isnull=True).order_by("-start").first()
+    if period is None:
+        raise Problem("not_found", 404)
+
+    amount = decimal_value(data.get("amount"), 15, 2, "amount")
+    if amount <= Decimal("0.00"):
+        raise Problem("invalid_amount", 400, field="amount", reason="must_be_positive")
+    declaration_id = int(data["declaration_id"]) if data.get("declaration_id") is not None else None
+
+    def _exec():
+        receipt, decl = receive_associate_distribution(
+            associate_id=int(pk),
+            period=period,
+            amount=amount,
+            user=request.user,
+            receipt_date=receipt_date or period.end,
+            declaration_id=declaration_id,
+            return_record=True,
+        )
+        return {
+            "receipt_id": receipt.id,
+            "declaration_id": decl.id,
+            "associate_id": decl.associate_id,
+            "entry_id": receipt.receipt_entry_id,
+            "received_amount_base": f"{receipt.amount_base:.2f}",
+            "remaining": f"{decl.open_receivable_base:.2f}",
+            "status": decl.status,
+        }
+
+    return once(request, "accounting.ias28.dividend.receive", {"associate_id": int(pk), **data}, _exec)
+
+
 @endpoint("GET", "POST", module="accounting")
 def business_combinations(request):
     from accounting.business_combinations import create_business_combination

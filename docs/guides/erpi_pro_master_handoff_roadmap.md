@@ -1,4 +1,4 @@
-## Latest Certified Release — `v2.33.1` (2026-12-08)
+## Latest Certified Release — `v2.33.2` (2026-12-08)
 - **Hotfix & Audit Hardening Completed:** Unified `IFRS 18` revenue account filtering (`revenue` + `income`), enforced `require_postable()` and audited `audit_reason` across `IFRS 3` / `IAS 19` / `IAS 41` (`accounting.0044`), split `IAS 28` profit/loss `entry` from `distribution_entry`, implemented `IAS 28.38` zero carrying-amount floor (`unrecognized_losses_base`) and `ASSOC-DIV-RECV` declared-vs-received dividend lifecycle, and added `audit_orphan_entries` (**123 / 123** accounting & sales tests passing, `0` orphans).
 
 ---
@@ -175,4 +175,4 @@ To ensure **ERPi_Pro** serves UAE, GCC, and international enterprises with zero 
 - **`v2.27.0` (Completed & Tagged — `cc8500c`):** Priority 15 — `IAS 2` Inventory Valuation (`FIFO`/`AVCO` & NRV write-downs, Gate #15 `unreconciled_inventory_nrv`) and `IAS 37` Provisions & Warranties (Gate #16 `unreviewed_period_provisions`).
 - **`v2.28.0` (Completed & Tagged):** Priority 16 — `IAS 12` UAE Corporate Tax (`0%` up to `375,000 AED`, `9%` above threshold, Gate #17 `uncalculated_corporate_tax`) and `IFRS 15` Revenue Contracts & POC Recognition (`CONTRACT-ASSET` / `CONTRACT-LIABILITY`, Gate #18 `unrecognized_contract_revenue`). Verified with **136 / 136** tests passing across `accounting`, `projects`, `inventory`, and `hr`, and **32 / 32** contracts verified.
 - **`v2.33.0` (Completed & Tagged — `312a6b5`):** Priority 21 — Complete Remaining IFRS/IAS Standards Suite (`IAS 28`, `IFRS 3`, `IFRS 8`, `IAS 19`, `IAS 24`, `IAS 10`, `IAS 41`, `IFRS 18`, `accounting.0043`, Gates #27–#31).
-- **`v2.33.1` (Completed & Tagged — 2026-12-08):** Hotfix & Audit Hardening — `IFRS 18` revenue completeness, `require_postable()` GL guard & `audit_reason` (`accounting.0044`), `IAS 28` entry separation, `IAS 28.38` loss floor, `ASSOC-DIV-RECV` dividend lifecycle, and `audit_orphan_entries` (**123 / 123** accounting & sales tests passing).
+- **`v2.33.2` (Completed & Tagged — 2026-12-08):** Hotfix & Audit Hardening — `IFRS 18` revenue completeness, `require_postable()` GL guard & `audit_reason` (`accounting.0044`), `IAS 28` entry separation, `IAS 28.38` loss floor, `ASSOC-DIV-RECV` dividend lifecycle, and `audit_orphan_entries` (**123 / 123** accounting & sales tests passing).

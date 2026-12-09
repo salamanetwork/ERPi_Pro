@@ -337,6 +337,8 @@ urlpatterns = [
     path("api/accounting/periods/<int:pk>/eps-preview", finance.period_eps_preview),
     path("api/accounting/periods/<int:pk>/eps-run", finance.period_eps_run),
     path("api/accounting/associate-investments", finance.associate_investments),
+    path("api/accounting/associate-investments/<int:pk>/declare-dividend", finance.associate_declare_dividend),
+    path("api/accounting/associate-investments/<int:pk>/receive-dividend", finance.associate_receive_dividend),
     path("api/accounting/periods/<int:pk>/associates-preview", finance.period_associates_preview),
     path("api/accounting/periods/<int:pk>/associates-run", finance.period_associates_run),
     path("api/accounting/business-combinations", finance.business_combinations),

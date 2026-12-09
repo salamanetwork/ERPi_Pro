@@ -8,6 +8,7 @@ from io import StringIO
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connections
 from django.test import Client, TestCase
 from django.utils import timezone
@@ -333,7 +334,8 @@ class V2331GLIntegrationAcceptanceTests(TestCase):
         orphans = find_orphan_posted_records()
         self.assertTrue(any(o["code"] == "BC-ORPHAN" for o in orphans))
         out = StringIO()
-        call_command("audit_orphan_entries", stdout=out)
+        with self.assertRaises(CommandError):
+            call_command("audit_orphan_entries", stdout=out)
         self.assertIn("BC-ORPHAN", out.getvalue())
         orphan.delete()
 

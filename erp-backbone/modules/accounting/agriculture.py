@@ -4,7 +4,7 @@ from django.utils import timezone
 from backbone.access import audit
 from backbone.http import Problem
 from .models import Account, BiologicalAsset, BiologicalAssetValuationRun, Entry, Line, Period
-from .services import ledger_lock, require_postable
+from .services import ledger_lock, require_postable, resolve_active_account
 
 ZERO = Decimal("0.00")
 Q2 = Decimal("0.01")
@@ -91,22 +91,33 @@ def execute_period_biological_assets_run(ledger_id: int, period: Period, user, r
 
     preview = preview_period_biological_assets(ledger, period)
     total_delta = Decimal(preview["total_fv_gain_loss_base"])
-    guard = require_postable(total_delta, allow_zero=True, reason_if_zero=reason)
+    changed_rows = [r for r in preview["assets"] if Decimal(r["fv_gain_loss_base"]) != ZERO]
 
     entry = None
     audit_reason = ""
-    if guard["action"] == "requires_entry":
-        asset_acc = Account.objects.filter(ledger=ledger, detail=True, kind="asset").order_by("code").first()
-        if not asset_acc:
-            raise Problem("finance_missing_required_account", 409)
-        inc_acc = (
-            Account.objects.filter(ledger=ledger, detail=True, kind__in=("revenue", "income"))
-            .exclude(id=asset_acc.id)
-            .order_by("code")
-            .first()
+    if changed_rows:
+        asset_acc = resolve_active_account(
+            ledger,
+            purpose="biological_asset",
+            code="BIOLOGICAL-ASSET",
+            kinds=("asset",),
+            required=True,
         )
-        if not inc_acc:
-            raise Problem("finance_missing_required_account", 409)
+        gain_acc = resolve_active_account(
+            ledger,
+            purpose="biological_fair_value_gain",
+            code="BIO-FV-GAIN",
+            kinds=("revenue", "income"),
+            exclude_ids=(asset_acc.id,),
+            required=True,
+        )
+        loss_acc = resolve_active_account(
+            ledger,
+            purpose="biological_fair_value_loss",
+            code="BIO-FV-LOSS",
+            kinds=("expense",),
+            required=False,
+        ) or gain_acc
 
         entry = Entry.objects.create(
             ledger=ledger,
@@ -118,9 +129,17 @@ def execute_period_biological_assets_run(ledger_id: int, period: Period, user, r
             posted_by=getattr(user, "username", "") or "system",
             posted_at=timezone.now(),
         )
-        Line.objects.create(entry=entry, account=asset_acc, amount=total_delta)
-        Line.objects.create(entry=entry, account=inc_acc, amount=-total_delta)
+        for row in changed_rows:
+            delta = Decimal(row["fv_gain_loss_base"])
+            if delta > ZERO:
+                Line.objects.create(entry=entry, account=asset_acc, amount=delta)
+                Line.objects.create(entry=entry, account=gain_acc, amount=-delta)
+            else:
+                loss_amt = _q2(-delta)
+                Line.objects.create(entry=entry, account=loss_acc, amount=loss_amt)
+                Line.objects.create(entry=entry, account=asset_acc, amount=-loss_amt)
     else:
+        guard = require_postable(ZERO, allow_zero=True, reason_if_zero=reason)
         audit_reason = guard["reason"]
 
     for row in preview["assets"]:

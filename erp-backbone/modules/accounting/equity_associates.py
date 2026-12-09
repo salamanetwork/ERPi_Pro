@@ -3,8 +3,17 @@ from django.db import transaction
 from django.utils import timezone
 from backbone.access import audit
 from backbone.http import Problem
-from .models import Account, AssociateEquityMethodRun, AssociateInvestment, Entry, Line, Period
-from .services import ledger_lock, require_postable
+from .models import (
+    Account,
+    AssociateDividendDeclaration,
+    AssociateDividendReceipt,
+    AssociateEquityMethodRun,
+    AssociateInvestment,
+    Entry,
+    Line,
+    Period,
+)
+from .services import ledger_lock, require_postable, resolve_active_account
 
 ZERO = Decimal("0.00")
 Q2 = Decimal("0.01")
@@ -15,32 +24,49 @@ def _q2(val):
 
 
 def _resolve_ias28_accounts(ledger):
-    inv_acc = (
-        Account.objects.filter(ledger=ledger, code="INV-ASSOC").first()
-        or Account.objects.filter(ledger=ledger, detail=True, kind="asset").exclude(code__in=("1110", "1000", "ASSOC-DIV-RECV")).order_by("code").first()
-        or Account.objects.filter(ledger=ledger, detail=True, kind="asset").order_by("code").first()
+    inv_acc = resolve_active_account(
+        ledger,
+        purpose="associate_investment",
+        code="INV-ASSOC",
+        kinds=("asset",),
+        required=False,
     )
-    if not inv_acc:
-        raise Problem("finance_missing_required_account", 409)
+    if inv_acc is None:
+        inv_acc = (
+            Account.objects.filter(ledger=ledger, active=True, detail=True, kind="asset")
+            .exclude(code__in=("1110", "1000", "ASSOC-DIV-RECV"))
+            .order_by("code", "id")
+            .first()
+        )
+    if inv_acc is None:
+        inv_acc = resolve_active_account(ledger, purpose="associate_investment", kinds=("asset",), required=True)
 
-    cash_or_recv_acc = (
-        Account.objects.filter(ledger=ledger, code__in=("1110", "1000", "ASSOC-DIV-RECV")).order_by("code").first()
-        or Account.objects.filter(ledger=ledger, detail=True, kind="asset").exclude(id=inv_acc.id).order_by("code").first()
-        or inv_acc
-    )
-    income_acc = (
-        Account.objects.filter(ledger=ledger, detail=True, kind__in=("revenue", "income"))
-        .exclude(id=inv_acc.id)
-        .order_by("code")
-        .first()
-    )
-    if not income_acc:
-        raise Problem("finance_missing_required_account", 409)
+    cash_or_recv_acc = resolve_active_account(
+        ledger,
+        purpose="associate_cash_or_dividend_receivable",
+        codes=("1110", "1000", "ASSOC-DIV-RECV"),
+        kinds=("asset",),
+        exclude_ids=(inv_acc.id,),
+        required=False,
+    ) or inv_acc
 
-    loss_acc = (
-        Account.objects.filter(ledger=ledger, detail=True, kind="expense").order_by("code").first()
-        or income_acc
+    income_acc = resolve_active_account(
+        ledger,
+        purpose="associate_profit_share",
+        code="ASSOC-PROFIT-SHARE",
+        kinds=("revenue", "income"),
+        exclude_ids=(inv_acc.id,),
+        required=True,
     )
+
+    loss_acc = resolve_active_account(
+        ledger,
+        purpose="associate_loss_share",
+        code="ASSOC-LOSS-SHARE",
+        kinds=("expense",),
+        required=False,
+    ) or income_acc
+
     return inv_acc, cash_or_recv_acc, income_acc, loss_acc
 
 
@@ -195,25 +221,41 @@ def preview_period_associates(ledger, period: Period, profit_shares: dict | None
 
 
 @transaction.atomic
-def declare_associate_distribution(associate_id: int, period: Period, amount, user, declaration_date=None):
+def declare_associate_distribution(
+    associate_id: int,
+    period: Period,
+    amount,
+    user,
+    declaration_date=None,
+    notes: str = "",
+    return_record: bool = False,
+):
     """IAS 28.10: Recognize dividend receivable upon declaration and reduce carrying amount."""
     ledger = ledger_lock()
-    inv = AssociateInvestment.objects.get(pk=associate_id, ledger=ledger)
+    inv = AssociateInvestment.objects.select_for_update().filter(pk=associate_id, ledger=ledger).first()
+    if inv is None:
+        raise Problem("not_found", 404)
+
     amt = _q2(amount)
+    if amt <= ZERO:
+        raise Problem("invalid_amount", 400, field="amount", reason="min_value")
     require_postable(amt, allow_zero=False)
 
     inv_acc, _, income_acc, _ = _resolve_ias28_accounts(ledger)
     recv_acc, _ = Account.objects.get_or_create(
         ledger=ledger,
         code="ASSOC-DIV-RECV",
-        defaults={"name": "Dividends Receivable from Associates", "kind": "asset", "detail": True},
+        defaults={"name": "Dividends Receivable from Associates", "kind": "asset", "detail": True, "active": True},
     )
+    if not recv_acc.active or not recv_acc.detail:
+        raise Problem("finance_missing_required_account", 409, field="ASSOC-DIV-RECV", reason="required")
 
+    eff_date = declaration_date or period.end
     step = _compute_associate_step(inv, ZERO, amt)
     entry = Entry.objects.create(
         ledger=ledger,
         period=period,
-        date=declaration_date or period.end,
+        date=eff_date,
         description=f"IAS 28 Associate Dividend Declared: {inv.associate_name} ({inv.code})",
         kind="adjustment",
         created_by=getattr(user, "username", "") or "system",
@@ -230,28 +272,87 @@ def declare_associate_distribution(associate_id: int, period: Period, amount, us
     inv.unrecognized_losses_base = step["new_unrecognized_losses"]
     inv.cumulative_dividends_base = _q2(inv.cumulative_dividends_base + amt)
     inv.save(update_fields=["carrying_amount_base", "unrecognized_losses_base", "cumulative_dividends_base"])
-    audit(user, "accounting.ias28.dividend.declare", f"AssociateInvestment:{inv.id}")
-    return entry
+
+    decl = AssociateDividendDeclaration.objects.create(
+        ledger=ledger,
+        associate=inv,
+        period=period,
+        declared_date=eff_date,
+        declared_amount_base=amt,
+        collected_amount_base=ZERO,
+        status=AssociateDividendDeclaration.STATUS_OPEN,
+        declaration_entry=entry,
+        notes=notes,
+        created_by=getattr(user, "username", "") or "system",
+    )
+    audit(user, "accounting.ias28.dividend.declare", f"AssociateDividendDeclaration:{decl.id}")
+    return decl if return_record else entry
 
 
 @transaction.atomic
-def receive_associate_distribution(associate_id: int, period: Period, amount, user, receipt_date=None):
+def receive_associate_distribution(
+    associate_id: int,
+    period: Period,
+    amount,
+    user,
+    receipt_date=None,
+    declaration_id: int | None = None,
+    return_record: bool = False,
+):
     """Settle previously declared dividend receivable into cash/bank without double-reducing investment."""
     ledger = ledger_lock()
-    inv = AssociateInvestment.objects.get(pk=associate_id, ledger=ledger)
+    inv = AssociateInvestment.objects.select_for_update().filter(pk=associate_id, ledger=ledger).first()
+    if inv is None:
+        raise Problem("not_found", 404)
+
     amt = _q2(amount)
+    if amt <= ZERO:
+        raise Problem("invalid_amount", 400, field="amount", reason="min_value")
     require_postable(amt, allow_zero=False)
 
-    _, cash_acc, _, _ = _resolve_ias28_accounts(ledger)
-    recv_acc = Account.objects.filter(ledger=ledger, code="ASSOC-DIV-RECV").first()
-    if not recv_acc or recv_acc.id == cash_acc.id:
-        raise Problem("finance_missing_required_account", 409)
+    decl_qs = AssociateDividendDeclaration.objects.select_for_update().filter(ledger=ledger, associate=inv)
+    if declaration_id is not None:
+        decl = decl_qs.filter(pk=declaration_id).first()
+        if decl is None:
+            raise Problem("assoc_declaration_not_found", 404)
+    else:
+        decl = decl_qs.filter(status=AssociateDividendDeclaration.STATUS_OPEN).order_by("declared_date", "id").first()
+        if decl is None:
+            raise Problem("assoc_dividend_exceeds_receivable", 409, field="amount", reason="invalid")
 
+    open_recv = decl.open_receivable_base
+    if amt > open_recv:
+        raise Problem("assoc_dividend_exceeds_receivable", 409, field="amount", reason="invalid")
+
+    cash_acc = resolve_active_account(
+        ledger,
+        purpose="associate_dividend_cash",
+        codes=("1110", "1000"),
+        kinds=("asset",),
+        required=False,
+    )
+    if cash_acc is None:
+        cash_acc = (
+            Account.objects.filter(ledger=ledger, active=True, detail=True, kind="asset")
+            .exclude(code__in=("INV-ASSOC", "ASSOC-DIV-RECV"))
+            .order_by("code", "id")
+            .first()
+        )
+    recv_acc = resolve_active_account(
+        ledger,
+        purpose="associate_dividend_receivable",
+        code="ASSOC-DIV-RECV",
+        required=True,
+    )
+    if cash_acc is None or recv_acc.id == cash_acc.id:
+        raise Problem("finance_missing_required_account", 409, field="ASSOC-DIV-RECV", reason="required")
+
+    eff_date = receipt_date or period.end
     entry = Entry.objects.create(
         ledger=ledger,
         period=period,
-        date=receipt_date or period.end,
-        description=f"IAS 28 Associate Dividend Received: {inv.associate_name} ({inv.code})",
+        date=eff_date,
+        description=f"IAS 28 Associate Dividend Received: {inv.associate_name} ({inv.code}) [Decl #{decl.id}]",
         kind="adjustment",
         created_by=getattr(user, "username", "") or "system",
         posted_by=getattr(user, "username", "") or "system",
@@ -259,8 +360,24 @@ def receive_associate_distribution(associate_id: int, period: Period, amount, us
     )
     Line.objects.create(entry=entry, account=cash_acc, amount=amt)
     Line.objects.create(entry=entry, account=recv_acc, amount=-amt)
-    audit(user, "accounting.ias28.dividend.receive", f"AssociateInvestment:{inv.id}")
-    return entry
+
+    decl.collected_amount_base = _q2(decl.collected_amount_base + amt)
+    if decl.open_receivable_base <= ZERO:
+        decl.status = AssociateDividendDeclaration.STATUS_SETTLED
+    decl.save(update_fields=["collected_amount_base", "status"])
+
+    receipt = AssociateDividendReceipt.objects.create(
+        ledger=ledger,
+        declaration=decl,
+        associate=inv,
+        period=period,
+        receipt_date=eff_date,
+        amount_base=amt,
+        receipt_entry=entry,
+        created_by=getattr(user, "username", "") or "system",
+    )
+    audit(user, "accounting.ias28.dividend.receive", f"AssociateDividendReceipt:{receipt.id}")
+    return (receipt, decl) if return_record else entry
 
 
 @transaction.atomic
@@ -280,14 +397,17 @@ def execute_period_associates_run(
         return existing
 
     preview = preview_period_associates(ledger, period, profit_shares=profit_shares, dividends=dividends)
-    rec_profit = Decimal(preview["total_recognized_profit_base"])
-    rec_loss = Decimal(preview["total_recognized_loss_base"])
     total_div = Decimal(preview["total_dividends_received_base"])
     div_inv_red = Decimal(preview["total_carrying_div_reduction_base"])
     div_excess_inc = Decimal(preview["total_excess_div_income_base"])
 
-    pnl_impact = _q2(rec_profit - rec_loss)
-    has_any_economic_event = (pnl_impact != ZERO) or (total_div != ZERO)
+    # Per-associate economic recognition check BEFORE any cross-associate netting
+    pnl_items = [
+        row
+        for row in preview["items"]
+        if Decimal(row["recognized_profit_base"]) > ZERO or Decimal(row["recognized_loss_base"]) > ZERO
+    ]
+    has_any_economic_event = bool(pnl_items) or (total_div != ZERO)
 
     audit_reason = ""
     if not has_any_economic_event:
@@ -296,10 +416,9 @@ def execute_period_associates_run(
 
     inv_acc, cash_or_recv_acc, income_acc, loss_acc = _resolve_ias28_accounts(ledger)
 
-    # 1. Separate GL Entry for Profit / Loss Share (IAS 28.10)
+    # 1. Profit / Loss Share GL Entry (IAS 28.10 — preserves every associate's gross gain/loss line)
     profit_loss_entry = None
-    if pnl_impact != ZERO:
-        require_postable(pnl_impact, allow_zero=False)
+    if pnl_items:
         profit_loss_entry = Entry.objects.create(
             ledger=ledger,
             period=period,
@@ -310,13 +429,15 @@ def execute_period_associates_run(
             posted_by=getattr(user, "username", "") or "system",
             posted_at=timezone.now(),
         )
-        if pnl_impact > ZERO:
-            Line.objects.create(entry=profit_loss_entry, account=inv_acc, amount=pnl_impact)
-            Line.objects.create(entry=profit_loss_entry, account=income_acc, amount=-pnl_impact)
-        else:
-            loss_amt = _q2(-pnl_impact)
-            Line.objects.create(entry=profit_loss_entry, account=loss_acc, amount=loss_amt)
-            Line.objects.create(entry=profit_loss_entry, account=inv_acc, amount=-loss_amt)
+        for row in pnl_items:
+            rec_p = Decimal(row["recognized_profit_base"])
+            rec_l = Decimal(row["recognized_loss_base"])
+            if rec_p > ZERO:
+                Line.objects.create(entry=profit_loss_entry, account=inv_acc, amount=rec_p)
+                Line.objects.create(entry=profit_loss_entry, account=income_acc, amount=-rec_p)
+            if rec_l > ZERO:
+                Line.objects.create(entry=profit_loss_entry, account=loss_acc, amount=rec_l)
+                Line.objects.create(entry=profit_loss_entry, account=inv_acc, amount=-rec_l)
 
     # 2. Separate GL Entry for Distributions (IAS 28.10 — never netted against profit share)
     distribution_entry = None

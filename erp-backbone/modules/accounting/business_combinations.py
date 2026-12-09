@@ -4,7 +4,7 @@ from django.utils import timezone
 from backbone.access import audit
 from backbone.http import Problem
 from .models import Account, BusinessCombination, Entry, Line, Period
-from .services import ledger_lock, require_postable
+from .services import ledger_lock, require_postable, resolve_active_account
 
 ZERO = Decimal("0.00")
 Q2 = Decimal("0.01")
@@ -65,22 +65,24 @@ def post_business_combination(combination_id: int, period: Period, user, reason:
         return obj
 
     total_debits = _q2(obj.identifiable_net_assets_fv_base + obj.goodwill_base)
-    guard = require_postable(total_debits, allow_zero=True, reason_if_zero=reason or obj.notes)
+    guard = require_postable(total_debits, allow_zero=True, reason_if_zero=reason)
 
     entry = None
     audit_reason = ""
     if guard["action"] == "requires_entry":
-        asset_acc = Account.objects.filter(ledger=ledger, detail=True, kind="asset").order_by("code").first()
-        if not asset_acc:
-            raise Problem("finance_missing_required_account", 409)
-        counter_acc = (
-            Account.objects.filter(ledger=ledger, detail=True, kind__in=("equity", "liability", "revenue", "income"))
-            .exclude(id=asset_acc.id)
-            .order_by("code")
-            .first()
+        asset_acc = resolve_active_account(
+            ledger,
+            purpose="business_combination_net_assets_and_goodwill",
+            kinds=("asset",),
+            required=True,
         )
-        if not counter_acc:
-            raise Problem("finance_missing_required_account", 409)
+        counter_acc = resolve_active_account(
+            ledger,
+            purpose="business_combination_consideration_counterparty",
+            kinds=("equity", "liability", "revenue", "income"),
+            exclude_ids=(asset_acc.id,),
+            required=True,
+        )
 
         entry = Entry.objects.create(
             ledger=ledger,

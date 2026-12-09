@@ -26,6 +26,42 @@ from .models import Account, Accrual, Currency, Entry, ExchangeRate, Ledger, Lin
 
 
 
+def resolve_active_account(
+    ledger,
+    *,
+    purpose: str,
+    code: str | None = None,
+    codes: tuple[str, ...] | list[str] | None = None,
+    kinds: tuple[str, ...] | list[str] | None = None,
+    exclude_ids: tuple[int, ...] | list[int] | None = None,
+    required: bool = True,
+):
+    """Resolve an active, postable detail account on the given ledger with descriptive 409 errors."""
+    base_qs = Account.objects.filter(ledger=ledger, active=True, detail=True)
+    if exclude_ids:
+        base_qs = base_qs.exclude(id__in=list(exclude_ids))
+
+    acc = None
+    if code:
+        acc = base_qs.filter(code=code).first()
+    if acc is None and codes:
+        for c in codes:
+            acc = base_qs.filter(code=c).first()
+            if acc is not None:
+                break
+    if acc is None and kinds:
+        acc = base_qs.filter(kind__in=list(kinds)).order_by("code", "id").first()
+
+    if acc is None and required:
+        raise Problem(
+            "finance_missing_required_account",
+            409,
+            field=purpose or (code or "account"),
+            reason="required",
+        )
+    return acc
+
+
 def require_postable(entry_impact, *, allow_zero=False, reason_if_zero=None):
     """Enforce GL integrity before flipping any financial document/run to POSTED."""
     impact = Decimal(entry_impact).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
