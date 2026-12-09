@@ -13,7 +13,7 @@ from .models import (
     Line,
     Period,
 )
-from .services import ledger_lock, require_postable, resolve_active_account
+from .services import derive_period_for_date, ledger_lock, posted_entry, require_postable, resolve_active_account, validate_entry_period
 
 ZERO = Decimal("0.00")
 Q2 = Decimal("0.01")
@@ -251,22 +251,25 @@ def declare_associate_distribution(
         raise Problem("finance_missing_required_account", 409, field="ASSOC-DIV-RECV", reason="required")
 
     eff_date = declaration_date or period.end
+    if period is None:
+        period = derive_period_for_date(ledger, eff_date)
+    validate_entry_period(ledger, period, eff_date)
     step = _compute_associate_step(inv, ZERO, amt)
-    entry = Entry.objects.create(
-        ledger=ledger,
-        period=period,
-        date=eff_date,
-        description=f"IAS 28 Associate Dividend Declared: {inv.associate_name} ({inv.code})",
-        kind="adjustment",
-        created_by=getattr(user, "username", "") or "system",
-        posted_by=getattr(user, "username", "") or "system",
-        posted_at=timezone.now(),
-    )
-    Line.objects.create(entry=entry, account=recv_acc, amount=amt)
+    actor = getattr(user, "username", "") or "system"
+    lines = [(recv_acc, amt, None, None)]
     if step["carrying_reduction_from_div"] > ZERO:
-        Line.objects.create(entry=entry, account=inv_acc, amount=-step["carrying_reduction_from_div"])
+        lines.append((inv_acc, -step["carrying_reduction_from_div"], None, None))
     if step["excess_div_income"] > ZERO:
-        Line.objects.create(entry=entry, account=income_acc, amount=-step["excess_div_income"])
+        lines.append((income_acc, -step["excess_div_income"], None, None))
+    entry = posted_entry(
+        ledger,
+        period,
+        eff_date,
+        actor,
+        f"IAS 28 Associate Dividend Declared: {inv.associate_name} ({inv.code})",
+        "adjustment",
+        lines,
+    )
 
     inv.carrying_amount_base = step["new_carrying"]
     inv.unrecognized_losses_base = step["new_unrecognized_losses"]
@@ -320,46 +323,60 @@ def receive_associate_distribution(
         if decl is None:
             raise Problem("assoc_dividend_exceeds_receivable", 409, field="amount", reason="invalid")
 
+    eff_date = receipt_date or period.end
+    if period is None:
+        period = derive_period_for_date(ledger, eff_date)
+    validate_entry_period(ledger, period, eff_date)
+
+    if eff_date < decl.declared_date:
+        raise Problem(
+            "assoc_receipt_before_declaration",
+            409,
+            field="receipt_date",
+            reason="invalid",
+        )
+
     open_recv = decl.open_receivable_base
     if amt > open_recv:
         raise Problem("assoc_dividend_exceeds_receivable", 409, field="amount", reason="invalid")
 
-    cash_acc = resolve_active_account(
+    inv_acc = resolve_active_account(
         ledger,
-        purpose="associate_dividend_cash",
-        codes=("1110", "1000"),
+        purpose="associate_investment",
+        code="INV-ASSOC",
         kinds=("asset",),
         required=False,
     )
-    if cash_acc is None:
-        cash_acc = (
-            Account.objects.filter(ledger=ledger, active=True, detail=True, kind="asset")
-            .exclude(code__in=("INV-ASSOC", "ASSOC-DIV-RECV"))
-            .order_by("code", "id")
-            .first()
-        )
     recv_acc = resolve_active_account(
         ledger,
         purpose="associate_dividend_receivable",
         code="ASSOC-DIV-RECV",
+        kinds=("asset",),
         required=True,
     )
-    if cash_acc is None or recv_acc.id == cash_acc.id:
-        raise Problem("finance_missing_required_account", 409, field="ASSOC-DIV-RECV", reason="required")
-
-    eff_date = receipt_date or period.end
-    entry = Entry.objects.create(
-        ledger=ledger,
-        period=period,
-        date=eff_date,
-        description=f"IAS 28 Associate Dividend Received: {inv.associate_name} ({inv.code}) [Decl #{decl.id}]",
-        kind="adjustment",
-        created_by=getattr(user, "username", "") or "system",
-        posted_by=getattr(user, "username", "") or "system",
-        posted_at=timezone.now(),
+    excluded_ids = tuple(x.id for x in (inv_acc, recv_acc) if x is not None)
+    cash_acc = resolve_active_account(
+        ledger,
+        purpose="associate_dividend_cash",
+        codes=("1110", "1100", "1010", "1000", "1020"),
+        kinds=("asset",),
+        exclude_ids=excluded_ids,
+        required=True,
+        allow_kind_fallback=False,
     )
-    Line.objects.create(entry=entry, account=cash_acc, amount=amt)
-    Line.objects.create(entry=entry, account=recv_acc, amount=-amt)
+    if recv_acc.id == cash_acc.id:
+        raise Problem("finance_missing_required_account", 409, field="associate_dividend_cash", reason="required")
+
+    actor = getattr(user, "username", "") or "system"
+    entry = posted_entry(
+        ledger,
+        period,
+        eff_date,
+        actor,
+        f"IAS 28 Associate Dividend Received: {inv.associate_name} ({inv.code}) [Decl #{decl.id}]",
+        "adjustment",
+        [(cash_acc, amt, None, None), (recv_acc, -amt, None, None)],
+    )
 
     decl.collected_amount_base = _q2(decl.collected_amount_base + amt)
     if decl.open_receivable_base <= ZERO:

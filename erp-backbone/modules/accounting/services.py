@@ -26,6 +26,59 @@ from .models import Account, Accrual, Currency, Entry, ExchangeRate, Ledger, Lin
 
 
 
+def validate_entry_period(ledger, period, entry_date):
+    """Enforce ledger ownership, open status, and date containment before any GL posting."""
+    if period is None:
+        raise Problem("finance_period_missing", 409, field="period_id", reason="required")
+    if period.ledger_id != ledger.id:
+        raise Problem(
+            "finance_period_ledger_mismatch",
+            409,
+            field="period_id",
+            reason="invalid",
+        )
+    if period.closed_at is not None:
+        raise Problem(
+            "finance_period_closed",
+            409,
+            field="period_id",
+            reason="invalid",
+        )
+    if not (period.start <= entry_date <= period.end):
+        raise Problem(
+            "finance_entry_outside_period",
+            409,
+            field="date",
+            reason="invalid",
+        )
+    return period
+
+
+def derive_period_for_date(ledger, entry_date):
+    """Derive the unique open accounting period containing entry_date on the given ledger."""
+    period = (
+        Period.objects.filter(
+            ledger=ledger,
+            start__lte=entry_date,
+            end__gte=entry_date,
+            closed_at__isnull=True,
+        )
+        .order_by("start", "id")
+        .first()
+    )
+    if period is None:
+        closed_match = Period.objects.filter(
+            ledger=ledger,
+            start__lte=entry_date,
+            end__gte=entry_date,
+            closed_at__isnull=False,
+        ).first()
+        if closed_match is not None:
+            raise Problem("finance_period_closed", 409, field="date", reason="invalid")
+        raise Problem("finance_no_open_period_for_date", 409, field="date", reason="required")
+    return period
+
+
 def resolve_active_account(
     ledger,
     *,
@@ -35,22 +88,69 @@ def resolve_active_account(
     kinds: tuple[str, ...] | list[str] | None = None,
     exclude_ids: tuple[int, ...] | list[int] | None = None,
     required: bool = True,
+    allow_kind_fallback: bool = True,
 ):
-    """Resolve an active, postable detail account on the given ledger with descriptive 409 errors."""
-    base_qs = Account.objects.filter(ledger=ledger, active=True, detail=True)
-    if exclude_ids:
-        base_qs = base_qs.exclude(id__in=list(exclude_ids))
+    """Resolve an active, postable detail account enforcing purpose mapping and combined code+kind validation."""
+    from .models import AccountPurposeMapping
 
-    acc = None
+    allowed_kinds = list(kinds) if kinds else None
+    excluded = set(exclude_ids or ())
+
+    # 1. Explicit per-ledger AccountPurposeMapping takes precedence when configured
+    if purpose:
+        mapped = (
+            AccountPurposeMapping.objects.select_related("account")
+            .filter(ledger=ledger, purpose=purpose)
+            .first()
+        )
+        if mapped is not None:
+            m_acc = mapped.account
+            if m_acc.id not in excluded:
+                if not m_acc.active or not m_acc.detail or m_acc.ledger_id != ledger.id:
+                    raise Problem(
+                        "finance_missing_required_account",
+                        409,
+                        field=purpose,
+                        reason="required",
+                    )
+                if allowed_kinds and m_acc.kind not in allowed_kinds:
+                    raise Problem(
+                        "finance_account_kind_mismatch",
+                        409,
+                        field=purpose,
+                        reason="invalid",
+                    )
+                return m_acc
+
+    base_qs = Account.objects.filter(ledger=ledger, active=True, detail=True)
+    if excluded:
+        base_qs = base_qs.exclude(id__in=list(excluded))
+
+    candidate_codes = []
     if code:
-        acc = base_qs.filter(code=code).first()
-    if acc is None and codes:
+        candidate_codes.append(code)
+    if codes:
         for c in codes:
-            acc = base_qs.filter(code=c).first()
-            if acc is not None:
-                break
-    if acc is None and kinds:
-        acc = base_qs.filter(kind__in=list(kinds)).order_by("code", "id").first()
+            if c not in candidate_codes:
+                candidate_codes.append(c)
+
+    # 2. Combined code + kind matching (never accept wrong kind just because code matched)
+    for c in candidate_codes:
+        acc_by_code = base_qs.filter(code=c).first()
+        if acc_by_code is not None:
+            if allowed_kinds and acc_by_code.kind not in allowed_kinds:
+                raise Problem(
+                    "finance_account_kind_mismatch",
+                    409,
+                    field=purpose or c,
+                    reason="invalid",
+                )
+            return acc_by_code
+
+    # 3. Controlled fallback by allowed kinds when permitted
+    acc = None
+    if allowed_kinds and allow_kind_fallback:
+        acc = base_qs.filter(kind__in=allowed_kinds).order_by("code", "id").first()
 
     if acc is None and required:
         raise Problem(
@@ -172,6 +272,7 @@ def write_lines(entry, values):
 
 
 def posted_entry(ledger, period, day, user, description, kind, values, **extra):
+    validate_entry_period(ledger, period, day)
     entry = Entry.objects.create(ledger=ledger, period=period, date=day, description=description,
                                  kind=kind, created_by=user, posted_by=user, posted_at=timezone.now(), **extra)
     write_lines(entry, values)

@@ -1850,7 +1850,9 @@ class AssociateDividendDeclaration(models.Model):
     declared_amount_base = models.DecimalField(max_digits=18, decimal_places=2)
     collected_amount_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_OPEN)
-    declaration_entry = models.ForeignKey(Entry, on_delete=models.PROTECT, related_name="+")
+    declaration_entry = models.ForeignKey(Entry, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    is_opening_balance = models.BooleanField(default=False)
+    audit_reason = models.CharField(max_length=240, blank=True)
     notes = models.TextField(blank=True)
     created_by = models.CharField(max_length=150, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -2183,4 +2185,20 @@ class ManagementPerformanceMeasure(models.Model):
         ordering = ["code", "id"]
         constraints = [
             models.UniqueConstraint(fields=["ledger", "code"], name="fin_ifrs18_mpm_ledger_code_uniq"),
+        ]
+
+
+class AccountPurposeMapping(models.Model):
+    """Explicit per-ledger mapping of semantic accounting purposes to validated detail accounts."""
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="account_purpose_mappings")
+    purpose = models.CharField(max_length=80)
+    account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="purpose_mappings")
+    notes = models.CharField(max_length=240, blank=True)
+    updated_by = models.CharField(max_length=150, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["purpose", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "purpose"], name="fin_acc_purpose_map_ledger_purpose_uniq"),
         ]

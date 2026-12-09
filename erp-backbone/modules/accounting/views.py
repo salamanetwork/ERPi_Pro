@@ -3745,13 +3745,21 @@ def period_associates_run(request, pk):
 @endpoint("POST", module="accounting")
 def associate_declare_dividend(request, pk):
     from accounting.equity_associates import declare_associate_distribution
+    from accounting.services import derive_period_for_date, validate_entry_period
 
     require(request.user, "accounting.post")
     data = body(request)
-    period = period_for(Ledger.objects.get(pk=1), day_field(data, "declared_date")) if not data.get("period_id") else Period.objects.filter(pk=int(data["period_id"])).first()
-    if period is None:
-        raise Problem("not_found", 404)
-    declared_date = day_field(data, "declared_date") if data.get("declared_date") else period.end
+    ledger = Ledger.objects.get(pk=1)
+    if data.get("period_id") is not None:
+        period = Period.objects.filter(pk=int(data["period_id"])).first()
+        if period is None:
+            raise Problem("not_found", 404)
+        declared_date = day_field(data, "declared_date") if data.get("declared_date") else period.end
+    else:
+        declared_date = day_field(data, "declared_date")
+        period = derive_period_for_date(ledger, declared_date)
+    validate_entry_period(ledger, period, declared_date)
+
     amount = decimal_value(data.get("amount"), 15, 2, "amount")
     if amount <= Decimal("0.00"):
         raise Problem("invalid_amount", 400, field="amount", reason="must_be_positive")
@@ -3782,18 +3790,26 @@ def associate_declare_dividend(request, pk):
 @endpoint("POST", module="accounting")
 def associate_receive_dividend(request, pk):
     from accounting.equity_associates import receive_associate_distribution
+    from accounting.services import derive_period_for_date, validate_entry_period
 
     require(request.user, "accounting.post")
     data = body(request)
+    ledger = Ledger.objects.get(pk=1)
     receipt_date = day_field(data, "receipt_date") if data.get("receipt_date") else None
-    if data.get("period_id"):
+    if data.get("period_id") is not None:
         period = Period.objects.filter(pk=int(data["period_id"])).first()
+        if period is None:
+            raise Problem("not_found", 404)
+        eff_receipt_date = receipt_date or period.end
     elif receipt_date is not None:
-        period = period_for(Ledger.objects.get(pk=1), receipt_date)
+        period = derive_period_for_date(ledger, receipt_date)
+        eff_receipt_date = receipt_date
     else:
         period = Period.objects.filter(ledger_id=1, closed_at__isnull=True).order_by("-start").first()
-    if period is None:
-        raise Problem("not_found", 404)
+        if period is None:
+            raise Problem("finance_period_missing", 409)
+        eff_receipt_date = period.end
+    validate_entry_period(ledger, period, eff_receipt_date)
 
     amount = decimal_value(data.get("amount"), 15, 2, "amount")
     if amount <= Decimal("0.00"):
@@ -3806,7 +3822,7 @@ def associate_receive_dividend(request, pk):
             period=period,
             amount=amount,
             user=request.user,
-            receipt_date=receipt_date or period.end,
+            receipt_date=eff_receipt_date,
             declaration_id=declaration_id,
             return_record=True,
         )
