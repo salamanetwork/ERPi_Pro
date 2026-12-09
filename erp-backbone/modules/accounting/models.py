@@ -1851,6 +1851,13 @@ class AssociateDividendDeclaration(models.Model):
     collected_amount_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_OPEN)
     declaration_entry = models.ForeignKey(Entry, on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    receivable_account = models.ForeignKey(
+        Account,
+        on_delete=models.PROTECT,
+        related_name="associate_dividend_declarations",
+        null=True,
+        blank=True,
+    )
     is_opening_balance = models.BooleanField(default=False)
     audit_reason = models.CharField(max_length=240, blank=True)
     notes = models.TextField(blank=True)
@@ -1859,6 +1866,15 @@ class AssociateDividendDeclaration(models.Model):
 
     class Meta:
         ordering = ["-declared_date", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(declaration_entry__isnull=False)
+                    | (models.Q(is_opening_balance=True) & ~models.Q(audit_reason=""))
+                ),
+                name="fin_assoc_div_decl_entry_or_opening_reason_chk",
+            ),
+        ]
 
     @property
     def open_receivable_base(self) -> Decimal:

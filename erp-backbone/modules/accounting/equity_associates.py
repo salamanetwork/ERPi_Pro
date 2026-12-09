@@ -242,13 +242,26 @@ def declare_associate_distribution(
     require_postable(amt, allow_zero=False)
 
     inv_acc, _, income_acc, _ = _resolve_ias28_accounts(ledger)
-    recv_acc, _ = Account.objects.get_or_create(
-        ledger=ledger,
-        code="ASSOC-DIV-RECV",
-        defaults={"name": "Dividends Receivable from Associates", "kind": "asset", "detail": True, "active": True},
-    )
-    if not recv_acc.active or not recv_acc.detail:
-        raise Problem("finance_missing_required_account", 409, field="ASSOC-DIV-RECV", reason="required")
+    try:
+        recv_acc = resolve_active_account(
+            ledger,
+            purpose="associate_dividend_receivable",
+            code="ASSOC-DIV-RECV",
+            kinds=("asset",),
+            exclude_ids=(inv_acc.id,) if inv_acc is not None else (),
+            required=True,
+            allow_kind_fallback=False,
+        )
+    except Problem as exc:
+        if exc.code != "finance_missing_required_account":
+            raise
+        recv_acc, _ = Account.objects.get_or_create(
+            ledger=ledger,
+            code="ASSOC-DIV-RECV",
+            defaults={"name": "Dividends Receivable from Associates", "kind": "asset", "detail": True, "active": True},
+        )
+        if not recv_acc.active or not recv_acc.detail or recv_acc.kind != "asset":
+            raise Problem("finance_missing_required_account", 409, field="ASSOC-DIV-RECV", reason="required")
 
     eff_date = declaration_date or period.end
     if period is None:
@@ -285,6 +298,7 @@ def declare_associate_distribution(
         collected_amount_base=ZERO,
         status=AssociateDividendDeclaration.STATUS_OPEN,
         declaration_entry=entry,
+        receivable_account=recv_acc,
         notes=notes,
         created_by=getattr(user, "username", "") or "system",
     )
@@ -347,13 +361,18 @@ def receive_associate_distribution(
         kinds=("asset",),
         required=False,
     )
-    recv_acc = resolve_active_account(
-        ledger,
-        purpose="associate_dividend_receivable",
-        code="ASSOC-DIV-RECV",
-        kinds=("asset",),
-        required=True,
-    )
+    if decl.receivable_account_id:
+        recv_acc = decl.receivable_account
+        if not recv_acc.active or not recv_acc.detail or recv_acc.kind != "asset":
+            raise Problem("finance_missing_required_account", 409, field="associate_dividend_receivable", reason="required")
+    else:
+        recv_acc = resolve_active_account(
+            ledger,
+            purpose="associate_dividend_receivable",
+            code="ASSOC-DIV-RECV",
+            kinds=("asset",),
+            required=True,
+        )
     excluded_ids = tuple(x.id for x in (inv_acc, recv_acc) if x is not None)
     cash_acc = resolve_active_account(
         ledger,
