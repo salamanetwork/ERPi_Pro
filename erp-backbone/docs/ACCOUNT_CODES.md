@@ -51,3 +51,25 @@
 | `BIOLOGICAL-ASSET` | `asset` | IAS 41.12 | Living animals and plants measured at fair value less costs to sell (`FVLCD`) |
 | `BIO-FV-GAIN` | `revenue` | IAS 41.26 | Gain arising on initial recognition or change in FVLCD of biological assets |
 | `BIO-FV-LOSS` | `expense` | IAS 41.26 | Loss arising on initial recognition or change in FVLCD of biological assets |
+
+## Per-Ledger `AccountPurposeMapping` Purposes (`v2.33.3` – `v2.34.0`)
+
+`AccountPurposeMapping` (`accounting.0046`) binds semantic accounting purposes per `Ledger` to validated, active, postable detail accounts (`resolve_active_account` / `FinancialEngine.resolve_account`), taking precedence over canonical fallback codes:
+
+| Semantic `purpose` | Allowed `Account.kind` | Canonical Fallback Code | IFRS / IAS Engine (`Module`) |
+| :--- | :--- | :--- | :--- |
+| `associate_investment` | `asset` | `INV-ASSOC` | `IAS 28` (`equity_associates.py`) |
+| `associate_dividend_receivable` | `asset` | `ASSOC-DIV-RECV` | `IAS 28` (`equity_associates.py`, `audit_associate_dividend_migration.py`) |
+| `associate_dividend_cash` | `asset` | `CASH` / `BANK` | `IAS 28` (`equity_associates.py`) |
+| `associate_cash_or_dividend_receivable` | `asset` | `ASSOC-DIV-RECV` | `IAS 28` (`equity_associates.py`) |
+| `associate_profit_share` | `revenue`, `income` | `ASSOC-PROFIT-SHARE` | `IAS 28` (`equity_associates.py`) |
+| `associate_loss_share` | `expense` | `ASSOC-LOSS-SHARE` | `IAS 28` (`equity_associates.py`) |
+| `biological_asset` | `asset` | `BIOLOGICAL-ASSET` | `IAS 41` (`agriculture.py`) |
+| `biological_fair_value_gain` | `revenue`, `income` | `BIO-FV-GAIN` | `IAS 41` (`agriculture.py`) |
+| `biological_fair_value_loss` | `expense` | `BIO-FV-LOSS` | `IAS 41` (`agriculture.py`) |
+| `business_combination_net_assets_and_goodwill` | `asset` | `GOODWILL` | `IFRS 3` (`business_combinations.py`) |
+| `business_combination_consideration_counterparty` | `asset`, `liability`, `equity` | `CASH` / `AP-CONTROL` | `IFRS 3` (`business_combinations.py`) |
+| `defined_benefit_obligation_liability` | `liability` | `DBO-LIABILITY` | `IAS 19` (`employee_benefits.py`) |
+| `employee_benefit_service_and_interest_expense` | `expense` | `ACTUARIAL-EXPENSE` | `IAS 19` (`employee_benefits.py`) |
+| `subsequent_event_adjusting_expense` | `expense` | `SUBSEQ-ADJ-EXP` | `IAS 10` (`subsequent_events.py`) |
+| `subsequent_event_adjusting_liability` | `liability` | `SUBSEQ-ADJ-LIAB` | `IAS 10` (`subsequent_events.py`) |
