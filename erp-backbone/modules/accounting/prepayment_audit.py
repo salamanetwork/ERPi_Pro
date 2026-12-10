@@ -1296,6 +1296,22 @@ def evaluate_period_close_readiness(apps_registry, period):
         "count": unvalued_bio_count,
     })
 
+    # Gate 32: Subledger-to-GL Reconciliation Invariants across all 8 domains
+    from .subledger_reconciliation import run_subledger_reconciliation
+    subledger_recon_report = run_subledger_reconciliation(
+        period.ledger,
+        as_of=period.end,
+        apps_registry=apps_registry,
+    )
+    subledger_variance_count = int(subledger_recon_report["failed_count"])
+    checks.append({
+        "key": "subledger_reconciliation_variances",
+        "label": "Subledger-to-GL control account reconciliation variances",
+        "status": "WARN" if subledger_variance_count else "PASS",
+        "blocking": False,
+        "count": subledger_variance_count,
+    })
+
     blockers_count = prior_open_count + pending_count + draft_count + draft_reval_count + orphan_critical
     warnings_count = (
         orphan_warnings
@@ -1325,6 +1341,7 @@ def evaluate_period_close_readiness(apps_registry, period):
         + unvalued_ias19_count
         + unresolved_events_count
         + unvalued_bio_count
+        + subledger_variance_count
     )
 
     if blockers_count > 0:
@@ -1421,6 +1438,11 @@ def evaluate_period_close_readiness(apps_registry, period):
             "unvested_share_based_payments": {
                 "active_sbp_count": active_sbp_count,
                 "posted_run_exists": posted_sbp_run,
+            },
+            "subledger_reconciliation_variances": {
+                "status": subledger_recon_report["status"],
+                "failed_count": subledger_variance_count,
+                "failures": subledger_recon_report["failures"][:20],
             },
             "uncomputed_earnings_per_share": {
                 "active_shares_count": active_shares_count,
