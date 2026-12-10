@@ -112,7 +112,7 @@ class RemainingAllIfrsIasStandardsTests(TestCase):
 
         # Verify all 31 readiness gates are active and Gates 27-31 report WARN before runs
         before = evaluate_period_close_readiness(apps, self.period)
-        self.assertEqual(len(before["checks"]), 31)
+        self.assertEqual(len(before["checks"]), 32)
         for gate_key in (
             "unprocessed_associate_investments",
             "unposted_business_combinations",

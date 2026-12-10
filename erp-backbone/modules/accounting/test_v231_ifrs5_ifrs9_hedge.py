@@ -53,7 +53,7 @@ class Priority19IFRS5AndIFRS9HedgeTests(TestCase):
             is_discontinued_operation=True,
         )
         before = evaluate_period_close_readiness(apps, self.period)
-        self.assertEqual(len(before["checks"]), 31)
+        self.assertEqual(len(before["checks"]), 32)
         g23 = next(c for c in before["checks"] if c["key"] == "unassessed_held_for_sale_assets")
         self.assertEqual(g23["status"], "WARN")
 
