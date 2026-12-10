@@ -5,7 +5,8 @@ from django.db.models import Sum
 from django.utils import timezone
 from backbone.access import audit
 from backbone.http import Problem
-from .models import Account, ActuarialBenefitPlan, EmployeeBenefitValuationRun, Entry, Line, Period
+from .engine_base import FinancialEngine
+from .models import Account, ActuarialBenefitPlan, EmployeeBenefitValuationRun, Period
 from .services import ledger_lock, require_postable, resolve_active_account
 
 ZERO = Decimal("0.00")
@@ -91,7 +92,7 @@ def preview_period_employee_benefits(ledger, period: Period):
             "actuarial_gain_loss_oci_base": f"{p.actuarial_gain_loss_oci_base:.2f}",
         })
 
-    existing = EmployeeBenefitValuationRun.objects.filter(ledger=ledger, period=period).first()
+    existing = FinancialEngine.lock_records(EmployeeBenefitValuationRun.objects).filter(ledger=ledger, period=period).first()
     return {
         "period_id": period.id,
         "hr_eosb_liability_base": f"{hr_eosb:.2f}",
@@ -106,7 +107,7 @@ def preview_period_employee_benefits(ledger, period: Period):
 @transaction.atomic
 def execute_period_employee_benefits_run(ledger_id: int, period: Period, user, reason: str | None = None):
     ledger = ledger_lock()
-    existing = EmployeeBenefitValuationRun.objects.filter(
+    existing = FinancialEngine.lock_records(EmployeeBenefitValuationRun.objects).filter(
         ledger=ledger, period=period, status=EmployeeBenefitValuationRun.STATUS_POSTED
     ).first()
     if existing:
@@ -135,18 +136,15 @@ def execute_period_employee_benefits_run(ledger_id: int, period: Period, user, r
             required=True,
         )
 
-        entry = Entry.objects.create(
-            ledger=ledger,
-            period=period,
-            date=period.end,
-            description=f"IAS 19 Defined Benefit Service & Interest Cost ({period.start}..{period.end})",
-            kind="adjustment",
-            created_by=getattr(user, "username", "") or "system",
-            posted_by=getattr(user, "username", "") or "system",
-            posted_at=timezone.now(),
+        entry = FinancialEngine.post_journal(
+            ledger,
+            period,
+            period.end,
+            user,
+            f"IAS 19 Defined Benefit Service & Interest Cost ({period.start}..{period.end})",
+            "adjustment",
+            [(exp_acc, total_cost), (liab_acc, -total_cost)],
         )
-        Line.objects.create(entry=entry, account=exp_acc, amount=total_cost)
-        Line.objects.create(entry=entry, account=liab_acc, amount=-total_cost)
     else:
         audit_reason = guard["reason"]
 

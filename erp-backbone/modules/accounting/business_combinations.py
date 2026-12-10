@@ -3,7 +3,8 @@ from django.db import transaction
 from django.utils import timezone
 from backbone.access import audit
 from backbone.http import Problem
-from .models import Account, BusinessCombination, Entry, Line, Period
+from .engine_base import FinancialEngine
+from .models import Account, BusinessCombination, Period
 from .services import ledger_lock, require_postable, resolve_active_account
 
 ZERO = Decimal("0.00")
@@ -58,7 +59,7 @@ def create_business_combination(
 @transaction.atomic
 def post_business_combination(combination_id: int, period: Period, user, reason: str | None = None):
     ledger = ledger_lock()
-    obj = BusinessCombination.objects.get(pk=combination_id, ledger=ledger)
+    obj = FinancialEngine.lock_records(BusinessCombination.objects).get(pk=combination_id, ledger=ledger)
     if obj.status == BusinessCombination.STATUS_POSTED:
         if obj.entry_id is None and _q2(obj.identifiable_net_assets_fv_base + obj.goodwill_base) != ZERO:
             raise Problem("finance_orphan_posted_record", 409)
@@ -84,18 +85,16 @@ def post_business_combination(combination_id: int, period: Period, user, reason:
             required=True,
         )
 
-        entry = Entry.objects.create(
-            ledger=ledger,
-            period=period,
-            date=obj.acquisition_date if period.start <= obj.acquisition_date <= period.end else period.end,
-            description=f"IFRS 3 Acquisition Accounting: {obj.acquiree_name} ({obj.code})",
-            kind="adjustment",
-            created_by=getattr(user, "username", "") or "system",
-            posted_by=getattr(user, "username", "") or "system",
-            posted_at=timezone.now(),
+        entry_date = obj.acquisition_date if period.start <= obj.acquisition_date <= period.end else period.end
+        entry = FinancialEngine.post_journal(
+            ledger,
+            period,
+            entry_date,
+            user,
+            f"IFRS 3 Acquisition Accounting: {obj.acquiree_name} ({obj.code})",
+            "adjustment",
+            [(asset_acc, total_debits), (counter_acc, -total_debits)],
         )
-        Line.objects.create(entry=entry, account=asset_acc, amount=total_debits)
-        Line.objects.create(entry=entry, account=counter_acc, amount=-total_debits)
     else:
         audit_reason = guard["reason"]
 

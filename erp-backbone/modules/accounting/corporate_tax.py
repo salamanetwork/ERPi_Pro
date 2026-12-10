@@ -7,6 +7,7 @@ from django.utils import timezone
 from backbone.access import audit
 from .deferred_tax import get_or_create_dt_config, preview_period_deferred_tax
 from .models import Account, CorporateTaxAdjustment, CorporateTaxReturn, Line, Period
+from .engine_base import FinancialEngine
 from .services import ledger_lock, posted_entry
 
 ZERO = Decimal("0.00")
@@ -137,7 +138,7 @@ def preview_period_corporate_tax(ledger, period, threshold_override=None):
 def execute_period_corporate_tax_run(ledger_id: int, period, user, threshold_override=None):
     ledger = ledger_lock()
     accounts = _ensure_ct_accounts(ledger)
-    existing = CorporateTaxReturn.objects.filter(ledger=ledger, period=period).first()
+    existing = FinancialEngine.lock_records(CorporateTaxReturn.objects).filter(ledger=ledger, period=period).first()
     if existing and existing.status == CorporateTaxReturn.STATUS_POSTED:
         return existing
 

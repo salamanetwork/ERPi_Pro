@@ -13,6 +13,7 @@ from .models import (
     Line,
     Period,
 )
+from .engine_base import FinancialEngine
 from .services import derive_period_for_date, ledger_lock, posted_entry, require_postable, resolve_active_account, validate_entry_period
 
 ZERO = Decimal("0.00")
@@ -455,45 +456,44 @@ def execute_period_associates_run(
     # 1. Profit / Loss Share GL Entry (IAS 28.10 — preserves every associate's gross gain/loss line)
     profit_loss_entry = None
     if pnl_items:
-        profit_loss_entry = Entry.objects.create(
-            ledger=ledger,
-            period=period,
-            date=period.end,
-            description=f"IAS 28 Equity Method Profit/Loss Share ({period.start}..{period.end})",
-            kind="adjustment",
-            created_by=getattr(user, "username", "") or "system",
-            posted_by=getattr(user, "username", "") or "system",
-            posted_at=timezone.now(),
-        )
+        pl_lines = []
         for row in pnl_items:
             rec_p = Decimal(row["recognized_profit_base"])
             rec_l = Decimal(row["recognized_loss_base"])
             if rec_p > ZERO:
-                Line.objects.create(entry=profit_loss_entry, account=inv_acc, amount=rec_p)
-                Line.objects.create(entry=profit_loss_entry, account=income_acc, amount=-rec_p)
+                pl_lines.append((inv_acc, rec_p))
+                pl_lines.append((income_acc, -rec_p))
             if rec_l > ZERO:
-                Line.objects.create(entry=profit_loss_entry, account=loss_acc, amount=rec_l)
-                Line.objects.create(entry=profit_loss_entry, account=inv_acc, amount=-rec_l)
+                pl_lines.append((loss_acc, rec_l))
+                pl_lines.append((inv_acc, -rec_l))
+        profit_loss_entry = FinancialEngine.post_journal(
+            ledger,
+            period,
+            period.end,
+            user,
+            f"IAS 28 Equity Method Profit/Loss Share ({period.start}..{period.end})",
+            "adjustment",
+            pl_lines,
+        )
 
     # 2. Separate GL Entry for Distributions (IAS 28.10 — never netted against profit share)
     distribution_entry = None
     if total_div != ZERO:
         require_postable(total_div, allow_zero=False)
-        distribution_entry = Entry.objects.create(
-            ledger=ledger,
-            period=period,
-            date=period.end,
-            description=f"IAS 28 Equity Method Distributions ({period.start}..{period.end})",
-            kind="adjustment",
-            created_by=getattr(user, "username", "") or "system",
-            posted_by=getattr(user, "username", "") or "system",
-            posted_at=timezone.now(),
-        )
-        Line.objects.create(entry=distribution_entry, account=cash_or_recv_acc, amount=total_div)
+        dist_lines = [(cash_or_recv_acc, total_div)]
         if div_inv_red > ZERO:
-            Line.objects.create(entry=distribution_entry, account=inv_acc, amount=-div_inv_red)
+            dist_lines.append((inv_acc, -div_inv_red))
         if div_excess_inc > ZERO:
-            Line.objects.create(entry=distribution_entry, account=income_acc, amount=-div_excess_inc)
+            dist_lines.append((income_acc, -div_excess_inc))
+        distribution_entry = FinancialEngine.post_journal(
+            ledger,
+            period,
+            period.end,
+            user,
+            f"IAS 28 Equity Method Distributions ({period.start}..{period.end})",
+            "adjustment",
+            dist_lines,
+        )
 
     for row in preview["items"]:
         inv = AssociateInvestment.objects.get(pk=row["id"])

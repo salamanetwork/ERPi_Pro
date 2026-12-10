@@ -3,7 +3,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 
 from accounting.models import (
     Account,
@@ -87,9 +87,13 @@ def _compute_asof_balances(ledger: Ledger, as_of: date) -> tuple[Decimal, Decima
     received_asof = (
         AssociateDividendReceipt.objects.filter(
             ledger=ledger,
-            receipt_date__lte=as_of,
             declaration__declared_date__lte=as_of,
-        ).aggregate(total=Sum("amount_base"))["total"]
+        )
+        .filter(
+            Q(receipt_entry__date__lte=as_of)
+            | Q(receipt_entry__isnull=True, receipt_date__lte=as_of)
+        )
+        .aggregate(total=Sum("amount_base"))["total"]
         or ZERO
     )
     api_open = (declared_asof - received_asof).quantize(Decimal("0.01"))

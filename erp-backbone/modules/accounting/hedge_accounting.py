@@ -10,6 +10,7 @@ from .models import (
     HedgingInstrument,
     Period,
 )
+from .engine_base import FinancialEngine
 from .services import ledger_lock, posted_entry
 
 ZERO = Decimal("0.00")
@@ -144,7 +145,7 @@ def preview_period_hedges(ledger, period: Period):
 @transaction.atomic
 def execute_period_hedges_run(ledger_id: int, period: Period, user):
     ledger = ledger_lock()
-    existing = HedgeEffectivenessRun.objects.filter(
+    existing = FinancialEngine.lock_records(HedgeEffectivenessRun.objects).filter(
         ledger=ledger, period=period, status=HedgeEffectivenessRun.STATUS_POSTED
     ).first()
     if existing:
