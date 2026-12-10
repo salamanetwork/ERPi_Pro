@@ -39,6 +39,23 @@ class InvariantResult:
         return asdict(self)
 
 
+PURPOSE_NAME_HINTS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "ar_control": (("receivable", "الذمم المدينة", "العملاء"), ("payable", "inventory", "grni", "dividend")),
+    "ap_control": (("payable", "الذمم الدائنة", "الموردين"), ("receivable", "grni", "goods received not invoiced", "eosb")),
+    "inventory_asset": (("inventory", "stock", "المخزون"), ("receivable", "payable", "grni")),
+    "fixed_assets_cost": (("fixed asset", "property, plant", "equipment", "ppe", "الأصول الثابتة"), ("accumulated", "depreciation", "مجمع")),
+    "ppe_cost": (("fixed asset", "property, plant", "equipment", "ppe", "الأصول الثابتة"), ("accumulated", "depreciation", "مجمع")),
+    "fixed_assets_accum_depr": (("accumulated depreciation", "مجمع الإهلاك", "مجمع الاستهلاك"), ()),
+    "accumulated_depreciation": (("accumulated depreciation", "مجمع الإهلاك", "مجمع الاستهلاك"), ()),
+    "accum_depreciation": (("accumulated depreciation", "مجمع الإهلاك", "مجمع الاستهلاك"), ()),
+    "eosb_liability": (("end of service", "eosb", "gratuity", "نهاية الخدمة"), ("payable", "الذمم الدائنة", "receivable")),
+    "bank_cash": (("cash", "bank", "نقد", "بنك", "مصرف"), ("receivable", "payable")),
+    "cash_bank": (("cash", "bank", "نقد", "بنك", "مصرف"), ("receivable", "payable")),
+    "associate_investment": (("associate", "شركات زميلة", "شركة زميلة"), ("dividend", "توزيعات")),
+    "associate_dividend_receivable": (("dividend", "توزيعات"), ()),
+}
+
+
 def _resolve_control_accounts(
     ledger: Ledger,
     *,
@@ -48,25 +65,71 @@ def _resolve_control_accounts(
     extra_accounts: list[Account] | None = None,
 ) -> list[Account]:
     accounts_by_id: dict[int, Account] = {}
-    for acc in extra_accounts or []:
-        if acc and acc.ledger_id == ledger.id:
-            accounts_by_id[acc.id] = acc
 
-    resolved = resolve_active_account(
-        ledger,
-        purpose=purpose,
-        codes=fallback_codes,
-        kinds=kinds,
-        required=False,
-        allow_kind_fallback=False,
-    )
-    if resolved is not None:
-        accounts_by_id[resolved.id] = resolved
-
-    for acc in Account.objects.filter(ledger=ledger, code__in=fallback_codes, active=True):
+    def _add(acc: Account | None):
+        if acc is None or acc.ledger_id != ledger.id or not acc.active:
+            return
+        if kinds and acc.kind not in kinds:
+            return
         accounts_by_id[acc.id] = acc
 
+    for acc in extra_accounts or []:
+        _add(acc)
+
+    # 1. Explicit AccountPurposeMapping
+    from accounting.models import AccountPurposeMapping
+    for m_obj in AccountPurposeMapping.objects.filter(ledger=ledger, purpose=purpose).select_related("account"):
+        _add(m_obj.account)
+
+    if accounts_by_id:
+        return sorted(accounts_by_id.values(), key=lambda a: (a.code, a.id))
+
+    include_kw, exclude_kw = PURPOSE_NAME_HINTS.get(purpose, ((), ()))
+
+    def _matches(acc: Account, require_include: bool = True) -> bool:
+        name_l = (acc.name or "").lower()
+        if any(bad in name_l for bad in exclude_kw):
+            return False
+        if require_include and include_kw:
+            return any(good in name_l for good in include_kw)
+        return True
+
+    qs = Account.objects.filter(ledger=ledger, active=True)
+    if kinds:
+        qs = qs.filter(kind__in=kinds)
+    has_control = hasattr(Account, "control")
+
+    # 2a. control=True + name match
+    if has_control and include_kw:
+        for acc in qs.filter(control=True).order_by("code", "id"):
+            if _matches(acc, require_include=True):
+                _add(acc)
+
+    # 2b. detail=True + name match
+    if not accounts_by_id and include_kw:
+        for acc in qs.filter(detail=True).order_by("code", "id"):
+            if _matches(acc, require_include=True):
+                _add(acc)
+
+    # 3. Fallback codes (only when name does not belong to conflicting domain)
+    if not accounts_by_id and fallback_codes:
+        resolved = resolve_active_account(
+            ledger,
+            purpose=purpose,
+            codes=fallback_codes,
+            kinds=kinds,
+            required=False,
+            allow_kind_fallback=False,
+        )
+        if resolved is not None and _matches(resolved, require_include=False):
+            _add(resolved)
+
+        for acc in qs.filter(code__in=fallback_codes).order_by("code", "id"):
+            if _matches(acc, require_include=False):
+                _add(acc)
+
     return sorted(accounts_by_id.values(), key=lambda a: (a.code, a.id))
+
 
 
 def _gl_posted_balance(
