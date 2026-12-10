@@ -17,6 +17,7 @@ from .services import (
 REGISTERED_FINANCIAL_ENGINES: tuple[str, ...] = (
     "depreciation.py",
     "amortization.py",
+    "revaluation.py",
     "ecl.py",
     "leases.py",
     "deferred_tax.py",
@@ -37,12 +38,23 @@ REGISTERED_FINANCIAL_ENGINES: tuple[str, ...] = (
     "agriculture.py",
 )
 
+CANONICAL_LOCK_HIERARCHY = """
+Canonical Lock Hierarchy (Mandatory across all posting engines):
+  Level 1 (Top-Level Ledger): FinancialEngine.lock_ledger() -> ledger_lock()
+  Level 2 (Domain Aggregate): FinancialEngine.lock_records(qs) -> qs.select_for_update() ordered by pk
+  Level 3 (GL Posting Pipeline via FinancialEngine.post_journal -> posted_entry -> write_lines):
+    3a. Period validation & containment guard (validate_entry_period)
+    3b. Account validation (active, detail, ledger ownership)
+    3c. Entry header creation (Entry.objects.create)
+    3d. EntryLine bulk creation (Line.objects.bulk_create)
+"""
+
 
 class FinancialEngine:
     """Unified architectural base contract for all IFRS/IAS posting engines.
 
     Enforces:
-    1. Ledger + row-level pessimistic locking (`select_for_update`) for PostgreSQL ACID safety.
+    1. Canonical L1 -> L2 -> L3 pessimistic locking hierarchy for PostgreSQL ACID safety.
     2. Explicit open-period & date-containment validation (`validate_entry_period`).
     3. Postable account resolution & zero-impact `audit_reason` governance (`require_postable`).
     4. Balanced double-entry journal creation exclusively through `posted_entry`.
@@ -50,17 +62,21 @@ class FinancialEngine:
     """
 
     code: str = "generic"
+    LOCK_ORDER_DOC: str = CANONICAL_LOCK_HIERARCHY
 
     @classmethod
     def lock_ledger(cls) -> Ledger:
+        """Level 1 lock: always acquire Ledger lock before any domain or GL records."""
         return ledger_lock()
 
     @classmethod
     def lock_records(cls, queryset: QuerySet) -> QuerySet:
+        """Level 2 lock: acquire domain aggregate row locks after Level 1 Ledger lock."""
         return queryset.select_for_update()
 
     @classmethod
     def validate_period(cls, ledger: Ledger, period: Period, entry_date) -> Period:
+        """Level 3a guard: enforce open period & date containment before journal creation."""
         return validate_entry_period(ledger, period, entry_date)
 
     @classmethod
@@ -88,17 +104,21 @@ class FinancialEngine:
         *,
         purpose: str,
         code: str | None = None,
+        codes: tuple[str, ...] | None = None,
         kinds: tuple[str, ...] | None = None,
         exclude_ids: tuple[int, ...] = (),
         required: bool = True,
+        allow_kind_fallback: bool = True,
     ):
         return resolve_active_account(
             ledger,
             purpose=purpose,
             code=code,
+            codes=codes,
             kinds=kinds,
             exclude_ids=exclude_ids,
             required=required,
+            allow_kind_fallback=allow_kind_fallback,
         )
 
     @classmethod
@@ -113,6 +133,7 @@ class FinancialEngine:
         lines: list[tuple],
         **extra,
     ) -> Entry:
+        """Level 3 GL Posting Pipeline: delegates strictly to posted_entry (L3a -> L3c -> L3b/L3d)."""
         normalized_lines = []
         for item in lines:
             if len(item) == 2:

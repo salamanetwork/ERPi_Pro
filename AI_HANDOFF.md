@@ -2,13 +2,13 @@
 
 > **AI Agent Rule:** This is the ONLY canonical handoff file in the repository. Do not look for duplicates in `docs/` or `erp-backbone/`.
 
-## 1. Current Verified Release (`v2.34.0` — 2026-12-10)
+## 1. Current Verified Release (`v2.34.1` — 2026-12-10)
 - **Branch:** `master` (tagged `v2.34.0`, merged, committed & pushed to `origin/master`)
-- **Official Release Tag:** `v2.34.0` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.34.0`)
-- **Previous Release Tags:** `v2.33.4` (`0748d5f` — declaration receivable lock, DB `CheckConstraint`, and `--as-of` multi-associate migration audit), `v2.33.3` (`061a334`), and `v2.33.2` (`194c800`)
-- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_34_0.md`
-- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_34_0_AR.md` (and `erp-backbone/ACCEPTANCE_V2_34_0_AR.md`)
-- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_34_0.md` (and `docs/releases/RELEASE_NOTES.md`)
+- **Official Release Tag:** `v2.34.1` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.34.1`)
+- **Previous Release Tags:** `v2.34.0` (`12bbca4` — systematic architectural conformance across all financial engines), `v2.33.4` (`0748d5f` — declaration receivable lock, DB `CheckConstraint`, and `--as-of` multi-associate migration audit), `v2.33.3` (`061a334`), and `v2.33.2` (`194c800`)
+- **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_34_1.md`
+- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_34_1_AR.md` (and `erp-backbone/ACCEPTANCE_V2_34_1_AR.md`)
+- **Release Notes:** `docs/releases/RELEASE_NOTES_V2_34_1.md` (and `docs/releases/RELEASE_NOTES.md`)
 
 ## 2. Canonical Monorepo Structure
 - **Backend (Django + DRF):** `erp-backbone/` (Python 3.11 venv: `.venv/bin/python`)
@@ -16,14 +16,14 @@
 - **Canonical Handoff & Checkpoint Files:**
   - `AI_HANDOFF.md` (Root — Architecture, verified baseline, technical audit checklist, release timeline)
   - `SESSION_HANDOFF.md` (Root — Active session state & release completion status)
-  - `docs/checkpoints/CHECKPOINT_V2_34_0.md` (Latest verified checkpoint)
-  - `docs/acceptance/ACCEPTANCE_V2_34_0_AR.md` (Latest Arabic acceptance report)
-  - `docs/releases/RELEASE_NOTES_V2_34_0.md` (Latest release notes)
+  - `docs/checkpoints/CHECKPOINT_V2_34_1.md` (Latest verified checkpoint)
+  - `docs/acceptance/ACCEPTANCE_V2_34_1_AR.md` (Latest Arabic acceptance report)
+  - `docs/releases/RELEASE_NOTES_V2_34_1.md` (Latest release notes)
   - `docs/guides/erpi_pro_master_handoff_roadmap.md` (Master feature roadmap)
 
-## 3. Verified Quality Gates (`v2.34.0` — PostgreSQL `127.0.0.1:5432`)
+## 3. Verified Quality Gates (`v2.34.1` — PostgreSQL `127.0.0.1:5432`)
 - **Django System Check:** `python3 manage.py check` → `System check identified no issues (0 silenced).`
-- **Accounting & Sales Regression Suite:** `139 / 139` tests passing on PostgreSQL (`python3 manage.py test accounting sales -v 1`, including `v2.34.0` systematic conformance gate `test_v234_systematic_conformance.py` `3/3` across all 19 `FinancialEngine` modules and `v2.33.1`–`v2.33.4` acceptance suite `23/23`: `test_v2334_dividend_asof_and_receivable_lock.py` `3/3`, `test_v2333_period_account_and_migration.py` `4/4`, `test_v2332_gl_integration_gaps.py` `6/6`, `test_v2331_gl_integration.py` `10/10`, and `test_v233_all_remaining_ifrs_ias.py` covering `IAS 28`, `IFRS 3`, `IFRS 8`, `IAS 19`, `IAS 24`, `IAS 10`, `IAS 41`, `IFRS 18`, and Close Gates #27–#31)
+- **Accounting & Sales Regression Suite:** `147 / 147` tests passing on PostgreSQL (`python3 manage.py test accounting sales -v 1`, including `v2.34.1` systematic conformance & PostgreSQL concurrency stress gate `test_v234_systematic_conformance.py` `11/11` enforcing canonical `L1 -> L2 -> L3` lock hierarchy across all 21 `FinancialEngine` modules and `v2.33.1`–`v2.33.4` acceptance suite `23/23`: `test_v2334_dividend_asof_and_receivable_lock.py` `3/3`, `test_v2333_period_account_and_migration.py` `4/4`, `test_v2332_gl_integration_gaps.py` `6/6`, `test_v2331_gl_integration.py` `10/10`, and `test_v233_all_remaining_ifrs_ias.py` covering `IAS 28`, `IFRS 3`, `IFRS 8`, `IAS 19`, `IAS 24`, `IAS 10`, `IAS 41`, `IFRS 18`, and Close Gates #27–#31)
 - **Module Contracts Audit:** `python3 manage.py audit_modules` → `32 contracts passed.`
 - **Strict Orphan GL Audit Command:** `python3 manage.py audit_orphan_entries --strict` → `OK: 0 orphan POSTED financial records found.` (exit code `0`)
 - **Migrations & Schema:** `makemigrations --check --dry-run` → `No changes detected` (latest accounting migration: `accounting.0047_v2334_declaration_receivable_account_and_constraint`)
