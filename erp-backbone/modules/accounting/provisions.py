@@ -135,8 +135,8 @@ def record_provision_movement(
     settlement_account_code="PROVISION-SETTLE",
 ):
     """IAS 37.59 & 37.61: Subsequent increase, reversal, or actual claim utilization."""
-    case = ProvisionCase.objects.select_for_update().select_related("ledger").get(pk=provision_id)
     ledger_lock()
+    case = ProvisionCase.objects.select_for_update().select_related("ledger").get(pk=provision_id)
     ledger = Ledger.objects.get(pk=case.ledger_id)
     period = period_for(ledger, movement_date)
     if period.closed_at is not None:

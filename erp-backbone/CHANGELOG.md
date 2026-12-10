@@ -1,5 +1,15 @@
 # Changelog
 
+## `v2.34.1` — 2026-12-10
+- **Conformance Verification Hardening, Canonical `L1 → L2 → L3` Lock Hierarchy (`AB-BA` Fix) & Multi-Threaded PostgreSQL Concurrency Stress Gate:**
+  - **Canonical Lock Hierarchy & `provisions.py` Fix (`engine_base.py`, `provisions.py`):** Formalized deterministic `L1` (`Ledger`) → `L2` (domain records) → `L3` (`Account` by `id` + `Entry`/`EntryLine`) lock acquisition order and resolved an `AB-BA` lock inversion in `provisions.record_provision_movement` by acquiring `ledger_lock` prior to `ProvisionCase.objects.select_for_update()`.
+  - **AST Lock-Order Gate & 21-Engine Registry Parity (`test_v234_systematic_conformance.py`):** Added static AST enforcement verifying that every posting engine acquires `L1` before `L2` and routes all GL creation through `FinancialEngine.post_journal` with zero raw `Entry.objects.create` calls.
+  - **Expanded Runtime & PostgreSQL Concurrency Suite (`test_01`–`test_11`):** Added 3-way `AccountPurposeMapping` resolution tests, runtime conformance tests for `IAS 10`, `IAS 41`, `IFRS 3`, `IAS 19`, and `IAS 28`, legacy backward-compatibility smoke checks (`v2.21`–`v2.32`), and a 3-thread concurrent PostgreSQL transaction stress test (`IFRS 3` + `IAS 28` + `IFRS 16`), passing **11 / 11** conformance tests and **147 / 147** `accounting` + `sales` regression tests with `0` orphan entries and `32 / 32` module contracts.
+
+## `v2.34.0` — 2026-12-10
+- **Systematic Architectural Conformance Across All Financial Engines (`engine_base.py`):**
+  - Unified all IFRS/IAS financial calculation and posting engines under `FinancialEngine`, eliminated raw `Entry.objects.create` bypasses in `agriculture.py`, `business_combinations.py`, `employee_benefits.py`, `equity_associates.py`, and `subsequent_events.py`, standardized pessimistic row-level locking (`select_for_update`) across all posting engines, hardened `audit_associate_dividend_migration --as-of`, and verified **139 / 139** tests on PostgreSQL.
+
 ## `v2.33.4` — 2026-12-09
 - **Declaration Receivable Account Lock, DB CheckConstraint Integrity & Point-in-Time Multi-Associate Migration Audit (`accounting.0047`):**
   - **Locked Declaration Receivable Account (`models.py`, `equity_associates.py`, `accounting.0047`):** Added `receivable_account` ForeignKey on `AssociateDividendDeclaration` so each declaration persists the exact receivable account debited at declaration time (`AccountPurposeMapping` or fallback `ASSOC-DIV-RECV`), and enforced `receive_associate_distribution` to credit `decl.receivable_account` exclusively upon cash receipt.
