@@ -2,12 +2,12 @@
 
 > **AI Agent Rule:** This is the ONLY canonical handoff file in the repository. Do not look for duplicates in `docs/` or `erp-backbone/`.
 
-## 1. Current Verified Release (`v2.34.1` — 2026-12-10)
-- **Branch:** `master` (tagged `v2.34.0`, merged, committed & pushed to `origin/master`)
-- **Official Release Tag:** `v2.34.1` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.34.1`)
-- **Previous Release Tags:** `v2.34.0` (`12bbca4` — systematic architectural conformance across all financial engines), `v2.33.4` (`0748d5f` — declaration receivable lock, DB `CheckConstraint`, and `--as-of` multi-associate migration audit), `v2.33.3` (`061a334`), and `v2.33.2` (`194c800`)
+## 1. Current Verified Release (`v2.35.0` — 2026-12-10)
+- **Branch:** `master` (tagged `v2.35.0`, merged, committed & pushed to `origin/master`)
+- **Official Release Tag:** `v2.35.0` (`https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.35.0`)
+- **Previous Release Tags:** `v2.34.1` (`49ac42a` — canonical `L1 -> L2 -> L3` lock hierarchy & PostgreSQL concurrency gate), `v2.34.0` (`12bbca4` — systematic architectural conformance across all financial engines), `v2.33.4` (`0748d5f`), `v2.33.3` (`061a334`), and `v2.33.2` (`194c800`)
 - **Latest Checkpoint:** `docs/checkpoints/CHECKPOINT_V2_34_1.md`
-- **Acceptance Report (AR):** `docs/acceptance/ACCEPTANCE_V2_34_1_AR.md` (and `erp-backbone/ACCEPTANCE_V2_34_1_AR.md`)
+- **Acceptance Report (AR):** `erp-backbone/ACCEPTANCE_V2_35_0_AR.md` (and `docs/acceptance/ACCEPTANCE_V2_34_1_AR.md`)
 - **Release Notes:** `docs/releases/RELEASE_NOTES_V2_34_1.md` (and `docs/releases/RELEASE_NOTES.md`)
 
 ## 2. Canonical Monorepo Structure
@@ -21,20 +21,21 @@
   - `docs/releases/RELEASE_NOTES_V2_34_1.md` (Latest release notes)
   - `docs/guides/erpi_pro_master_handoff_roadmap.md` (Master feature roadmap)
 
-## 3. Verified Quality Gates (`v2.34.1` — PostgreSQL `127.0.0.1:5432`)
+## 3. Verified Quality Gates (`v2.35.0` — PostgreSQL `127.0.0.1:5432`)
 - **Django System Check:** `python3 manage.py check` → `System check identified no issues (0 silenced).`
 - **Accounting & Sales Regression Suite:** `147 / 147` tests passing on PostgreSQL (`python3 manage.py test accounting sales -v 1`, including `v2.34.1` systematic conformance & PostgreSQL concurrency stress gate `test_v234_systematic_conformance.py` `11/11` enforcing canonical `L1 -> L2 -> L3` lock hierarchy across all 21 `FinancialEngine` modules and `v2.33.1`–`v2.33.4` acceptance suite `23/23`: `test_v2334_dividend_asof_and_receivable_lock.py` `3/3`, `test_v2333_period_account_and_migration.py` `4/4`, `test_v2332_gl_integration_gaps.py` `6/6`, `test_v2331_gl_integration.py` `10/10`, and `test_v233_all_remaining_ifrs_ias.py` covering `IAS 28`, `IFRS 3`, `IFRS 8`, `IAS 19`, `IAS 24`, `IAS 10`, `IAS 41`, `IFRS 18`, and Close Gates #27–#31)
 - **Module Contracts Audit:** `python3 manage.py audit_modules` → `32 contracts passed.`
 - **Strict Orphan GL Audit Command:** `python3 manage.py audit_orphan_entries --strict` → `OK: 0 orphan POSTED financial records found.` (exit code `0`)
 - **Migrations & Schema:** `makemigrations --check --dry-run` → `No changes detected` (latest accounting migration: `accounting.0047_v2334_declaration_receivable_account_and_constraint`)
 - **Frontend & Localization:** `npm run check:i18n` (`2,548` keys across `14` locales), `vue-tsc --noEmit`, and `vite build` clean
-- **Period-Close Governance Readiness Gates:** **31 automated gates** active in `modules/accounting/prepayment_audit.py`:
+- **Period-Close Governance Readiness Gates:** **32 automated gates** active in `modules/accounting/prepayment_audit.py`:
   - Gates #1–#26: Core GL, sequential lock, bank rec, GRNI, IAS 21 FX, IAS 16 depreciation, IAS 38 amortization, IAS 7/VAT/IFRS 10, IAS 19 EOSB, IFRS 9 ECL, IFRS 16 leases, IAS 12 deferred/corporate tax, IAS 2 NRV, IAS 37 provisions/warranties, IFRS 15 contracts, IAS 36 impairment, IAS 23 borrowing costs, IAS 20 grants, IAS 40 investment property, IFRS 5 held-for-sale, IFRS 9 hedge accounting, IFRS 2 SBP, IAS 33 EPS.
   - Gate #27: `unprocessed_associate_investments` (`IAS 28`)
   - Gate #28: `unposted_business_combinations` (`IFRS 3`)
   - Gate #29: `unvalued_employee_benefits` (`IAS 19` Actuarial Plans)
   - Gate #30: `unresolved_adjusting_events` (`IAS 10`)
   - Gate #31: `unvalued_biological_assets` (`IAS 41`)
+  - Gate #32: `subledger_reconciliation_variances` (Subledger-to-GL Reconciliation Invariants across `ar`, `ap`, `inventory`, `fixed_assets`, `eosb`, `bank_cash`, `associate_investments`, `dividend_receivable` via `modules/accounting/subledger_reconciliation.py` & `manage.py audit_subledger_reconciliation`)
 
 ## 4. Architecture & Technical Review Notes (`v2.33.4`)
 - **GL Posting Invariants:**
