@@ -1,5 +1,12 @@
 # Changelog
 
+## `v2.34.0` — 2026-12-10
+- **Systematic Architectural Conformance Across All 19 Financial Engines (`FinancialEngine` Base Contract):**
+  - **Unified `FinancialEngine` Base Class (`modules/accounting/engine_base.py`):** Standardized `lock_ledger`, `lock_records`, `validate_period`, `derive_period`, `guard_postable`, `resolve_account`, `post_journal`, and `audit_event` across all 19 IFRS/IAS financial calculation and posting engines (`REGISTERED_FINANCIAL_ENGINES`).
+  - **Eliminated Raw `Entry.objects.create` Bypasses:** Retrofitted `agriculture.py`, `business_combinations.py`, `employee_benefits.py`, `equity_associates.py`, and `subsequent_events.py` to route all journal entries through `FinancialEngine.post_journal` → `posted_entry` → `write_lines`, enforcing period boundary checks and `AccountPurposeMapping` validation.
+  - **Universal Pessimistic Row-Level Locking (`select_for_update`):** Standardized row-level locking across all 18 posting engines (`borrowing_costs.py`, `corporate_tax.py`, `deferred_tax.py`, `hedge_accounting.py`, `ifrs15_contracts.py`, `impairment.py`, `leases.py`, and existing locked engines) on PostgreSQL.
+  - **Conformance Gate & Verification (`test_v234_systematic_conformance.py`):** Added static AST + PostgreSQL runtime conformance gate (`3 / 3`), achieving **139 / 139** passing tests across `accounting` and `sales`, `32 / 32` passing module contracts, `0` orphan entries (`--strict`), and `No changes detected` on `makemigrations --check --dry-run`.
+
 ## `v2.33.4` — 2026-12-09
 - **Declaration Receivable Account Lock, DB CheckConstraint Integrity & Point-in-Time Multi-Associate Migration Audit (`accounting.0047`):**
   - **Locked Declaration Receivable Account (`models.py`, `equity_associates.py`, `accounting.0047`):** Added `receivable_account` ForeignKey on `AssociateDividendDeclaration` so each declaration persists the exact receivable account debited at declaration time (`AccountPurposeMapping` or fallback `ASSOC-DIV-RECV`), and enforced `receive_associate_distribution` to credit `decl.receivable_account` exclusively upon cash receipt.
