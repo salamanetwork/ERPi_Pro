@@ -3,7 +3,8 @@ from django.db import transaction
 from django.utils import timezone
 from backbone.access import audit
 from backbone.http import Problem
-from .models import Account, BiologicalAsset, BiologicalAssetValuationRun, Entry, Line, Period
+from .engine_base import FinancialEngine
+from .models import Account, BiologicalAsset, BiologicalAssetValuationRun, Period
 from .services import ledger_lock, require_postable, resolve_active_account
 
 ZERO = Decimal("0.00")
@@ -119,31 +120,31 @@ def execute_period_biological_assets_run(ledger_id: int, period: Period, user, r
             required=False,
         ) or gain_acc
 
-        entry = Entry.objects.create(
-            ledger=ledger,
-            period=period,
-            date=period.end,
-            description=f"IAS 41 Biological Assets Fair Value Re-measurement ({period.start}..{period.end})",
-            kind="adjustment",
-            created_by=getattr(user, "username", "") or "system",
-            posted_by=getattr(user, "username", "") or "system",
-            posted_at=timezone.now(),
-        )
+        journal_lines = []
         for row in changed_rows:
             delta = Decimal(row["fv_gain_loss_base"])
             if delta > ZERO:
-                Line.objects.create(entry=entry, account=asset_acc, amount=delta)
-                Line.objects.create(entry=entry, account=gain_acc, amount=-delta)
+                journal_lines.append((asset_acc, delta))
+                journal_lines.append((gain_acc, -delta))
             else:
                 loss_amt = _q2(-delta)
-                Line.objects.create(entry=entry, account=loss_acc, amount=loss_amt)
-                Line.objects.create(entry=entry, account=asset_acc, amount=-loss_amt)
+                journal_lines.append((loss_acc, loss_amt))
+                journal_lines.append((asset_acc, -loss_amt))
+        entry = FinancialEngine.post_journal(
+            ledger,
+            period,
+            period.end,
+            user,
+            f"IAS 41 Biological Assets Fair Value Re-measurement ({period.start}..{period.end})",
+            "adjustment",
+            journal_lines,
+        )
     else:
         guard = require_postable(ZERO, allow_zero=True, reason_if_zero=reason)
         audit_reason = guard["reason"]
 
     for row in preview["assets"]:
-        a = BiologicalAsset.objects.get(pk=row["id"])
+        a = FinancialEngine.lock_records(BiologicalAsset.objects).get(pk=row["id"])
         a.carrying_amount_base = Decimal(row["fair_value_less_costs_to_sell_base"])
         a.save(update_fields=["carrying_amount_base"])
 

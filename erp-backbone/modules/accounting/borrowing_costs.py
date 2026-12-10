@@ -10,6 +10,7 @@ from .models import (
     Period,
     QualifyingAssetProject,
 )
+from .engine_base import FinancialEngine
 from .services import ledger_lock, posted_entry
 
 ZERO = Decimal("0.00")
@@ -134,7 +135,7 @@ def preview_period_borrowing_costs(ledger, period: Period):
 @transaction.atomic
 def execute_period_borrowing_costs_run(ledger_id: int, period: Period, user):
     ledger = ledger_lock()
-    existing = BorrowingCostCapitalizationRun.objects.filter(
+    existing = FinancialEngine.lock_records(BorrowingCostCapitalizationRun.objects).filter(
         ledger=ledger, period=period, status=BorrowingCostCapitalizationRun.STATUS_POSTED
     ).first()
     if existing is not None:

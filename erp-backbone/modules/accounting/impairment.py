@@ -13,6 +13,7 @@ from .models import (
     ImpairmentTestRun,
     Period,
 )
+from .engine_base import FinancialEngine
 from .services import ledger_lock, posted_entry
 
 ZERO = Decimal("0.00")
@@ -103,7 +104,7 @@ def execute_period_impairment_run(ledger_id: int, period: Period, assessments: l
       - depreciated_historical_cap_base (optional IAS 36.114 ceiling)
     """
     ledger = ledger_lock()
-    existing = ImpairmentTestRun.objects.filter(
+    existing = FinancialEngine.lock_records(ImpairmentTestRun.objects).filter(
         ledger=ledger, period=period, status=ImpairmentTestRun.STATUS_POSTED
     ).first()
     if existing is not None:

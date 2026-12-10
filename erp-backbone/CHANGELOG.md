@@ -46,6 +46,17 @@
   - Added `IntercompanyEliminationRule` (`accounting` migration `0033`), rule management APIs (`GET/POST /api/accounting/intercompany-rules`, `DELETE .../<pk>`), and 3-column `IFRS 10` Consolidated Statements (`GET /api/accounting/reports/consolidation`) across Income Statement and Balance Sheet with reciprocal balance checks and CSV export.
   - Updated `AccountingPage.vue`, synchronized `2,409` paired translation keys across all `14` locales, refreshed bilingual screenshots, and passed **74/74** accounting tests (**91/91** cross-module + contract tests, `32/32` contracts).
 
+## [2.34.0] - 2026-12-10
+### Added
+- Unified `FinancialEngine` base architecture (`modules/accounting/engine_base.py`) governing all 19 IFRS/IAS financial calculation and posting engines.
+- Static AST and PostgreSQL runtime conformance gate (`modules/accounting/test_v234_systematic_conformance.py`) enforcing zero raw `Entry.objects.create` calls, pessimistic row-level locking (`select_for_update`), and period/account posting guards.
+- Arabic engineering acceptance certificate (`ACCEPTANCE_V2_34_0_AR.md`).
+
+### Changed
+- Retrofitted `agriculture.py`, `business_combinations.py`, `employee_benefits.py`, `equity_associates.py`, and `subsequent_events.py` to route all GL entries through `FinancialEngine.post_journal` -> `posted_entry` -> `write_lines`.
+- Standardized pessimistic row-level locking across all posting financial engines (`borrowing_costs.py`, `corporate_tax.py`, `deferred_tax.py`, `hedge_accounting.py`, `ifrs15_contracts.py`, `impairment.py`, `leases.py`).
+- Hardened `audit_associate_dividend_migration` with `--as-of` support.
+
 ## [v2.23.0] - 2026-12-06
 - Added `accounting` migration `0032` for IAS 38 / IFRS 15 Amortization Schedules (`amortization.py`), 9th period-close gate (`unposted_period_amortization`), and IAS 1 Comparative Financial Statements with Budget Variance (`comparative_statements.py`).
 

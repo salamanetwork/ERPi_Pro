@@ -13,6 +13,7 @@ from .models import (
     Period,
     RevenueContract,
 )
+from .engine_base import FinancialEngine
 from .services import ledger_lock, posted_entry
 
 ZERO = Decimal("0.00")
@@ -246,7 +247,7 @@ def preview_period_contract_revenue(ledger, period):
 def execute_period_contract_revenue_run(ledger_id: int, period, user):
     ledger = ledger_lock()
     accounts = _ensure_ifrs15_accounts(ledger)
-    existing = ContractRevenueScheduleRun.objects.filter(ledger=ledger, period=period).first()
+    existing = FinancialEngine.lock_records(ContractRevenueScheduleRun.objects).filter(ledger=ledger, period=period).first()
     if existing and existing.status == ContractRevenueScheduleRun.STATUS_POSTED:
         return existing
 

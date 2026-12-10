@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from backbone.access import audit
 from .models import Account, DeferredTaxConfig, DeferredTaxItem, DeferredTaxRun, Line
+from .engine_base import FinancialEngine
 from .services import ledger_lock, posted_entry
 
 ZERO = Decimal("0.00")
@@ -141,7 +142,7 @@ def execute_period_deferred_tax_run(ledger_id, period, user):
     accounts = _ensure_dt_accounts(ledger)
     preview = preview_period_deferred_tax(ledger, period)
 
-    existing = DeferredTaxRun.objects.filter(ledger=ledger, period=period).first()
+    existing = FinancialEngine.lock_records(DeferredTaxRun.objects).filter(ledger=ledger, period=period).first()
     if existing and existing.status == DeferredTaxRun.STATUS_POSTED:
         return existing
 

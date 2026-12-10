@@ -10,6 +10,7 @@ from django.utils import timezone
 from backbone.access import audit
 from backbone.http import Problem
 from .models import Account, LeaseContract, LeaseScheduleLine
+from .engine_base import FinancialEngine
 from .services import ledger_lock, posted_entry
 
 ZERO = Decimal("0.00")
@@ -235,7 +236,7 @@ def create_and_activate_lease(ledger_id, payload, user, activate=True):
 
 def preview_period_leases(ledger, period):
     due_lines = list(
-        LeaseScheduleLine.objects.select_related("contract")
+        FinancialEngine.lock_records(LeaseScheduleLine.objects.select_related("contract"))
         .filter(
             contract__ledger=ledger,
             contract__status=LeaseContract.STATUS_ACTIVE,
@@ -282,7 +283,7 @@ def execute_period_lease_run(ledger_id, period, user):
     clearing = _resolve_cash_or_clearing_account(ledger)
 
     unposted = list(
-        LeaseScheduleLine.objects.select_related("contract")
+        FinancialEngine.lock_records(LeaseScheduleLine.objects.select_related("contract"))
         .filter(
             contract__ledger=ledger,
             contract__status=LeaseContract.STATUS_ACTIVE,
