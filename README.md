@@ -2,7 +2,7 @@
 
 **نظام تخطيط موارد المؤسسات المتكامل ومحرك المحاسبة المالية وفق المعايير الدولية (IFRS / IAS)**
 
-[![Release](https://img.shields.io/github/v/release/salamanetwork/ERPi_Pro?style=for-the-badge&color=0ea5e9&label=Release)](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.34.0)
+[![Release](https://img.shields.io/github/v/release/salamanetwork/ERPi_Pro?style=for-the-badge&color=0ea5e9&label=Release)](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.35.0)
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Django](https://img.shields.io/badge/Django_&_DRF-Enterprise_Core-092E20?style=for-the-badge&logo=django&logoColor=white)](https://www.djangoproject.com/)
 [![Vue 3](https://img.shields.io/badge/Vue_3_+_TypeScript-Vite-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white)](https://vuejs.org/)
@@ -18,13 +18,13 @@
 
 **ERPi_Pro** is a modular, multi-entity, multi-currency **Enterprise Resource Planning (ERP)** platform engineered for organizations requiring **audit-grade accounting**, **strict period-close governance**, and **end-to-end operational integration** across finance, supply chain, manufacturing, HR/payroll, projects, POS, and CRM.
 
-Unlike lightweight invoicing tools, **ERPi_Pro** enforces **true double-entry accounting invariants at the database level**, implements **31 automated period-close readiness gates**, and supports **full bilingual RTL/LTR operations** across **14 languages** out of the box.
+Unlike lightweight invoicing tools, **ERPi_Pro** enforces **true double-entry accounting invariants at the database level**, implements **32 automated period-close readiness gates**, and supports **full bilingual RTL/LTR operations** across **14 languages** out of the box.
 
 ## 🌟 النظرة العامة بالعربية
 
 **ERPi_Pro** هو نظام تخطيط موارد مؤسسات (**ERP**) متكامل، متعدد الفروع والكيانات، ومتعدد العملات، مصمّم للمؤسسات التي تتطلب **محاسبة مالية بمستوى التدقيق الخارجي (Audit-Grade)**، وحوكمة صارمة لإقفال الفترات المالية، وربطاً تشغيلياً شاملاً بين المحاسبة، والمبيعات، والمشتريات، والمخزون، والتصنيع، والأصول الثابتة، والموارد البشرية، ونقاط البيع، وإدارة المشاريع.
 
-يفرض النظام قيود القيد المزدوج وتوازن العملات على مستوى قاعدة البيانات، ويضم **31 بوابة تحقق آلية لجاهزية إقفال الفترة المحاسبية**، مع دعم أصيل كامل للواجهات العربية (RTL) واللغات العالمية عبر **14 لغة متزامنة**.
+يفرض النظام قيود القيد المزدوج وتوازن العملات على مستوى قاعدة البيانات، ويضم **32 بوابة تحقق آلية لجاهزية إقفال الفترة المحاسبية**، مع دعم أصيل كامل للواجهات العربية (RTL) واللغات العالمية عبر **14 لغة متزامنة**.
 
 ---
 

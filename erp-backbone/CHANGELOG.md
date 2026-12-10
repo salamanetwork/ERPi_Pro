@@ -1,5 +1,12 @@
 # Changelog
 
+## `v2.35.0` — 2026-12-10
+- **Subledger-to-GL Reconciliation Invariants Across 8 Financial Domains, `audit_subledger_reconciliation`, & Period-Close Gate #32:**
+  - **8 Subledger-to-GL Reconciliation Invariants (`modules/accounting/subledger_reconciliation.py`):** Implemented deterministic base-currency reconciliation checks with `as_of` point-in-time cutoff, `site_id` scoping, and `0.01` tolerance across Accounts Receivable (`ar`), Accounts Payable (`ap`), Inventory Cost Layers (`inventory`), Fixed Assets Net Book Value (`fixed_assets`), IAS 19 Employee End-of-Service Benefits (`eosb`), Bank & Cash Reconciliation (`bank_cash`), IAS 28 Associate Investments (`associate_investments`), and IAS 28 Uncollected Dividend Declarations (`dividend_receivable`).
+  - **Priority-Ordered Control Account Resolution (`_resolve_control_accounts`):** Enforced strict resolution precedence (`extra_accounts` → `AccountPurposeMapping` → `control=True` & domain name hints → conflict-filtered fallback codes) to prevent cross-domain account collisions in customized charts of accounts.
+  - **Audit Management Command & Period-Close Gate #32 (`audit_subledger_reconciliation.py`, `prepayment_audit.py`):** Added `python3 manage.py audit_subledger_reconciliation` (`--domain`, `--site-id`, `--as-of`, `--tolerance`, `--json`) and wired Gate #32 (`subledger_reconciliation_variances`) into period-close readiness checks (bringing active period-close gates to **32**).
+  - **AST Guard, Negative Drift Suite, & Full Regression (`test_v235_subledger_reconciliation.py`):** Added 9 acceptance/AST/negative-drift tests and updated legacy close-gate assertions, passing **142 / 142** `accounting` tests on PostgreSQL (`ACCEPTANCE_V2_35_0_AR.md`).
+
 ## `v2.34.1` — 2026-12-10
 - **Conformance Verification Hardening, Canonical `L1 → L2 → L3` Lock Hierarchy (`AB-BA` Fix) & Multi-Threaded PostgreSQL Concurrency Stress Gate:**
   - **Canonical Lock Hierarchy & `provisions.py` Fix (`engine_base.py`, `provisions.py`):** Formalized deterministic `L1` (`Ledger`) → `L2` (domain records) → `L3` (`Account` by `id` + `Entry`/`EntryLine`) lock acquisition order and resolved an `AB-BA` lock inversion in `provisions.record_provision_movement` by acquiring `ledger_lock` prior to `ProvisionCase.objects.select_for_update()`.
