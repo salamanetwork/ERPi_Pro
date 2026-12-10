@@ -2546,5 +2546,13 @@
   "Subsidiary": "Subsidiary",
   "Subtotal category": "Subtotal category",
   "Tax effect": "Tax effect",
-  "Transaction volume": "Transaction volume"
+  "Transaction volume": "Transaction volume",
+  "Audit reason (zero-impact runs)": "Motivo de auditoría (ejecuciones sin impacto)",
+  "Receive Associate Dividend (IAS 28)": "Recibir dividendo de asociada (NIC 28)",
+  "Associate": "Asociada",
+  "Received amount": "Importe recibido",
+  "Receipt date": "Fecha de cobro",
+  "Declaration ID (optional)": "ID de declaración (opcional)",
+  "Record dividend receipt": "Registrar cobro de dividendo",
+  "Cumulative dividends": "Dividendos acumulados"
 }

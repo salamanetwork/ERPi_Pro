@@ -2546,5 +2546,13 @@
   "Subsidiary": "شركة تابعة",
   "Subtotal category": "فئة المجموع الفرعي",
   "Tax effect": "الأثر الضريبي",
-  "Transaction volume": "حجم المعاملات"
+  "Transaction volume": "حجم المعاملات",
+  "Audit reason (zero-impact runs)": "مبرر التدقيق (للتشغيل ذي الأثر الصفري)",
+  "Receive Associate Dividend (IAS 28)": "استلام توزيعات أرباح شركة زميلة (IAS 28)",
+  "Associate": "الشركة الزميلة",
+  "Received amount": "المبلغ المستلم",
+  "Receipt date": "تاريخ الاستلام",
+  "Declaration ID (optional)": "معرّف إعلان التوزيع (اختياري)",
+  "Record dividend receipt": "تسجيل استلام التوزيعات",
+  "Cumulative dividends": "التوزيعات المتراكمة"
 }

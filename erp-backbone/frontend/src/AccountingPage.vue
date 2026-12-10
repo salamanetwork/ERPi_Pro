@@ -616,6 +616,11 @@ const ias33Form = ref({ code: '', name: '', share_class: 'ordinary', shares_coun
 const ias28Form = ref({ code: '', associate_name: '', ownership_pct: '25.0000', acquisition_date: '', initial_cost_base: '', notes: '' })
 const ias28ShareProfit = ref('0.00')
 const ias28Dividends = ref('0.00')
+const ias28AuditReason = ref('')
+const ias28ReceiptForm = ref({ associate_id: '', amount: '', receipt_date: '', declaration_id: '' })
+const ifrs3AuditReason = ref('')
+const ias19AuditReason = ref('')
+const ias41AuditReason = ref('')
 const ifrs3Form = ref({ code: '', acquiree_name: '', acquisition_date: '', ownership_acquired_pct: '100.0000', consideration_transferred_base: '', non_controlling_interest_base: '0.00', identifiable_net_assets_fv_base: '', notes: '' })
 const ifrs8Form = ref({ code: '', name: '', segment_type: 'operating', cost_center_prefix: '', allocated_assets_base: '0.00', allocated_liabilities_base: '0.00', active: true })
 const ias19Form = ref({ code: '', name: '', plan_type: 'eosb', discount_rate_pct: '4.5000', present_value_obligation_base: '0.00', plan_assets_fv_base: '0.00', current_service_cost_base: '0.00', actuarial_gain_loss_oci_base: '0.00', active: true })
@@ -789,7 +794,15 @@ function executeIfrsPeriod(kind: IfrsStandardTab) {
         divs[code] = ias28Dividends.value || '0.00'
       }
     }
-    bodyPayload = { profit_shares: shares, dividends: divs }
+    bodyPayload = {
+      profit_shares: shares,
+      dividends: divs,
+      ...(ias28AuditReason.value.trim() ? { audit_reason: ias28AuditReason.value.trim() } : {}),
+    }
+  } else if (kind === 'ias19' && ias19AuditReason.value.trim()) {
+    bodyPayload = { audit_reason: ias19AuditReason.value.trim() }
+  } else if (kind === 'ias41' && ias41AuditReason.value.trim()) {
+    bodyPayload = { audit_reason: ias41AuditReason.value.trim() }
   }
   void run(async () => {
     ifrsRunResult.value = await api<Record<string, unknown>>(`/accounting/periods/${pid}/${slug}`, 'POST', bodyPayload, requestKey())
@@ -799,10 +812,33 @@ function executeIfrsPeriod(kind: IfrsStandardTab) {
   })
 }
 
+function receiveAssociateDividendAction() {
+  const assocId = ias28ReceiptForm.value.associate_id
+  if (!assocId || !ias28ReceiptForm.value.amount) return
+  const pid = activeIfrsPeriodId()
+  const payload: Record<string, unknown> = {
+    amount: ias28ReceiptForm.value.amount,
+    ...(pid ? { period_id: pid } : {}),
+    ...(ias28ReceiptForm.value.receipt_date ? { receipt_date: ias28ReceiptForm.value.receipt_date } : {}),
+    ...(ias28ReceiptForm.value.declaration_id.trim() ? { declaration_id: Number(ias28ReceiptForm.value.declaration_id.trim()) } : {}),
+  }
+  void run(async () => {
+    ifrsRunResult.value = await api<Record<string, unknown>>(`/accounting/associate-investments/${assocId}/receive-dividend`, 'POST', payload, requestKey())
+    ias28ReceiptForm.value = { associate_id: assocId, amount: '', receipt_date: '', declaration_id: '' }
+    await loadIfrsStandardsData()
+    if (typeof readinessPeriodId.value === 'number') await loadPeriodReadiness(readinessPeriodId.value)
+    notice.value = t('Period run executed.')
+  })
+}
+
 function postBusinessCombinationAction(id: unknown) {
   const pid = activeIfrsPeriodId()
+  const payload: Record<string, unknown> = {
+    ...(pid ? { period_id: pid } : {}),
+    ...(ifrs3AuditReason.value.trim() ? { audit_reason: ifrs3AuditReason.value.trim() } : {}),
+  }
   void run(async () => {
-    ifrsRunResult.value = await api<Record<string, unknown>>(`/accounting/business-combinations/${id}/post`, 'POST', pid ? { period_id: pid } : {}, requestKey())
+    ifrsRunResult.value = await api<Record<string, unknown>>(`/accounting/business-combinations/${id}/post`, 'POST', payload, requestKey())
     await loadIfrsStandardsData()
     if (typeof readinessPeriodId.value === 'number') await loadPeriodReadiness(readinessPeriodId.value)
     notice.value = t('Period run executed.')
@@ -3326,18 +3362,29 @@ import DateInput from './DateInput.vue'
           <div class="field-wrap"><label>{{ t('Initial cost') }}<input v-model="ias28Form.initial_cost_base" required inputmode="decimal"></label></div>
           <div class="field-wrap"><label>{{ t('Period share of profit') }}<input v-model="ias28ShareProfit" inputmode="decimal"></label></div>
           <div class="field-wrap"><label>{{ t('Period dividends received') }}<input v-model="ias28Dividends" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Audit reason (zero-impact runs)') }}<input v-model="ias28AuditReason" maxlength="240"></label></div>
           <div class="actions">
             <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
             <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ias28')">{{ t('Preview') }}</button>
             <button type="button" class="primary" :disabled="busy || !ifrsPeriodId" @click="executeIfrsPeriod('ias28')">{{ t('Execute period run') }}</button>
           </div>
         </form>
+        <form v-if="permissions('post') && ias28Associates.length" class="panel record-form" @submit.prevent="receiveAssociateDividendAction">
+          <h3>{{ t('Receive Associate Dividend (IAS 28)') }}</h3>
+          <div class="field-wrap"><label>{{ t('Associate') }}<select v-model="ias28ReceiptForm.associate_id" required><option v-for="a in ias28Associates" :key="String(a.id)" :value="String(a.id)">{{ a.code }} · {{ a.associate_name }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('Received amount') }}<input v-model="ias28ReceiptForm.amount" required inputmode="decimal"></label></div>
+          <DateInput :label="t('Receipt date')" v-model="ias28ReceiptForm.receipt_date" type="date" />
+          <div class="field-wrap"><label>{{ t('Declaration ID (optional)') }}<input v-model="ias28ReceiptForm.declaration_id" inputmode="numeric"></label></div>
+          <div class="actions">
+            <button type="submit" class="primary" :disabled="busy || !ias28ReceiptForm.associate_id || !ias28ReceiptForm.amount">{{ t('Record dividend receipt') }}</button>
+          </div>
+        </form>
         <section class="panel table-panel">
           <table>
-            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Associate name') }}</th><th class="num">{{ t('Ownership (%)') }}</th><th class="num">{{ t('Initial cost') }}</th><th class="num">{{ t('Carrying amount') }}</th><th>{{ t('Status') }}</th></tr></thead>
+            <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Associate name') }}</th><th class="num">{{ t('Ownership (%)') }}</th><th class="num">{{ t('Initial cost') }}</th><th class="num">{{ t('Cumulative dividends') }}</th><th class="num">{{ t('Carrying amount') }}</th><th>{{ t('Status') }}</th></tr></thead>
             <tbody>
               <tr v-for="a in ias28Associates" :key="String(a.id)">
-                <td>{{ a.code }}</td><td>{{ a.associate_name }}</td><td class="num">{{ a.ownership_pct }}</td><td class="num">{{ a.initial_cost_base }}</td><td class="num">{{ a.carrying_amount_base }}</td><td>{{ a.status }}</td>
+                <td>{{ a.code }}</td><td>{{ a.associate_name }}</td><td class="num">{{ a.ownership_pct }}</td><td class="num">{{ a.initial_cost_base }}</td><td class="num">{{ a.cumulative_dividends_base }}</td><td class="num">{{ a.carrying_amount_base }}</td><td>{{ a.status }}</td>
               </tr>
             </tbody>
           </table>
@@ -3356,6 +3403,7 @@ import DateInput from './DateInput.vue'
           <div class="field-wrap"><label>{{ t('Consideration transferred') }}<input v-model="ifrs3Form.consideration_transferred_base" required inputmode="decimal"></label></div>
           <div class="field-wrap"><label>{{ t('Non-controlling interest') }}<input v-model="ifrs3Form.non_controlling_interest_base" inputmode="decimal"></label></div>
           <div class="field-wrap"><label>{{ t('Identifiable net assets (FV)') }}<input v-model="ifrs3Form.identifiable_net_assets_fv_base" required inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Audit reason (zero-impact runs)') }}<input v-model="ifrs3AuditReason" maxlength="240"></label></div>
           <div class="actions">
             <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
           </div>
@@ -3414,6 +3462,7 @@ import DateInput from './DateInput.vue'
           <div class="field-wrap"><label>{{ t('Plan assets fair value') }}<input v-model="ias19Form.plan_assets_fv_base" inputmode="decimal"></label></div>
           <div class="field-wrap"><label>{{ t('Current service cost') }}<input v-model="ias19Form.current_service_cost_base" inputmode="decimal"></label></div>
           <div class="field-wrap"><label>{{ t('Actuarial gain / loss (OCI)') }}<input v-model="ias19Form.actuarial_gain_loss_oci_base" inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Audit reason (zero-impact runs)') }}<input v-model="ias19AuditReason" maxlength="240"></label></div>
           <div class="actions">
             <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
             <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ias19')">{{ t('Preview') }}</button>
@@ -3506,6 +3555,7 @@ import DateInput from './DateInput.vue'
           <div class="field-wrap"><label>{{ t('Quantity') }}<input v-model="ias41Form.quantity" inputmode="decimal"></label></div>
           <div class="field-wrap"><label>{{ t('Carrying amount') }}<input v-model="ias41Form.carrying_amount_base" required inputmode="decimal"></label></div>
           <div class="field-wrap"><label>{{ t('Fair value less costs to sell') }}<input v-model="ias41Form.fair_value_less_costs_to_sell_base" required inputmode="decimal"></label></div>
+          <div class="field-wrap"><label>{{ t('Audit reason (zero-impact runs)') }}<input v-model="ias41AuditReason" maxlength="240"></label></div>
           <div class="actions">
             <button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button>
             <button type="button" class="secondary" :disabled="busy || !ifrsPeriodId" @click="previewIfrsPeriod('ias41')">{{ t('Preview') }}</button>

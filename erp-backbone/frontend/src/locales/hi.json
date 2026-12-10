@@ -2546,5 +2546,13 @@
   "Subsidiary": "Subsidiary",
   "Subtotal category": "Subtotal category",
   "Tax effect": "Tax effect",
-  "Transaction volume": "Transaction volume"
+  "Transaction volume": "Transaction volume",
+  "Audit reason (zero-impact runs)": "ऑडिट कारण (शून्य-प्रभाव संचालन)",
+  "Receive Associate Dividend (IAS 28)": "सहयोगी लाभांश प्राप्त करें (IAS 28)",
+  "Associate": "सहयोगी इकाई",
+  "Received amount": "प्राप्त राशि",
+  "Receipt date": "प्राप्ति तिथि",
+  "Declaration ID (optional)": "घोषणा आईडी (वैकल्पिक)",
+  "Record dividend receipt": "लाभांश प्राप्ति दर्ज करें",
+  "Cumulative dividends": "संचयी लाभांश"
 }

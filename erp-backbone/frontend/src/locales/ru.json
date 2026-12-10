@@ -2546,5 +2546,13 @@
   "Subsidiary": "Subsidiary",
   "Subtotal category": "Subtotal category",
   "Tax effect": "Tax effect",
-  "Transaction volume": "Transaction volume"
+  "Transaction volume": "Transaction volume",
+  "Audit reason (zero-impact runs)": "Причина аудита (запуски с нулевым эффектом)",
+  "Receive Associate Dividend (IAS 28)": "Получение дивидендов от ассоциированной компании (IAS 28)",
+  "Associate": "Ассоциированная компания",
+  "Received amount": "Полученная сумма",
+  "Receipt date": "Дата получения",
+  "Declaration ID (optional)": "ID объявления дивидендов (необязательно)",
+  "Record dividend receipt": "Зарегистрировать получение дивидендов",
+  "Cumulative dividends": "Накопленные дивиденды"
 }

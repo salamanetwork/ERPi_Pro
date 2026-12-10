@@ -2546,5 +2546,13 @@
   "Subsidiary": "Subsidiary",
   "Subtotal category": "Subtotal category",
   "Tax effect": "Tax effect",
-  "Transaction volume": "Transaction volume"
+  "Transaction volume": "Transaction volume",
+  "Audit reason (zero-impact runs)": "審計原因（零影響執行）",
+  "Receive Associate Dividend (IAS 28)": "收取關聯企業股利（IAS 28）",
+  "Associate": "關聯企業",
+  "Received amount": "實收金額",
+  "Receipt date": "收款日期",
+  "Declaration ID (optional)": "股利宣告 ID（選填）",
+  "Record dividend receipt": "記錄股利收款",
+  "Cumulative dividends": "累計股利"
 }

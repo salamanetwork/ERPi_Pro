@@ -2546,5 +2546,13 @@
   "Subsidiary": "Subsidiary",
   "Subtotal category": "Subtotal category",
   "Tax effect": "Tax effect",
-  "Transaction volume": "Transaction volume"
+  "Transaction volume": "Transaction volume",
+  "Audit reason (zero-impact runs)": "監査理由（影響ゼロの実行）",
+  "Receive Associate Dividend (IAS 28)": "関連会社配当金の受取（IAS 28）",
+  "Associate": "関連会社",
+  "Received amount": "受取金額",
+  "Receipt date": "受取日",
+  "Declaration ID (optional)": "配当決議ID（任意）",
+  "Record dividend receipt": "配当受取を記録",
+  "Cumulative dividends": "累計配当金"
 }
