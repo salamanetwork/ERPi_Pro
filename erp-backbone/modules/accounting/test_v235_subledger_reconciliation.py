@@ -58,20 +58,20 @@ class SubledgerReconciliationV235Tests(TestCase):
         cls.site_a = Site.objects.create(name="Dubai HQ", active=True)
         cls.site_b = Site.objects.create(name="Abu Dhabi Branch", active=True)
 
-        cls.ledger = Ledger.objects.filter(pk=1).first() or Ledger.objects.order_by("id").first()
-        if cls.ledger is None:
-            cls.ledger = Ledger.objects.create(
-                currency="AED",
-                cutoff=date(2026, 1, 1),
-                activated_at=timezone.now(),
-                activated_by="v235_auditor",
-            )
-        else:
-            cls.ledger.currency = "AED"
-            cls.ledger.cutoff = date(2026, 1, 1)
-            cls.ledger.activated_at = timezone.now()
-            cls.ledger.activated_by = "v235_auditor"
-            cls.ledger.save(update_fields=["currency", "cutoff", "activated_at", "activated_by"])
+        cls.ledger, _ = Ledger.objects.get_or_create(
+            pk=1,
+            defaults={
+                "currency": "AED",
+                "cutoff": date(2026, 1, 1),
+                "activated_at": timezone.now(),
+                "activated_by": "v235_auditor",
+            },
+        )
+        cls.ledger.currency = "AED"
+        cls.ledger.cutoff = date(2026, 1, 1)
+        cls.ledger.activated_at = timezone.now()
+        cls.ledger.activated_by = "v235_auditor"
+        cls.ledger.save(update_fields=["currency", "cutoff", "activated_at", "activated_by"])
 
         cls.period, _ = Period.objects.get_or_create(
             ledger=cls.ledger,
@@ -136,6 +136,7 @@ class SubledgerReconciliationV235Tests(TestCase):
             desc,
             "manual",
             formatted,
+            allow_control_accounts=True,
         )
 
     def test_00_ast_guard_no_raw_entry_creation_in_reconciliation_modules(self):

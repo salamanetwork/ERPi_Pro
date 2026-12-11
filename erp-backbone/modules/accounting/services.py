@@ -21,7 +21,20 @@ def receipt_reference(move):
     order = move.receipt.order
     return {"receipt": move.receipt.number, "order": order.number,
             "supplier": order.snapshot["supplier"]["name"]}
-from .models import Account, Accrual, Currency, Entry, ExchangeRate, Ledger, Line, Period, Posting, Reference, Rule
+from .models import (
+    CONTROL_ACCOUNT_CODES,
+    Account,
+    Accrual,
+    Currency,
+    Entry,
+    ExchangeRate,
+    Ledger,
+    Line,
+    Period,
+    Posting,
+    Reference,
+    Rule,
+)
 
 
 
@@ -243,7 +256,24 @@ def compute_realized_fx_on_settlement(
     return -delta if is_asset else delta
 
 
-def write_lines(entry, values):
+
+
+def validate_control_account_posting(kind, accounts, *, allow_control_accounts=False):
+    """Block manual journal postings to control accounts unless explicitly authorized."""
+    if (kind or "").strip() != "manual" or allow_control_accounts:
+        return
+    for account in accounts:
+        code = (getattr(account, "code", "") or "").strip().upper()
+        if getattr(account, "control", False) or code in CONTROL_ACCOUNT_CODES:
+            raise Problem(
+                "finance_control_account_manual_posting_forbidden",
+                409,
+                field="account_id",
+                reason="invalid",
+            )
+
+
+def write_lines(entry, values, *, allow_control_accounts=None):
     normalized = []
     for item in values:
         if len(item) == 4:
@@ -265,17 +295,49 @@ def write_lines(entry, values):
     for account, _, _, _, _ in normalized:
         if not account.active or not account.detail or account.ledger_id != entry.ledger_id:
             raise Problem("finance_account_unavailable", 409)
+    effective_allow = (
+        bool(getattr(entry, "allow_control_accounts", False))
+        if allow_control_accounts is None
+        else bool(allow_control_accounts)
+    )
+    validate_control_account_posting(
+        getattr(entry, "kind", ""),
+        [account for account, _, _, _, _ in normalized],
+        allow_control_accounts=effective_allow,
+    )
     Line.objects.bulk_create([
         Line(entry=entry, account=account, amount=amount, transaction_amount=tx_amount, site_id=site, cost_center=center)
         for account, amount, site, center, tx_amount in normalized
     ])
 
 
-def posted_entry(ledger, period, day, user, description, kind, values, **extra):
+def posted_entry(ledger, period, day, user, description, kind, values, allow_control_accounts=False, **extra):
     validate_entry_period(ledger, period, day)
-    entry = Entry.objects.create(ledger=ledger, period=period, date=day, description=description,
-                                 kind=kind, created_by=user, posted_by=user, posted_at=timezone.now(), **extra)
-    write_lines(entry, values)
+    normalized_accounts = []
+    for item in values:
+        if len(item) in (4, 5):
+            account, amount = item[0], item[1]
+            tx_amount = item[4] if len(item) == 5 else amount
+            if amount or tx_amount:
+                normalized_accounts.append(account)
+    validate_control_account_posting(
+        kind,
+        normalized_accounts,
+        allow_control_accounts=bool(allow_control_accounts),
+    )
+    entry = Entry.objects.create(
+        ledger=ledger,
+        period=period,
+        date=day,
+        description=description,
+        kind=kind,
+        created_by=user,
+        posted_by=user,
+        posted_at=timezone.now(),
+        allow_control_accounts=bool(allow_control_accounts),
+        **extra,
+    )
+    write_lines(entry, values, allow_control_accounts=bool(allow_control_accounts))
     return entry
 
 

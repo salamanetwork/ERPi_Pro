@@ -244,7 +244,7 @@ class V2331GLIntegrationAcceptanceTests(TestCase):
         entries_before = Entry.objects.count()
 
         asset_ids = list(Account.objects.filter(ledger=self.ledger, detail=True, kind="asset").values_list("id", flat=True))
-        Account.objects.filter(id__in=asset_ids).update(detail=False)
+        Account.objects.filter(id__in=asset_ids).update(active=False)
 
         with self.assertRaises(Problem) as ctx:
             post_business_combination(bc.id, self.period, self.user)
@@ -256,7 +256,7 @@ class V2331GLIntegrationAcceptanceTests(TestCase):
         self.assertIsNone(bc.entry_id)
         self.assertEqual(Entry.objects.count(), entries_before)
 
-        Account.objects.filter(id__in=asset_ids).update(detail=True)
+        Account.objects.filter(id__in=asset_ids).update(active=True)
         posted = post_business_combination(bc.id, self.period, self.user)
         self.assertEqual(posted.status, BusinessCombination.STATUS_POSTED)
         self.assertIsNotNone(posted.entry_id)
@@ -272,14 +272,14 @@ class V2331GLIntegrationAcceptanceTests(TestCase):
             user=self.user,
         )
         exp_ids = list(Account.objects.filter(ledger=self.ledger, detail=True, kind="expense").values_list("id", flat=True))
-        Account.objects.filter(id__in=exp_ids).update(detail=False)
+        Account.objects.filter(id__in=exp_ids).update(active=False)
 
         with self.assertRaises(Problem) as ctx:
             execute_period_employee_benefits_run(self.ledger.id, self.period, self.user)
         self.assertEqual(ctx.exception.status, 409)
         self.assertFalse(EmployeeBenefitValuationRun.objects.filter(ledger=self.ledger, period=self.period).exists())
 
-        Account.objects.filter(id__in=exp_ids).update(detail=True)
+        Account.objects.filter(id__in=exp_ids).update(active=True)
 
         plan.present_value_obligation_base = ZERO
         plan.current_service_cost_base = ZERO
@@ -309,7 +309,7 @@ class V2331GLIntegrationAcceptanceTests(TestCase):
         inc_ids = list(
             Account.objects.filter(ledger=self.ledger, detail=True, kind__in=("revenue", "income")).values_list("id", flat=True)
         )
-        Account.objects.filter(id__in=inc_ids).update(detail=False)
+        Account.objects.filter(id__in=inc_ids).update(active=False)
 
         with self.assertRaises(Problem) as ctx:
             execute_period_biological_assets_run(self.ledger.id, self.period, self.user)
@@ -319,7 +319,7 @@ class V2331GLIntegrationAcceptanceTests(TestCase):
         self.assertEqual(bio.carrying_amount_base, Decimal("80000.00"))
         self.assertFalse(BiologicalAssetValuationRun.objects.filter(ledger=self.ledger, period=self.period).exists())
 
-        Account.objects.filter(id__in=inc_ids).update(detail=True)
+        Account.objects.filter(id__in=inc_ids).update(active=True)
 
         orphan = BusinessCombination.objects.create(
             ledger=self.ledger,

@@ -393,7 +393,7 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
             as_of,
             "tester",
             "Test realized FX gain",
-            "manual",
+            "fx_revaluation",
             [(bank_acct, Decimal("15.00"), site.pk, None), (gain_acct, Decimal("-15.00"), site.pk, None)],
         )
 
@@ -3400,7 +3400,7 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
             prepayment_carrying_amount=Decimal("367.00"), entry=app_entry,
         )
         adj_entry = posted_entry(
-            ledger, p_dec, day, user.username, "Explicit FX adj API", "manual",
+            ledger, p_dec, day, user.username, "Explicit FX adj API", "fx_adjustment",
             [(fx_acct, Decimal("1.50"), site.pk, None, Decimal("0.00")),
              (prepay_acct, Decimal("-1.50"), site.pk, None, Decimal("0.00"))],
             currency="AED", exchange_rate=Decimal("1.00000000"),
@@ -3495,7 +3495,7 @@ class PrepaymentAuditBatchAndSiteTests(PurchaseOrderFixture, TestCase):
             prepayment_carrying_amount=Decimal("367.25"), entry=e_app,
         )
         e_fx = posted_entry(
-            ledger, p_dec, day_inside, user.username, "Explicit FX adj Filter", "manual",
+            ledger, p_dec, day_inside, user.username, "Explicit FX adj Filter", "fx_adjustment",
             [(fx_acct, Decimal("5.00"), site.pk, None, Decimal("0.00")),
              (prepay_acct, Decimal("-5.00"), site.pk, None, Decimal("0.00"))],
             currency="AED", exchange_rate=Decimal("1.00000000"),

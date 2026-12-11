@@ -10,7 +10,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
-from accounting.models import Account, Entry, Ledger, Line, Period, Reference, Rule, SupplierInvoice
+from accounting.models import Account, AccountPurposeMapping, Entry, Ledger, Line, Period, Reference, Rule, SupplierInvoice
 from assets.models import Asset, AssetProfile
 from backbone.models import Assignment, ModuleState, PrintTemplate, Profile, Role, Site
 from backbone.registry import MANIFESTS
@@ -37,6 +37,7 @@ from inventory.models import (
     Position,
     SiteSettings as InvSiteSettings,
     Unit,
+    InventoryCostLayer,
     Valuation,
     Warehouse,
 )
@@ -269,7 +270,7 @@ class Command(BaseCommand):
                 vat = (net * Decimal("0.05")).quantize(Decimal("0.01"))
                 gross = net + vat
                 rev_acc = rev_accounts[idx % len(rev_accounts)]
-                cash_or_ar = accts["1110"] if idx % 2 == 0 else accts["1300"]
+                cash_or_ar = accts["1110"] if idx % 2 == 0 else accts["1120"]
                 desc = f"Northwind-Gulf Batch Revenue #{idx:03d} — {st.name.split('—')[0].strip()}"
                 lines = [(cash_or_ar, gross), (rev_acc, -net), (accts["2300"], -vat)]
             else:
@@ -439,6 +440,18 @@ class Command(BaseCommand):
                     business_date=prev2_start + timedelta(days=1),
                     facts={"source": "seed_demo_northwind", "unit_cost": str(unit_cost)},
                 )
+            InventoryCostLayer.objects.get_or_create(
+                site=st,
+                item=itm,
+                source_ref="seed_demo_northwind_opening",
+                defaults={
+                    "receipt_date": prev2_start + timedelta(days=1),
+                    "qty_received": qty,
+                    "qty_remaining": qty,
+                    "unit_cost_base": unit_cost,
+                    "currency": "AED",
+                },
+            )
 
         # 8. Purchasing: 8 Suppliers, 22 Requisitions, 18 Purchase Orders & 10 Supplier Invoices
         supplier_keys = ["P-SUP-01", "P-SUP-02", "P-SUP-03", "P-SUP-04", "P-SUP-05", "P-SUP-06", "P-SUP-07", "P-SUP-08"]
@@ -1319,6 +1332,16 @@ class Command(BaseCommand):
                     statement_ending_balance=end_bal,
                     status="draft",
                 )
+                if open_bal != Decimal("0.00"):
+                    BankStatementLine.objects.create(
+                        statement=stmt,
+                        date=month_start,
+                        description=f"Opening GL Cash Balance Alignment — {bname}",
+                        reference=f"OPEN-{last4}",
+                        amount=open_bal,
+                        base_amount=open_bal,
+                        running_balance=open_bal,
+                    )
                 for tdate, tdesc, tref, tamt in txns:
                     running += tamt
                     BankStatementLine.objects.create(
@@ -1327,6 +1350,7 @@ class Command(BaseCommand):
                         description=tdesc,
                         reference=tref,
                         amount=tamt,
+                        base_amount=tamt,
                         running_balance=running,
                     )
 
@@ -1626,6 +1650,8 @@ class Command(BaseCommand):
                 },
             )
 
+        from django.core.management import call_command
+        call_command("reconcile_legacy_gl_v2351", "--apply", "--actor", "seed_demo")
         self.stdout.write(self.style.SUCCESS(
             "Northwind-scale demo data & 3 live Public Sites seeded successfully!\n"
             "  - Public Sites: /public/site/gulf-portal , /public/site/abu-dhabi-hub , /public/site/sharjah-logistics\n"

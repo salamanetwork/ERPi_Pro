@@ -1,6 +1,9 @@
 from django.conf import settings
 from decimal import Decimal
+from django.core.exceptions import ValidationError
 from django.db import models
+
+CONTROL_ACCOUNT_CODES = frozenset({"1300", "SALES-AR", "2200", "AP-CONTROL", "1200", "INV-TRANSIT"})
 
 
 class Currency(models.Model):
@@ -107,8 +110,18 @@ class Account(models.Model):
     control = models.BooleanField(default=False)
     active = models.BooleanField(default=True)
 
+    @property
+    def is_effective_control(self) -> bool:
+        return bool(self.control or (self.code or "").strip().upper() in CONTROL_ACCOUNT_CODES)
+
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["ledger", "code"], name="finance_account_code")]
+        constraints = [
+            models.UniqueConstraint(fields=["ledger", "code"], name="finance_account_code"),
+            models.CheckConstraint(
+                condition=models.Q(control=False) | models.Q(detail=True),
+                name="fin_account_control_requires_detail",
+            ),
+        ]
 
 
 class Rule(models.Model):
@@ -158,6 +171,16 @@ class Entry(models.Model):
     rule = models.ForeignKey(Rule, on_delete=models.PROTECT, null=True)
     reversal_of = models.OneToOneField("self", on_delete=models.PROTECT, null=True, related_name="reversed_by")
     original_entry = models.ForeignKey("self", on_delete=models.PROTECT, null=True, related_name="stock_reversals")
+    allow_control_accounts = models.BooleanField(default=False)
+
+    def clean(self):
+        super().clean()
+        if self.pk and (self.kind or "").strip() == "manual" and not self.allow_control_accounts:
+            for line in self.lines.select_related("account").all():
+                if line.account.is_effective_control:
+                    raise ValidationError(
+                        {"kind": f"Manual journal entries cannot post to control account {line.account.code}."}
+                    )
 
     @property
     def number(self):
