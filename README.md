@@ -191,10 +191,10 @@ Production-ready orchestration templates are located under `erp-backbone/deploy/
 
 ## 📚 Documentation & Release History
 
-- **Current Release (`v2.34.0`):** [`docs/releases/RELEASE_NOTES_V2_34_0.md`](docs/releases/RELEASE_NOTES_V2_34_0.md)
+- **Current Release (`v2.35.2`):** [`docs/releases/RELEASE_NOTES_V2_34_0.md`](docs/releases/RELEASE_NOTES_V2_34_0.md)
 - **Previous Release (`v2.33.4`):** [`docs/releases/RELEASE_NOTES_V2_33_4.md`](docs/releases/RELEASE_NOTES_V2_33_4.md)
-- **Latest Technical Checkpoint:** [`docs/checkpoints/CHECKPOINT_V2_34_0.md`](docs/checkpoints/CHECKPOINT_V2_34_0.md)
-- **Arabic Acceptance Report:** [`docs/acceptance/ACCEPTANCE_V2_34_0_AR.md`](docs/acceptance/ACCEPTANCE_V2_34_0_AR.md)
+- **Latest Technical Checkpoint:** [`docs/checkpoints/CHECKPOINT_V2_35_2.md`](docs/checkpoints/CHECKPOINT_V2_35_2.md)
+- **Arabic Acceptance Report:** [`docs/acceptance/ACCEPTANCE_V2_35_2_AR.md`](docs/acceptance/ACCEPTANCE_V2_35_2_AR.md)
 - **Master Feature Roadmap:** [`docs/guides/erpi_pro_master_handoff_roadmap.md`](docs/guides/erpi_pro_master_handoff_roadmap.md)
 - **Full Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
 ---

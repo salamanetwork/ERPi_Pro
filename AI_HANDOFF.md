@@ -1,3 +1,13 @@
+## v2.35.2 Official Release & Period Close State (2026-12-11 18:04:12 UTC)
+- **Branch & Tag:** `master` | `v2.35.2` | `.erp-release`: `2.35.2`
+- **Closed Periods (`Ledger ID: 1`):** `2026-09` (`Period ID: 6`, `Log ID: 1`), `2026-10` (`Period ID: 1`, `Log ID: 2`), `2026-11` (`Period ID: 2`, `Log ID: 3`) with posted **IAS 19 EOSB**, **UAE Corporate Tax**, and **IAS 2 Inventory NRV**.
+- **Active Open Period:** `2026-12` (`Period ID: 8`, `can_close: True`, `blockers_count: 0`)
+- **Gate 32 Subledger Reconciliation:** `CLEAN 8/8` (`Variance: 0.00`) across all historical cut-offs and live balances
+- **Test Verification:** **193 / 193 PASS** (`151` accounting + `42` inventory & HR)
+- **Canonical Docs:** `docs/releases/RELEASE_NOTES_V2_35_2.md` | `docs/checkpoints/CHECKPOINT_V2_35_2.md` | `docs/acceptance/ACCEPTANCE_V2_35_2_AR.md`
+
+---
+
 # ERPi_Pro — Single Source of Truth (`AI_HANDOFF.md`)
 
 > **AI Agent Rule:** This is the ONLY canonical handoff file in the repository. Do not look for duplicates in `docs/` or `erp-backbone/`.
