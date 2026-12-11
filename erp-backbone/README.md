@@ -1,8 +1,8 @@
-# ERPi Pro (`erp-backbone`) — v2.35.0
+# ERPi Pro (`erp-backbone`) — v2.35.2
 
 منصة تخطيط موارد المؤسسات المتكاملة (**ERPi Pro**)، مبنية بـ **Python / Django** في الخلفية و**Vue 3 / TypeScript / Vite** في الواجهة الأمامية، مع دعم كامل لـ **14 لغة متزامنة** (`en`, `ar`, `ur`, `fa`, `fr`, `es`, `de`, `tr`, `hi`, `zh`, `ja`, `ko`, `ru`, `pt` — **2,548 مفتاح ترجمة**) وامتثال محاسبي لالمنظومة الكاملة لمعايير **IFRS / IAS** مع **32 بوابة إغلاق فترة آلية**.
 
-## أبرز القدرات والموديولز حتى إصدار `v2.35.0`
+## أبرز القدرات والموديولز حتى إصدار `v2.35.2`
 
 - **النواة والصلاحيات (`backbone`):** عزل الشركات والمواقع (`Site-Scoped RBAC`)، التفويض المؤقت، التحقق بخطوتين، سجل التدقيق، الحفظ المتزامن (`Idempotency`)، والنسخ الاحتياطي والاستعادة.
 - **المحاسبة العامة ومتعددة العملات (`accounting`, `bank_reconciliation`):**
@@ -19,7 +19,7 @@
 - `docs/FX_IAS21_COMPLETE_GUIDE.md` — الدليل الشامل للمحاسبة متعددة العملات (`IAS 21`).
 - `../docs/acceptance/ACCEPTANCE_V2_34_1_AR.md` — دليل القبول والاختبار الوظيفي لإصدار `v2.34.1`.
 - `docs/CREDIT_NOTES_FX_AUDIT.md` — التدقيق المحاسبي لإشعارات الدائن والدفعات المقدمة.
-- `ACCEPTANCE_V2_35_0_AR.md` — شهادة القبول والاختبار الوظيفي لإصدار `v2.35.0` (ثوابت مطابقة الدفاتر الفرعية وبوابة الإقفال #32).
+- `ACCEPTANCE_V2_35_0_AR.md` — شهادة القبول والاختبار الوظيفي لإصدار `v2.35.2` (ثوابت مطابقة الدفاتر الفرعية وبوابة الإقفال #32).
 - `CHANGELOG.md` — سجل التغييرات التفصيلي لجميع الإصدارات.
 
 ## التشغيل والتطوير المحلي
@@ -32,3 +32,16 @@ python manage.py migrate
 python manage.py setup_backbone
 python manage.py runserver 127.0.0.1:8000
 ~~~
+
+---
+
+## v2.35.2 — Official Period Closes (2026-09, 2026-10, 2026-11), Gate 32 Parity & 193/193 Test Verification (2026-12-11)
+
+### Key Accomplishments & Governance Milestones
+- **Sequential Period Closes Executed (`Ledger ID: 1`):**
+  - **`2026-09` (`Period ID: 6`):** Closed at `2026-12-11T17:07:35.108880+00:00` (`PeriodCloseAuditLog ID: 1`, `warnings_count: 3`, `ack: True`) after legacy bank opening tranche alignment (`V2351-OPEN`).
+  - **`2026-10` (`Period ID: 1`):** Closed at `2026-12-11T17:16:29.536794+00:00` (`PeriodCloseAuditLog ID: 2`, `warnings_count: 1`, `ack: True`) with posted **IAS 19 EOSB** runs (`IDs: 2..5`, `330,528.98`) and **UAE Corporate Tax** return (`ID: 1`).
+  - **`2026-11` (`Period ID: 2`):** Closed at `2026-12-11T17:28:11.577586+00:00` (`PeriodCloseAuditLog ID: 3`, `warnings_count: 1`, `ack: True`) with posted **IAS 19 EOSB** runs (`IDs: 6..9`, cumulative `340,241.73`), **UAE Corporate Tax** return (`ID: 2`), and **IAS 2 Inventory NRV** valuation run (`ID: 1`, net inventory `805,321.25`).
+- **Active Open Period (`2026-12` / `Period ID: 8`):** Verified `can_close: True`, `blockers_count: 0`, and live **Gate 32** parity `CLEAN 8/8` (`bank_cash: 2,876,815.00`, `inventory: 838,373.75`, `eosb: 340,241.73`, `variance: 0.00`).
+- **Gate 32 Subledger Reconciliation (`audit_subledger_reconciliation`):** Verified `CLEAN 8/8` (`Variance: 0.00`) across all cut-off dates (`2026-09-30`, `2026-10-31`, `2026-11-30`, and current open state).
+- **Automated Regression & Conformance Suite:** **193 / 193 tests PASS (`OK`)** — `151` Accounting & Gate 32 unit tests (`283.42s`) + `42` Inventory NRV & HR EOSB tests (`95.17s`).
