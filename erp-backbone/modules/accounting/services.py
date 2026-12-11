@@ -258,9 +258,26 @@ def compute_realized_fx_on_settlement(
 
 
 
-def validate_control_account_posting(kind, accounts, *, allow_control_accounts=False):
-    """Block manual journal postings to control accounts unless explicitly authorized."""
-    if (kind or "").strip() != "manual" or allow_control_accounts:
+def validate_control_account_posting(
+    kind,
+    accounts,
+    *,
+    allow_control_accounts=False,
+    opening_balance_source="",
+):
+    """Block manual journal postings to control accounts unless explicitly authorized,
+    and require a documented opening_balance_source for opening_balance entries."""
+    normalized_kind = (kind or "").strip()
+    if normalized_kind == "opening_balance":
+        if not (opening_balance_source or "").strip():
+            raise Problem(
+                "finance_opening_balance_source_required",
+                409,
+                field="opening_balance_source",
+                reason="required",
+            )
+        return
+    if normalized_kind != "manual" or allow_control_accounts:
         return
     for account in accounts:
         code = (getattr(account, "code", "") or "").strip().upper()
@@ -304,6 +321,7 @@ def write_lines(entry, values, *, allow_control_accounts=None):
         getattr(entry, "kind", ""),
         [account for account, _, _, _, _ in normalized],
         allow_control_accounts=effective_allow,
+        opening_balance_source=getattr(entry, "opening_balance_source", ""),
     )
     Line.objects.bulk_create([
         Line(entry=entry, account=account, amount=amount, transaction_amount=tx_amount, site_id=site, cost_center=center)
@@ -324,6 +342,7 @@ def posted_entry(ledger, period, day, user, description, kind, values, allow_con
         kind,
         normalized_accounts,
         allow_control_accounts=bool(allow_control_accounts),
+        opening_balance_source=extra.get("opening_balance_source", ""),
     )
     entry = Entry.objects.create(
         ledger=ledger,

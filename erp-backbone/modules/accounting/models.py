@@ -3,7 +3,14 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import models
 
-CONTROL_ACCOUNT_CODES = frozenset({"1300", "SALES-AR", "2200", "AP-CONTROL", "1200", "INV-TRANSIT"})
+CONTROL_ACCOUNT_CODES = frozenset({
+    "1300", "SALES-AR",
+    "2200", "AP-CONTROL",
+    "1200", "INV-TRANSIT",
+    "1400", "1500", "1590",
+    "2100",
+    "1600", "1650",
+})
 
 
 class Currency(models.Model):
@@ -172,10 +179,16 @@ class Entry(models.Model):
     reversal_of = models.OneToOneField("self", on_delete=models.PROTECT, null=True, related_name="reversed_by")
     original_entry = models.ForeignKey("self", on_delete=models.PROTECT, null=True, related_name="stock_reversals")
     allow_control_accounts = models.BooleanField(default=False)
+    opening_balance_source = models.CharField(max_length=255, blank=True, default="")
 
     def clean(self):
         super().clean()
-        if self.pk and (self.kind or "").strip() == "manual" and not self.allow_control_accounts:
+        normalized_kind = (self.kind or "").strip()
+        if normalized_kind == "opening_balance" and not (self.opening_balance_source or "").strip():
+            raise ValidationError(
+                {"opening_balance_source": "Opening balance entries require a documented opening_balance_source."}
+            )
+        if self.pk and normalized_kind == "manual" and not self.allow_control_accounts:
             for line in self.lines.select_related("account").all():
                 if line.account.is_effective_control:
                     raise ValidationError(
