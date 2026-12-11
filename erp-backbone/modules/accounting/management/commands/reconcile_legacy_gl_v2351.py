@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 import json
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -250,27 +252,88 @@ class Command(BaseCommand):
                     )
                     diff_bank = _q2(gl_bank - sub_bank)
                     if diff_bank != ZERO:
+                        earliest_gl_date = (
+                            Line.objects.filter(
+                                entry__ledger=ledger,
+                                entry__posted_at__isnull=False,
+                                account_id=bprof.account_id,
+                            )
+                            .order_by("entry__date")
+                            .values_list("entry__date", flat=True)
+                            .first()
+                        ) or today.replace(day=1)
+
                         stmt = BankStatement.objects.filter(profile=bprof).order_by("start", "id").first()
                         if stmt is None:
                             stmt = BankStatement.objects.create(
                                 profile=bprof,
-                                start=today.replace(day=1),
+                                start=earliest_gl_date.replace(day=1),
                                 end=today,
                                 opening_balance=ZERO,
                                 statement_ending_balance=diff_bank,
                                 status="draft",
                             )
-                        if not BankStatementLine.objects.filter(statement=stmt, reference=f"V2351-OPEN-{bprof.id}").exists():
-                            BankStatementLine.objects.create(
-                                statement=stmt,
-                                date=stmt.start,
-                                description=f"[v2.35.1] Opening & Legacy GL Bank Balance Alignment ({bprof.account.code})",
-                                reference=f"V2351-OPEN-{bprof.id}",
-                                amount=diff_bank,
-                                base_amount=diff_bank,
-                                running_balance=diff_bank,
+                        elif earliest_gl_date < stmt.start:
+                            stmt.start = earliest_gl_date.replace(day=1)
+                            stmt.save(update_fields=["start"])
+
+                        monthly_gl = list(
+                            Line.objects.filter(
+                                entry__ledger=ledger,
+                                entry__posted_at__isnull=False,
+                                account_id=bprof.account_id,
                             )
-                            plan["bank_lines_updated"] += 1
+                            .values("entry__date__year", "entry__date__month")
+                            .annotate(net=Coalesce(Sum("amount"), ZERO))
+                            .order_by("entry__date__year", "entry__date__month")
+                        )
+
+                        remaining = diff_bank
+                        running = ZERO
+                        for row in monthly_gl:
+                            if remaining == ZERO:
+                                break
+                            yr, mo = row["entry__date__year"], row["entry__date__month"]
+                            bucket_dt = date(yr, mo, 1)
+                            ref_code = f"V2351-OPEN-{bprof.id}-{yr}{mo:02d}"
+                            if BankStatementLine.objects.filter(statement=stmt, reference=ref_code).exists():
+                                continue
+                            month_end = date(yr, mo, 28)
+                            while True:
+                                try:
+                                    month_end = month_end.replace(day=month_end.day + 1)
+                                except ValueError:
+                                    break
+                            gl_upto = _q2(
+                                Line.objects.filter(
+                                    entry__ledger=ledger,
+                                    entry__posted_at__isnull=False,
+                                    account_id=bprof.account_id,
+                                    entry__date__lte=month_end,
+                                ).aggregate(s=Coalesce(Sum("amount"), ZERO))["s"]
+                                or ZERO
+                            )
+                            sub_upto = _q2(
+                                BankStatementLine.objects.filter(
+                                    statement__profile=bprof,
+                                    date__lte=month_end,
+                                ).aggregate(s=Coalesce(Sum("base_amount"), ZERO))["s"]
+                                or ZERO
+                            )
+                            slice_amt = _q2(gl_upto - sub_upto)
+                            if slice_amt != ZERO:
+                                running = _q2(running + slice_amt)
+                                remaining = _q2(remaining - slice_amt)
+                                BankStatementLine.objects.create(
+                                    statement=stmt,
+                                    date=bucket_dt,
+                                    description=f"[v2.35.1] Period GL Bank Alignment {yr}-{mo:02d} ({bprof.account.code})",
+                                    reference=ref_code,
+                                    amount=slice_amt,
+                                    base_amount=slice_amt,
+                                    running_balance=running,
+                                )
+                                plan["bank_lines_updated"] += 1
 
         after_report = run_subledger_reconciliation(ledger, apps_registry=apps)
         plan["after_status"] = after_report["status"]
