@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from backbone.access import audit
 from backbone.http import Problem
+from .signals import allow_control_posting
 from backbone.extensions import posting_handler
 from backbone.registry import enabled_modules
 from inventory.models import Movement
@@ -23,6 +24,7 @@ def receipt_reference(move):
             "supplier": order.snapshot["supplier"]["name"]}
 from .models import (
     CONTROL_ACCOUNT_CODES,
+    CONTROL_ACCOUNT_PURPOSES,
     Account,
     Accrual,
     Currency,
@@ -323,10 +325,28 @@ def write_lines(entry, values, *, allow_control_accounts=None):
         allow_control_accounts=effective_allow,
         opening_balance_source=getattr(entry, "opening_balance_source", ""),
     )
-    Line.objects.bulk_create([
-        Line(entry=entry, account=account, amount=amount, transaction_amount=tx_amount, site_id=site, cost_center=center)
-        for account, amount, site, center, tx_amount in normalized
-    ])
+    ctx = allow_control_posting("write_lines:allow_control_accounts") if effective_allow else None
+    if ctx is not None:
+        with ctx:
+            for account, amount, site, center, tx_amount in normalized:
+                Line.objects.create(
+                    entry=entry,
+                    account=account,
+                    amount=amount,
+                    transaction_amount=tx_amount,
+                    site_id=site,
+                    cost_center=center,
+                )
+    else:
+        for account, amount, site, center, tx_amount in normalized:
+            Line.objects.create(
+                entry=entry,
+                account=account,
+                amount=amount,
+                transaction_amount=tx_amount,
+                site_id=site,
+                cost_center=center,
+            )
 
 
 def posted_entry(ledger, period, day, user, description, kind, values, allow_control_accounts=False, **extra):
@@ -344,20 +364,37 @@ def posted_entry(ledger, period, day, user, description, kind, values, allow_con
         allow_control_accounts=bool(allow_control_accounts),
         opening_balance_source=extra.get("opening_balance_source", ""),
     )
-    entry = Entry.objects.create(
-        ledger=ledger,
-        period=period,
-        date=day,
-        description=description,
-        kind=kind,
-        created_by=user,
-        posted_by=user,
-        posted_at=timezone.now(),
-        allow_control_accounts=bool(allow_control_accounts),
-        **extra,
-    )
-    write_lines(entry, values, allow_control_accounts=bool(allow_control_accounts))
-    return entry
+    with transaction.atomic():
+        if allow_control_accounts:
+            with allow_control_posting(source=f"posted_entry:{kind}"):
+                entry = Entry.objects.create(
+                    ledger=ledger,
+                    period=period,
+                    date=day,
+                    description=description,
+                    kind=kind,
+                    created_by=user,
+                    posted_by=user,
+                    posted_at=timezone.now(),
+                    allow_control_accounts=True,
+                    **extra,
+                )
+                write_lines(entry, values, allow_control_accounts=True)
+        else:
+            entry = Entry.objects.create(
+                ledger=ledger,
+                period=period,
+                date=day,
+                description=description,
+                kind=kind,
+                created_by=user,
+                posted_by=user,
+                posted_at=timezone.now(),
+                allow_control_accounts=False,
+                **extra,
+            )
+            write_lines(entry, values, allow_control_accounts=False)
+        return entry
 
 
 def effect(ledger, movement):
@@ -777,3 +814,61 @@ def fx_exposure_report(ledger, as_of_date, start_date=None, allowed_sites=None, 
             "unrealized_fx_gain_loss": str(total_unrealized),
         },
     }
+
+
+DEFAULT_PURPOSE_CANDIDATES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+    ("ar_control", ("1300", "SALES-AR"), ("asset",)),
+    ("ap_control", ("2200", "AP-CONTROL"), ("liability",)),
+    ("inventory_asset", ("1200", "INV-TRANSIT"), ("asset",)),
+    ("fixed_assets_cost", ("1500",), ("asset",)),
+    ("fixed_assets_accum_depr", ("1590",), ("asset",)),
+    ("eosb_liability", ("2600", "EOSB-CONTROL"), ("liability",)),
+    ("associate_investment", ("1600",), ("asset",)),
+    ("associate_dividend_receivable", ("1650",), ("asset",)),
+    ("bank_cash", ("1110", "1100"), ("asset",)),
+)
+
+
+def sync_control_account_mappings(
+    ledger: Ledger,
+    *,
+    actor: str = "system",
+    overwrite: bool = False,
+) -> dict[str, str]:
+    """Ensure canonical AccountPurposeMapping records exist for standard COA accounts."""
+    from .models import AccountPurposeMapping
+
+    synced: dict[str, str] = {}
+    for purpose, codes, kinds in DEFAULT_PURPOSE_CANDIDATES:
+        existing = AccountPurposeMapping.objects.filter(ledger=ledger, purpose=purpose).select_related("account").first()
+        if existing and not overwrite:
+            if purpose in CONTROL_ACCOUNT_PURPOSES and not existing.account.control:
+                Account.objects.filter(pk=existing.account_id).update(control=True)
+            synced[purpose] = existing.account.code
+            continue
+
+        acc = (
+            Account.objects.filter(
+                ledger=ledger,
+                code__in=codes,
+                kind__in=kinds,
+                active=True,
+                detail=True,
+            )
+            .order_by("code", "id")
+            .first()
+        )
+        if acc is None:
+            continue
+
+        AccountPurposeMapping.objects.update_or_create(
+            ledger=ledger,
+            purpose=purpose,
+            defaults={
+                "account": acc,
+                "notes": f"v2.35.5 canonical semantic purpose binding ({purpose})",
+                "updated_by": actor[:150],
+            },
+        )
+        synced[purpose] = acc.code
+    return synced

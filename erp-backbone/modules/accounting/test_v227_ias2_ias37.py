@@ -189,6 +189,7 @@ class Priority15IAS2IAS37Tests(TestCase):
             ledger=self.ledger,
             period=self.period,
             date=date(2026, 12, 14),
+            kind="order",
             rule=order_rule,
             created_by=self.user,
         )

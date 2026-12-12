@@ -1994,7 +1994,7 @@ class AccountingTests(PurchaseOrderFixture, TransactionTestCase):
         sup = Supplier.objects.create(code="SUP-USD-2204", name="USD Ledger Supplier")
 
         # 1835.00 AED @ 0.27247956 = 500.00 USD base
-        dep_entry = Entry.objects.create(ledger=ledger, period=p_dec, date=day)
+        dep_entry = Entry.objects.create(ledger=ledger, period=p_dec, date=day, kind="prepayment")
         dep = SupplierPrepayment.objects.create(
             supplier=sup,
             site=self.east,

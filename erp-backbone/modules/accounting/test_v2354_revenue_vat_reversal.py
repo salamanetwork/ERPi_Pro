@@ -40,6 +40,10 @@ class ReversePhantomRevenueV2354Tests(TestCase):
             ledger=self.ledger, code="4400", name="Engineering Revenue", kind="revenue", detail=True, control=False
         )
 
+        # Ensure sequence exceeds legacy explicit IDs (max 169) when run after other test suites
+        with connection.cursor() as cur:
+            cur.execute("SELECT setval(pg_get_serial_sequence('accounting_entry', 'id'), GREATEST((SELECT COALESCE(MAX(id), 1) FROM accounting_entry), 200));")
+
         # Seed baseline -2,200,000 in 3990 + +686,752.50 AR reversal = -1,513,247.50
         base = Entry.objects.create(
             ledger=self.ledger, period=self.period, date=date(2026, 11, 1),
@@ -64,15 +68,17 @@ class ReversePhantomRevenueV2354Tests(TestCase):
             (167, self.acc_4400, Decimal("76750.00"), Decimal("3837.50")),
             (169, self.acc_4300, Decimal("80450.00"), Decimal("4022.50")),
         ]
+        from accounting.signals import allow_control_posting
         now = timezone.now()
         for eid, rev_acc, rev_amt, vat_amt in specs:
             ar_amt = rev_amt + vat_amt
-            e = Entry.objects.create(
-                id=eid, ledger=self.ledger, period=self.period, date=date(2026, 11, 5),
-                description=f"Phantom Entry #{eid}", kind="manual",
-                created_by="admin", posted_by="admin", posted_at=now,
-            )
-            Line.objects.create(entry=e, account=self.acc_1300, amount=ar_amt)
+            with allow_control_posting("test_v2354_legacy_fixture"):
+                e = Entry.objects.create(
+                    id=eid, ledger=self.ledger, period=self.period, date=date(2026, 11, 5),
+                    description=f"Phantom Entry #{eid}", kind="manual",
+                    created_by="admin", posted_by="admin", posted_at=now,
+                )
+                Line.objects.create(entry=e, account=self.acc_1300, amount=ar_amt)
             Line.objects.create(entry=e, account=rev_acc, amount=-rev_amt)
             Line.objects.create(entry=e, account=self.acc_2300, amount=-vat_amt)
 
@@ -159,7 +165,9 @@ class ReversePhantomRevenueV2354Tests(TestCase):
             ledger=self.ledger, period=self.period, date=date(2026, 11, 10),
             description="Illegal manual on control", kind="manual",
         )
-        Line.objects.create(entry=manual, account=self.acc_1300, amount=Decimal("100.00"))
+        from accounting.signals import allow_control_posting
+        with allow_control_posting("test_v2354_entry_clean_check"):
+            Line.objects.create(entry=manual, account=self.acc_1300, amount=Decimal("100.00"))
         with self.assertRaises(ValidationError):
             manual.clean()
 

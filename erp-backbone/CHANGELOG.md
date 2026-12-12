@@ -1,3 +1,14 @@
+## v2.35.5 Official Release — Control-Account Guard Hardening, `AccountPurposeMapping` Auto-Promotion & Share Capital `3900` (2026-12-12)
+- **Version & `.erp-release`:** `2.35.5`
+- **Key Deliverables (`Tasks A–D`):**
+  - Enforced `RL32`–`RL41` control-account and `opening_balance_source` guards (`signals.py`, `services.py`) and eliminated all `Entry`/`Line` `.bulk_create()` calls in `modules/accounting/` with AST enforcement (`test_v2355_seed_guard.py`).
+  - Hardened `AccountPurposeMapping` validation with automatic `Account.control = True` promotion (`sync_control_account_mappings`, `test_v2355_task_b_purpose_mappings.py`) and retained `2100` (`GRNI`) in `CONTROL_ACCOUNT_CODES` while excluding `1400`.
+  - Provisioned `3900` (`Share Capital`) via `accounting.0050_v2355_share_capital` and migrated `seed_demo.py` initial capital postings to `posted_entry(..., kind="opening_balance", opening_balance_source="seed_demo_initial_capital")`.
+- **Live Verification (`Ledger ID: 1`):** `CLEAN 8/8` (`Variance: 0.00`), `0` orphan entries (`--strict`), `No changes detected` on `makemigrations --check --dry-run`.
+- **Canonical Docs:** `docs/releases/RELEASE_NOTES_V2_35_5.md` | `docs/checkpoints/CHECKPOINT_V2_35_5.md` | `docs/acceptance/ACCEPTANCE_V2_35_5_AR.md`
+
+---
+
 ## v2.35.2 — Official Period Closes (2026-09, 2026-10, 2026-11), Gate 32 Parity & 193/193 Test Verification (2026-12-11)
 
 ### Key Accomplishments & Governance Milestones

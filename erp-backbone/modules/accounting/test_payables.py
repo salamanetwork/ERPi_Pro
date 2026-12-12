@@ -452,7 +452,7 @@ class PayablesTests(PurchaseOrderFixture, TransactionTestCase):
         )
         entry = Entry.objects.create(
             ledger=ledger, date=date(2026, 11, 6), currency="USD", exchange_rate=Decimal("3.70000000"),
-            description="Simulated orphan FX residual",
+            description="Simulated orphan FX residual", kind="sale",
         )
         Line.objects.create(entry=entry, account=ar_acc, amount=Decimal("30.00"), transaction_amount=Decimal("0.00"))
         Line.objects.create(entry=entry, account=offset_acc, amount=Decimal("-30.00"), transaction_amount=Decimal("0.00"))

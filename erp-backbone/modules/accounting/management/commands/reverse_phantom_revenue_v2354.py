@@ -202,7 +202,8 @@ class Command(BaseCommand):
                         account=clearing_acc,
                         amount=p["clearing_credit"],
                     ))
-                    Line.objects.bulk_create(lines_to_create)
+                    for _ln in lines_to_create:
+                        _ln.save()
                     created_ids.append(rev_entry.id)
 
             self.stdout.write(json.dumps({

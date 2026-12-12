@@ -443,3 +443,9 @@ class PostgreSQLMultiEngineConcurrencyTests(TransactionTestCase):
         net_gl = Line.objects.filter(entry__ledger=ledger).aggregate(s=Sum("amount"))["s"] or Decimal("0.00")
         self.assertEqual(net_gl, Decimal("0.00"))
         call_command("audit_orphan_entries", "--strict")
+
+    def test_no_bulk_create_on_entry_or_line(self):
+        """Ban Entry.objects.bulk_create and Line.objects.bulk_create across modules/accounting/ via AST."""
+        from accounting.test_v2355_seed_guard import _find_entry_or_line_bulk_create_violations
+        violations = _find_entry_or_line_bulk_create_violations()
+        self.assertEqual(violations, [], f"bulk_create violations found: {violations}")

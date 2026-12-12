@@ -5,11 +5,25 @@ from django.db import models
 
 CONTROL_ACCOUNT_CODES = frozenset({
     "1300", "SALES-AR",
-    "2200", "AP-CONTROL",
+    "2200", "AP-CONTROL", "2100",
     "1200", "INV-TRANSIT",
-    "1400", "1500", "1590",
-    "2100",
+    "1500", "1590",
     "1600", "1650",
+    "2600", "EOSB-CONTROL",
+})
+
+CONTROL_ACCOUNT_PURPOSES = frozenset({
+    "ar_control",
+    "ap_control",
+    "inventory_asset",
+    "fixed_assets_cost",
+    "ppe_cost",
+    "fixed_assets_accum_depr",
+    "accumulated_depreciation",
+    "accum_depreciation",
+    "eosb_liability",
+    "associate_investment",
+    "associate_dividend_receivable",
 })
 
 
@@ -119,7 +133,11 @@ class Account(models.Model):
 
     @property
     def is_effective_control(self) -> bool:
-        return bool(self.control or (self.code or "").strip().upper() in CONTROL_ACCOUNT_CODES)
+        if self.control or (self.code or "").strip().upper() in CONTROL_ACCOUNT_CODES:
+            return True
+        if self.pk:
+            return self.purpose_mappings.filter(purpose__in=CONTROL_ACCOUNT_PURPOSES).exists()
+        return False
 
     class Meta:
         constraints = [
@@ -183,16 +201,16 @@ class Entry(models.Model):
 
     def clean(self):
         super().clean()
-        normalized_kind = (self.kind or "").strip()
+        normalized_kind = (self.kind or "").strip().lower()
         if normalized_kind == "opening_balance" and not (self.opening_balance_source or "").strip():
             raise ValidationError(
                 {"opening_balance_source": "Opening balance entries require a documented opening_balance_source."}
             )
-        if self.pk and normalized_kind == "manual" and not self.allow_control_accounts:
-            for line in self.lines.select_related("account").all():
-                if line.account.is_effective_control:
+        if self.pk and normalized_kind in ("", "manual") and not self.allow_control_accounts:
+            for ln in self.lines.select_related("account").all():
+                if ln.account.is_effective_control:
                     raise ValidationError(
-                        {"kind": f"Manual journal entries cannot post to control account {line.account.code}."}
+                        {"allow_control_accounts": f"Manual posting to control account {ln.account.code} is forbidden."}
                     )
 
     @property
@@ -2254,3 +2272,28 @@ class AccountPurposeMapping(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["ledger", "purpose"], name="fin_acc_purpose_map_ledger_purpose_uniq"),
         ]
+
+    def clean(self) -> None:
+        super().clean()
+        purpose_norm = (self.purpose or "").strip()
+        if self.account_id and self.ledger_id and self.account.ledger_id != self.ledger_id:
+            raise ValidationError({"account": "Mapped account must belong to the same ledger."})
+        if purpose_norm in CONTROL_ACCOUNT_PURPOSES and self.account_id:
+            if not self.account.active:
+                raise ValidationError({"account": f"Control purpose '{purpose_norm}' requires an active account."})
+            if not self.account.detail:
+                raise ValidationError({"account": f"Control purpose '{purpose_norm}' requires a postable detail account."})
+
+    def save(self, *args, **kwargs):
+        self.purpose = (self.purpose or "").strip()
+        self.full_clean()
+        super().save(*args, **kwargs)
+        if self.purpose in CONTROL_ACCOUNT_PURPOSES and self.account_id and not self.account.control:
+            Account.objects.filter(pk=self.account_id, control=False).update(control=True)
+            self.account.control = True
+
+    def __str__(self) -> str:
+        return f"{self.ledger_id}:{self.purpose} -> {self.account.code}"
+
+
+from . import signals as _accounting_signals  # noqa: E402,F401

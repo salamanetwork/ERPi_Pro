@@ -11,6 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from accounting.models import Account, AccountPurposeMapping, Entry, Ledger, Line, Period, Reference, Rule, SupplierInvoice
+from accounting.services import posted_entry, sync_control_account_mappings
 from assets.models import Asset, AssetProfile
 from backbone.models import Assignment, ModuleState, PrintTemplate, Profile, Role, Site
 from backbone.registry import MANIFESTS
@@ -197,6 +198,7 @@ class Command(BaseCommand):
 
         acc_1000 = Account.objects.get(ledger=ledger, code="1000")
         acc_2000 = Account.objects.get(ledger=ledger, code="2000")
+        acc_3000 = Account.objects.get(ledger=ledger, code="3000")
         acc_4000 = Account.objects.get(ledger=ledger, code="4000")
         acc_5000 = Account.objects.get(ledger=ledger, code="5000")
 
@@ -210,6 +212,7 @@ class Command(BaseCommand):
             ("2310", "UAE VAT Input Recoverable (5%)", "asset", acc_1000, True, False),
             ("2400", "Deferred Subscription Revenue", "liability", acc_2000, True, False),
             ("2500", "Salaries & Wages Payable", "liability", acc_2000, True, False),
+            ("3900", "Share Capital", "equity", acc_3000, True, False),
             ("4200", "Equipment & Solution Sales", "revenue", acc_4000, True, False),
             ("4300", "Subscription & Maintenance Revenue", "revenue", acc_4000, True, False),
             ("4400", "Field Commissioning & Engineering Services", "revenue", acc_4000, True, False),
@@ -227,6 +230,7 @@ class Command(BaseCommand):
                 defaults={"name": name, "kind": kind, "parent": parent, "detail": detail, "control": control, "active": True},
             )
             accts[code] = obj
+        sync_control_account_mappings(ledger, actor=admin.username)
 
         cc_specs = [
             ("CC-DXB-OPS", "Dubai Operations — عمليات دبي"),
@@ -245,13 +249,29 @@ class Command(BaseCommand):
             defaults={"name": "UAE Standard VAT 5%", "rate": Decimal("0.0500")},
         )
 
-        # Generate 42 balanced journal entries across periods & sites
-        je_templates = [
+        # Opening Share Capital entries via posted_entry (kind="opening_balance", Account 3900)
+        opening_capital_entries = [
             ("Capital & Working Liquidity Injection — Emirates NBD", p_prev2, prev2_start + timedelta(days=2), dxb, ccs["CC-DXB-OPS"],
-             [(accts["1110"], Decimal("1250000.00")), (accts["3100"], Decimal("-1250000.00"))]),
+             [(accts["1110"], Decimal("1250000.00")), (accts["3900"], Decimal("-1250000.00"))]),
             ("ADCB Regional Operating Account Funding", p_prev2, prev2_start + timedelta(days=3), auh, ccs["CC-AUH-OPS"],
-             [(accts["1120"], Decimal("450000.00")), (accts["3100"], Decimal("-450000.00"))]),
+             [(accts["1120"], Decimal("450000.00")), (accts["3900"], Decimal("-450000.00"))]),
         ]
+        for desc, per, jdate, st, cc, line_items in opening_capital_entries:
+            if not Entry.objects.filter(ledger=ledger, description=desc).exists():
+                posted_entry(
+                    ledger=ledger,
+                    period=per,
+                    day=jdate,
+                    user=admin.username,
+                    description=desc,
+                    kind="opening_balance",
+                    values=[(acc, amt, st.id, cc) for acc, amt in line_items],
+                    opening_balance_source="seed_demo_initial_capital",
+                    source_date=jdate,
+                )
+
+        # Generate 40 balanced operational journal entries across periods & sites
+        je_templates = []
         rev_accounts = [accts["4200"], accts["4300"], accts["4400"]]
         exp_accounts = [accts["5300"], accts["5600"], accts["5700"], accts["5500"]]
         cc_vals = list(ccs.values())
@@ -283,21 +303,16 @@ class Command(BaseCommand):
 
         for desc, per, jdate, st, cc, line_items in je_templates:
             if not Entry.objects.filter(ledger=ledger, description=desc).exists():
-                entry = Entry.objects.create(
+                posted_entry(
                     ledger=ledger,
                     period=per,
-                    date=jdate,
-                    source_date=jdate,
+                    day=jdate,
+                    user=admin.username,
                     description=desc,
                     kind="manual",
-                    created_by=admin.username,
-                    posted_by=admin.username,
-                    posted_at=now,
+                    values=[(acc, amt, st.id, cc) for acc, amt in line_items],
+                    source_date=jdate,
                 )
-                Line.objects.bulk_create([
-                    Line(entry=entry, account=acc, amount=amt, site=st, cost_center=cc)
-                    for acc, amt in line_items
-                ])
 
         # 5. Live Public Sites (PublicationSpace) — 3 Distinct Portals
         space_specs = [
