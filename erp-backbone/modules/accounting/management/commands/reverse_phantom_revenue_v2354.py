@@ -5,7 +5,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
-from accounting.models import Account, Entry, Line
+from accounting.models import Account, AccountPurposeMapping, Entry, Line
 
 PHANTOM_ENTRY_IDS = frozenset([3, 133, 137, 139, 143, 145, 149, 151, 155, 157, 161, 163, 167, 169])
 TARGET_ENTRY_IDS = sorted(PHANTOM_ENTRY_IDS)
@@ -13,8 +13,22 @@ REVERSAL_PREFIX = "[v2.35.4 REVERSAL]"
 OPENING_SOURCE = "v2354_revenue_vat_correction"
 
 
+def resolve_purpose(ledger_id: int, purpose: str, fallback_code: str) -> Account:
+    mapping = (
+        AccountPurposeMapping.objects.filter(ledger_id=ledger_id, purpose=purpose)
+        .select_related("account")
+        .first()
+    )
+    if mapping and mapping.account_id:
+        return mapping.account
+    acc = Account.objects.filter(ledger_id=ledger_id, code=fallback_code).first()
+    if not acc:
+        raise CommandError(f"Unable to resolve account for purpose={purpose!r} (fallback={fallback_code!r}) on ledger {ledger_id}")
+    return acc
+
+
 class Command(BaseCommand):
-    help = "Idempotently reverse phantom revenue (4300/4400) and VAT output (2300) lines into 3990 clearing."
+    help = "Idempotently reverse phantom revenue and VAT output lines into clearing via AccountPurposeMapping."
 
     def add_arguments(self, parser):
         group = parser.add_mutually_exclusive_group(required=True)
@@ -29,7 +43,24 @@ class Command(BaseCommand):
         acc = Account.objects.filter(code="3990").first()
         return acc.ledger_id if acc else 1
 
-    def _sum_codes(self, ledger_id, codes, target_only=False):
+    def _resolve_control_accounts(self, ledger_id: int) -> tuple[Account, Account]:
+        vat_acc = resolve_purpose(ledger_id, "vat_output", "2300")
+        ar_acc = resolve_purpose(ledger_id, "ar_control", "1300")
+        return vat_acc, ar_acc
+
+    def _sum_account_ids(self, ledger_id: int, account_ids: list[int], target_only: bool = False) -> Decimal:
+        qs = Line.objects.filter(
+            entry__ledger_id=ledger_id,
+            account_id__in=account_ids,
+        )
+        if target_only:
+            qs = qs.filter(
+                Q(entry_id__in=TARGET_ENTRY_IDS)
+                | Q(entry__reversal_of_id__in=TARGET_ENTRY_IDS, entry__opening_balance_source=OPENING_SOURCE)
+            )
+        return (qs.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")).quantize(Decimal("0.01"))
+
+    def _sum_codes(self, ledger_id: int, codes: list[str], target_only: bool = False) -> Decimal:
         qs = Line.objects.filter(
             entry__ledger_id=ledger_id,
             account__code__in=codes,
@@ -41,17 +72,19 @@ class Command(BaseCommand):
             )
         return (qs.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")).quantize(Decimal("0.01"))
 
-    def _compute_state(self, ledger_id):
+    def _compute_state(self, ledger_id: int):
+        vat_acc, ar_acc = self._resolve_control_accounts(ledger_id)
         return {
             "revenue_gl_4300_4400": f"{self._sum_codes(ledger_id, ['4300', '4400']):.2f}",
-            "vat_output_gl_2300": f"{self._sum_codes(ledger_id, ['2300']):.2f}",
+            "vat_output_gl_2300": f"{self._sum_account_ids(ledger_id, [vat_acc.id]):.2f}",
             "phantom_revenue_net_4300_4400": f"{self._sum_codes(ledger_id, ['4300', '4400'], target_only=True):.2f}",
-            "phantom_vat_net_2300": f"{self._sum_codes(ledger_id, ['2300'], target_only=True):.2f}",
-            "ar_control_1300": f"{self._sum_codes(ledger_id, ['1300']):.2f}",
+            "phantom_vat_net_2300": f"{self._sum_account_ids(ledger_id, [vat_acc.id], target_only=True):.2f}",
+            "ar_control_1300": f"{self._sum_account_ids(ledger_id, [ar_acc.id]):.2f}",
             "clearing_3990": f"{self._sum_codes(ledger_id, ['3990']):.2f}",
         }
 
-    def _inspect_targets(self):
+    def _inspect_targets(self, ledger_id: int):
+        vat_acc, ar_acc = self._resolve_control_accounts(ledger_id)
         plans = []
         skipped = []
         missing = []
@@ -76,13 +109,12 @@ class Command(BaseCommand):
             vat_lines = []
             ar_total = Decimal("0.00")
             for ln in orig.lines.select_related("account").all():
-                code = (ln.account.code or "").strip().upper()
                 acc_kind = (ln.account.kind or "").strip().lower()
                 if acc_kind == "revenue":
                     rev_lines.append((ln.account, -ln.amount, ln.cost_center_id))
-                elif code == "2300":
+                elif ln.account_id == vat_acc.id:
                     vat_lines.append((ln.account, -ln.amount, ln.cost_center_id))
-                elif code == "1300":
+                elif ln.account_id == ar_acc.id:
                     ar_total += ln.amount
 
             clearing_credit = -ar_total
@@ -98,7 +130,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         ledger_id = self._get_ledger_id()
-        plans, skipped, missing = self._inspect_targets()
+        plans, skipped, missing = self._inspect_targets(ledger_id)
 
         if options["verify"]:
             actual = self._compute_state(ledger_id)

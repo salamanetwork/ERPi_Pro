@@ -826,6 +826,8 @@ DEFAULT_PURPOSE_CANDIDATES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], 
     ("associate_investment", ("1600",), ("asset",)),
     ("associate_dividend_receivable", ("1650",), ("asset",)),
     ("bank_cash", ("1110", "1100"), ("asset",)),
+    ("vat_output", ("2300",), ("liability",)),
+    ("share_capital", ("3900",), ("equity",)),
 )
 
 
