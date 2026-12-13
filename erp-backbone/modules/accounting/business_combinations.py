@@ -4,15 +4,37 @@ from django.utils import timezone
 from backbone.access import audit
 from backbone.http import Problem
 from .engine_base import FinancialEngine
-from .models import Account, BusinessCombination, Period
+from .models import Account, AccountPurposeMapping, BusinessCombination, Period
 from .services import ledger_lock, require_postable, resolve_active_account
 
 ZERO = Decimal("0.00")
 Q2 = Decimal("0.01")
 
+PURPOSE_NET_ASSETS = "business_combination_net_assets"
+PURPOSE_GOODWILL = "business_combination_goodwill"
+PURPOSE_BARGAIN_GAIN = "business_combination_bargain_gain"
+PURPOSE_CONSIDERATION = "business_combination_consideration"
+PURPOSE_NCI = "business_combination_nci"
+
+# Legacy combined purposes kept as backwards-compatible fallback if discrete purposes are unmapped
+LEGACY_PURPOSE_NET_ASSETS_GW = "business_combination_net_assets_and_goodwill"
+LEGACY_PURPOSE_COUNTERPARTY = "business_combination_consideration_counterparty"
+
 
 def _q2(val):
     return Decimal(val).quantize(Q2, rounding=ROUND_HALF_UP)
+
+
+def _has_purpose(ledger, purpose: str) -> bool:
+    return AccountPurposeMapping.objects.filter(ledger=ledger, purpose=purpose).exists()
+
+
+def _resolve_combination_account(ledger, primary_purpose: str, fallback_purpose: str | None, kinds: tuple[str, ...]):
+    if _has_purpose(ledger, primary_purpose):
+        return resolve_active_account(ledger, purpose=primary_purpose, kinds=kinds, required=True)
+    if fallback_purpose and _has_purpose(ledger, fallback_purpose):
+        return resolve_active_account(ledger, purpose=fallback_purpose, kinds=kinds, required=True)
+    return resolve_active_account(ledger, purpose=primary_purpose, kinds=kinds, required=True)
 
 
 @transaction.atomic
@@ -65,25 +87,53 @@ def post_business_combination(combination_id: int, period: Period, user, reason:
             raise Problem("finance_orphan_posted_record", 409)
         return obj
 
-    total_debits = _q2(obj.identifiable_net_assets_fv_base + obj.goodwill_base)
+    net_assets = _q2(obj.identifiable_net_assets_fv_base)
+    goodwill = _q2(obj.goodwill_base)
+    bargain = _q2(obj.bargain_purchase_gain_base)
+    consid = _q2(obj.consideration_transferred_base)
+    nci = _q2(obj.non_controlling_interest_base)
+
+    total_debits = _q2(net_assets + goodwill)
     guard = require_postable(total_debits, allow_zero=True, reason_if_zero=reason)
 
     entry = None
     audit_reason = ""
     if guard["action"] == "requires_entry":
-        asset_acc = resolve_active_account(
-            ledger,
-            purpose="business_combination_net_assets_and_goodwill",
-            kinds=("asset",),
-            required=True,
-        )
-        counter_acc = resolve_active_account(
-            ledger,
-            purpose="business_combination_consideration_counterparty",
-            kinds=("equity", "liability", "revenue", "income"),
-            exclude_ids=(asset_acc.id,),
-            required=True,
-        )
+        journal_lines = []
+        if net_assets != ZERO:
+            na_acc = _resolve_combination_account(
+                ledger, PURPOSE_NET_ASSETS, LEGACY_PURPOSE_NET_ASSETS_GW, ("asset",)
+            )
+            journal_lines.append((na_acc, net_assets))
+        if goodwill > ZERO:
+            gw_acc = _resolve_combination_account(
+                ledger, PURPOSE_GOODWILL, LEGACY_PURPOSE_NET_ASSETS_GW, ("asset",)
+            )
+            journal_lines.append((gw_acc, goodwill))
+        if consid != ZERO:
+            consid_acc = _resolve_combination_account(
+                ledger,
+                PURPOSE_CONSIDERATION,
+                LEGACY_PURPOSE_COUNTERPARTY,
+                ("equity", "liability", "asset"),
+            )
+            journal_lines.append((consid_acc, -consid))
+        if nci > ZERO:
+            nci_acc = _resolve_combination_account(
+                ledger,
+                PURPOSE_NCI,
+                LEGACY_PURPOSE_COUNTERPARTY,
+                ("equity", "liability"),
+            )
+            journal_lines.append((nci_acc, -nci))
+        if bargain > ZERO:
+            bargain_acc = _resolve_combination_account(
+                ledger,
+                PURPOSE_BARGAIN_GAIN,
+                LEGACY_PURPOSE_COUNTERPARTY,
+                ("income", "revenue", "equity"),
+            )
+            journal_lines.append((bargain_acc, -bargain))
 
         entry_date = obj.acquisition_date if period.start <= obj.acquisition_date <= period.end else period.end
         entry = FinancialEngine.post_journal(
@@ -93,7 +143,7 @@ def post_business_combination(combination_id: int, period: Period, user, reason:
             user,
             f"IFRS 3 Acquisition Accounting: {obj.acquiree_name} ({obj.code})",
             "adjustment",
-            [(asset_acc, total_debits), (counter_acc, -total_debits)],
+            journal_lines,
         )
     else:
         audit_reason = guard["reason"]

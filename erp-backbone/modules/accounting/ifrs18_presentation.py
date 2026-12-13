@@ -9,10 +9,35 @@ ZERO = Decimal("0.00")
 Q2 = Decimal("0.01")
 REVENUE_KINDS = ("revenue", "income")
 INCOME_STATEMENT_KINDS = ("revenue", "income", "expense")
+VALID_IFRS18_CATEGORIES = {
+    Account.IFRS18_OPERATING,
+    Account.IFRS18_INVESTING,
+    Account.IFRS18_FINANCING,
+    Account.IFRS18_INCOME_TAX,
+}
 
 
 def _q2(val):
     return Decimal(val).quantize(Q2, rounding=ROUND_HALF_UP)
+
+
+def resolve_account_ifrs18_category(account: Account) -> str:
+    """Resolve explicit Account.ifrs18_category first; fall back deterministically (code -> name) if unset."""
+    explicit = (getattr(account, "ifrs18_category", "") or "").strip()
+    if explicit:
+        if explicit not in VALID_IFRS18_CATEGORIES:
+            raise Problem("ifrs18_invalid_account_category", 409, field=account.code, reason="invalid")
+        return explicit
+
+    code = (account.code or "").strip()
+    name_lower = (account.name or "").lower()
+    if code.startswith(("89", "9")) or "tax" in name_lower:
+        return Account.IFRS18_INCOME_TAX
+    if code.startswith("75") or any(k in name_lower for k in ("interest", "finance", "borrowing", "lease interest")):
+        return Account.IFRS18_FINANCING
+    if code.startswith("71") or any(k in name_lower for k in ("investment", "dividend", "associate", "fair value")):
+        return Account.IFRS18_INVESTING
+    return Account.IFRS18_OPERATING
 
 
 @transaction.atomic
@@ -67,20 +92,18 @@ def generate_ifrs18_income_statement(ledger, period: Period):
     income_tax = ZERO
 
     for ln in lines:
-        # Sign convention: credit (revenue/income) < 0, debit (expense) > 0 -> profit impact = -amount
         profit_impact = -ln.amount
         if ln.account.kind in REVENUE_KINDS:
             total_revenue = _q2(total_revenue + profit_impact)
         elif ln.account.kind == "expense":
             total_expense = _q2(total_expense + ln.amount)
 
-        code = (ln.account.code or "").strip()
-        name_lower = (ln.account.name or "").lower()
-        if "tax" in name_lower or code.startswith("89") or code.startswith("9"):
+        category = resolve_account_ifrs18_category(ln.account)
+        if category == Account.IFRS18_INCOME_TAX:
             income_tax = _q2(income_tax + profit_impact)
-        elif any(k in name_lower for k in ("interest", "finance", "borrowing", "lease interest")) or code.startswith("75"):
+        elif category == Account.IFRS18_FINANCING:
             financing = _q2(financing + profit_impact)
-        elif any(k in name_lower for k in ("investment", "dividend", "associate", "fair value")) or code.startswith("71"):
+        elif category == Account.IFRS18_INVESTING:
             investing = _q2(investing + profit_impact)
         else:
             operating = _q2(operating + profit_impact)

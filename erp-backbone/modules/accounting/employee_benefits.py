@@ -115,36 +115,61 @@ def execute_period_employee_benefits_run(ledger_id: int, period: Period, user, r
 
     preview = preview_period_employee_benefits(ledger, period)
     total_cost = Decimal(preview["total_service_and_interest_cost_base"])
-    guard = require_postable(total_cost, allow_zero=True, reason_if_zero=reason)
+    total_oci = Decimal(preview["total_actuarial_oci_base"])
+    gross_activity = _q2(abs(total_cost) + abs(total_oci))
+    guard = require_postable(gross_activity, allow_zero=True, reason_if_zero=reason)
 
     entry = None
     audit_reason = ""
     if guard["action"] == "requires_entry":
-        exp_acc = resolve_active_account(
-            ledger,
-            purpose="employee_benefit_service_and_interest_expense",
-            code="ACTUARIAL-EXPENSE",
-            kinds=("expense",),
-            required=True,
-        )
         liab_acc = resolve_active_account(
             ledger,
             purpose="defined_benefit_obligation_liability",
             code="DBO-LIABILITY",
             kinds=("liability",),
-            exclude_ids=(exp_acc.id,),
             required=True,
         )
+        journal_lines = []
+        net_liab_delta = ZERO
 
-        entry = FinancialEngine.post_journal(
-            ledger,
-            period,
-            period.end,
-            user,
-            f"IAS 19 Defined Benefit Service & Interest Cost ({period.start}..{period.end})",
-            "adjustment",
-            [(exp_acc, total_cost), (liab_acc, -total_cost)],
-        )
+        if total_cost != ZERO:
+            exp_acc = resolve_active_account(
+                ledger,
+                purpose="employee_benefit_service_and_interest_expense",
+                code="ACTUARIAL-EXPENSE",
+                kinds=("expense",),
+                exclude_ids=(liab_acc.id,),
+                required=True,
+            )
+            journal_lines.append((exp_acc, total_cost))
+            net_liab_delta = _q2(net_liab_delta + total_cost)
+
+        if total_oci != ZERO:
+            # IAS 19 remeasurement in OCI: positive = actuarial loss (debit OCI equity), negative = actuarial gain (credit OCI equity)
+            oci_acc = resolve_active_account(
+                ledger,
+                purpose="employee_benefit_actuarial_oci_reserve",
+                code="ACTUARIAL-OCI",
+                kinds=("equity",),
+                exclude_ids=(liab_acc.id,),
+                required=True,
+            )
+            journal_lines.append((oci_acc, total_oci))
+            net_liab_delta = _q2(net_liab_delta + total_oci)
+
+        if net_liab_delta != ZERO:
+            journal_lines.append((liab_acc, -net_liab_delta))
+            entry = FinancialEngine.post_journal(
+                ledger,
+                period,
+                period.end,
+                user,
+                f"IAS 19 Defined Benefit Service, Interest & OCI Remeasurement ({period.start}..{period.end})",
+                "adjustment",
+                journal_lines,
+            )
+        else:
+            audit_reason = reason or "zero_net_defined_benefit_delta"
     else:
         audit_reason = guard["reason"]
 
@@ -156,7 +181,7 @@ def execute_period_employee_benefits_run(ledger_id: int, period: Period, user, r
             "status": EmployeeBenefitValuationRun.STATUS_POSTED,
             "hr_eosb_liability_base": Decimal(preview["hr_eosb_liability_base"]),
             "total_service_and_interest_cost_base": total_cost,
-            "total_actuarial_oci_base": Decimal(preview["total_actuarial_oci_base"]),
+            "total_actuarial_oci_base": total_oci,
             "net_defined_benefit_liability_base": Decimal(preview["net_defined_benefit_liability_base"]),
             "plan_breakdown": preview["plans"],
             "entry": entry,
