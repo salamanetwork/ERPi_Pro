@@ -105,6 +105,43 @@ def preview_period_employee_benefits(ledger, period: Period):
 
 
 @transaction.atomic
+
+def _ensure_ias19_accounts(ledger) -> dict[str, Account]:
+    """Ensure default IAS 19 accounts & AccountPurposeMappings exist on fresh installs."""
+    from .models import AccountPurposeMapping
+
+    specs = [
+        (
+            "employee_benefit_actuarial_oci_reserve",
+            "ACTUARIAL-OCI",
+            "Actuarial Remeasurement OCI Reserve",
+            "equity",
+        ),
+    ]
+    resolved: dict[str, Account] = {}
+    for purpose, code, name, kind in specs:
+        existing_map = (
+            AccountPurposeMapping.objects.filter(ledger=ledger, purpose=purpose)
+            .select_related("account")
+            .first()
+        )
+        if existing_map is not None:
+            resolved[code] = existing_map.account
+            continue
+        acc, _ = Account.objects.get_or_create(
+            ledger=ledger,
+            code=code,
+            defaults={"name": name, "kind": kind, "detail": True, "active": True},
+        )
+        AccountPurposeMapping.objects.get_or_create(
+            ledger=ledger,
+            purpose=purpose,
+            defaults={"account": acc},
+        )
+        resolved[code] = acc
+    return resolved
+
+
 def execute_period_employee_benefits_run(ledger_id: int, period: Period, user, reason: str | None = None):
     ledger = ledger_lock()
     existing = FinancialEngine.lock_records(EmployeeBenefitValuationRun.objects).filter(

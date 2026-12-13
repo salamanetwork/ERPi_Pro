@@ -15,6 +15,15 @@ def infer_ifrs18_category_for_account(code: str, name: str, kind: str) -> str:
     return "operating"
 
 
+IFRS3_ACCOUNT_SPECS = [
+    ("business_combination_net_assets", "1860", "Business Combination Net Assets Holding", "asset", "1000"),
+    ("business_combination_goodwill", "1800", "Goodwill", "asset", "1000"),
+    ("business_combination_bargain_gain", "BC-BARGAIN-GAIN", "Bargain Purchase Gain (IFRS 3)", "revenue", "4000"),
+    ("business_combination_consideration", "BC-CONSIDERATION", "Business Combination Consideration Payable", "liability", "2000"),
+    ("business_combination_nci", "NCI-EQUITY", "Non-Controlling Interest (NCI)", "equity", "3000"),
+]
+
+
 def forwards(apps, schema_editor):
     Account = apps.get_model("accounting", "Account")
     Ledger = apps.get_model("accounting", "Ledger")
@@ -25,43 +34,33 @@ def forwards(apps, schema_editor):
         if acc.ifrs18_category != cat:
             Account.objects.filter(pk=acc.pk).update(ifrs18_category=cat)
 
-    # Idempotent seed for IFRS 3 AccountPurposeMapping entries per ledger where candidate accounts exist
-    seed_specs = [
-        ("business_combination_net_assets", ("asset",), ("1810", "1800", "1500")),
-        ("business_combination_goodwill", ("asset",), ("1820", "1850", "1810")),
-        ("business_combination_bargain_gain", ("income", "revenue"), ("7190", "4900", "4990")),
-        ("business_combination_consideration", ("liability", "asset"), ("2810", "2100", "1010")),
-        ("business_combination_nci", ("equity",), ("3200", "3100", "3900")),
-    ]
     for ledger in Ledger.objects.all():
-        qs = Account.objects.filter(ledger=ledger, active=True, detail=True)
-        for purpose, kinds, preferred_codes in seed_specs:
-            acc = None
-            for code in preferred_codes:
-                acc = qs.filter(code=code, kind__in=kinds).first()
-                if acc is not None:
-                    break
-            if acc is None:
-                acc = qs.filter(kind__in=kinds).order_by("code", "id").first()
-            if acc is not None:
-                AccountPurposeMapping.objects.get_or_create(
-                    ledger=ledger,
-                    purpose=purpose,
-                    defaults={"account": acc, "notes": "Seeded by v2.36.1 migration 0052"},
-                )
+        for purpose, code, name, kind, parent_code in IFRS3_ACCOUNT_SPECS:
+            parent = Account.objects.filter(ledger=ledger, code=parent_code, detail=False).first()
+            acc, _ = Account.objects.get_or_create(
+                ledger=ledger,
+                code=code,
+                defaults={
+                    "name": name,
+                    "kind": kind,
+                    "parent": parent,
+                    "detail": True,
+                    "control": False,
+                    "active": True,
+                },
+            )
+            AccountPurposeMapping.objects.get_or_create(
+                ledger=ledger,
+                purpose=purpose,
+                defaults={"account": acc, "notes": "Seeded by v2.36.1 migration 0052"},
+            )
 
 
 def backwards(apps, schema_editor):
     AccountPurposeMapping = apps.get_model("accounting", "AccountPurposeMapping")
     AccountPurposeMapping.objects.filter(
-        purpose__in=[
-            "business_combination_net_assets",
-            "business_combination_goodwill",
-            "business_combination_bargain_gain",
-            "business_combination_consideration",
-            "business_combination_nci",
-        ],
-        notes="Seeded by v2.36.1 migration 0052",
+        purpose__in=[s[0] for s in IFRS3_ACCOUNT_SPECS],
+        notes__in=["Seeded by v2.36.1 migration 0052", "Corrected by v2.36.1 migration 0053"],
     ).delete()
 
 

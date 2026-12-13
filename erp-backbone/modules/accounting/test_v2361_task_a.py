@@ -314,3 +314,50 @@ class TaskAD1ToD4Tests(TestCase):
             },
         )
         self.assertEqual(run.entry.lines.aggregate(s=Sum("amount"))["s"], Decimal("0.00"))
+
+    def test_ifrs3_acquisition_fresh_install_correct_accounts(self):
+        from accounting.models import AccountPurposeMapping, Line
+        from accounting.subledger_reconciliation import run_subledger_reconciliation
+
+        expected = {
+            "business_combination_net_assets": ("1860", "asset"),
+            "business_combination_goodwill": ("1800", "asset"),
+            "business_combination_bargain_gain": ("BC-BARGAIN-GAIN", "revenue"),
+            "business_combination_consideration": ("BC-CONSIDERATION", "liability"),
+            "business_combination_nci": ("NCI-EQUITY", "equity"),
+        }
+        for purpose, (exp_code, exp_kind) in expected.items():
+            mapping = AccountPurposeMapping.objects.filter(ledger=self.ledger, purpose=purpose).select_related("account").first()
+            self.assertIsNotNone(mapping, f"Missing fresh-install mapping for {purpose}")
+            self.assertEqual(mapping.account.code, exp_code)
+            self.assertEqual(mapping.account.kind, exp_kind)
+            self.assertFalse(mapping.account.control, f"{purpose} must NOT map to a control account")
+            self.assertNotIn(mapping.account.code, ("1100", "2100", "3100"))
+
+        bc = create_business_combination(
+            ledger_id=self.ledger.id,
+            code="BC-FRESH-001",
+            acquiree_name="Gulf Automation LLC",
+            acquisition_date=date(2026, 12, 10),
+            consideration_transferred_base=Decimal("800000.00"),
+            identifiable_net_assets_fv_base=Decimal("700000.00"),
+            non_controlling_interest_base=Decimal("150000.00"),
+            ownership_acquired_pct="80.0000",
+            user=self.user,
+        )
+        post_business_combination(bc.id, self.period, self.user)
+        bc.refresh_from_db()
+        self.assertIsNotNone(bc.entry_id)
+
+        lines_by_code = {
+            ln.account.code: ln.amount
+            for ln in Line.objects.filter(entry_id=bc.entry_id).select_related("account")
+        }
+        self.assertEqual(lines_by_code.get("1860"), Decimal("700000.00"))
+        self.assertEqual(lines_by_code.get("1800"), Decimal("250000.00"))
+        self.assertEqual(lines_by_code.get("BC-CONSIDERATION"), Decimal("-800000.00"))
+        self.assertEqual(lines_by_code.get("NCI-EQUITY"), Decimal("-150000.00"))
+
+        recon = run_subledger_reconciliation(self.ledger)
+        self.assertEqual(recon["status"], "CLEAN")
+        self.assertEqual(recon["passed_count"], 18)

@@ -1,5 +1,5 @@
 from decimal import Decimal, ROUND_HALF_UP
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from backbone.access import audit
 from backbone.http import Problem
@@ -29,11 +29,55 @@ def _has_purpose(ledger, purpose: str) -> bool:
     return AccountPurposeMapping.objects.filter(ledger=ledger, purpose=purpose).exists()
 
 
+
+IFRS3_DEFAULT_SPECS = {
+    PURPOSE_NET_ASSETS: ("1860", "Business Combination Net Assets Holding", "asset", "1000"),
+    PURPOSE_GOODWILL: ("1800", "Goodwill", "asset", "1000"),
+    PURPOSE_BARGAIN_GAIN: ("BC-BARGAIN-GAIN", "Bargain Purchase Gain (IFRS 3)", "revenue", "4000"),
+    PURPOSE_CONSIDERATION: ("BC-CONSIDERATION", "Business Combination Consideration Payable", "liability", "2000"),
+    PURPOSE_NCI: ("NCI-EQUITY", "Non-Controlling Interest (NCI)", "equity", "3000"),
+}
+
+
+def _ensure_ifrs3_purpose_account(ledger, purpose: str):
+    spec = IFRS3_DEFAULT_SPECS.get(purpose)
+    if spec is None:
+        return
+    code, name, kind, parent_code = spec
+    parent = Account.objects.filter(ledger=ledger, code=parent_code, detail=False).first()
+    try:
+        with transaction.atomic():
+            acc, _ = Account.objects.get_or_create(
+                ledger=ledger,
+                code=code,
+                defaults={
+                    "name": name,
+                    "kind": kind,
+                    "parent": parent,
+                    "detail": True,
+                    "control": False,
+                    "active": True,
+                },
+            )
+    except IntegrityError:
+        acc = Account.objects.get(ledger=ledger, code=code)
+    try:
+        with transaction.atomic():
+            AccountPurposeMapping.objects.get_or_create(
+                ledger=ledger,
+                purpose=purpose,
+                defaults={"account": acc, "notes": "Auto-provisioned IFRS 3 purpose account"},
+            )
+    except IntegrityError:
+        pass
+
+
 def _resolve_combination_account(ledger, primary_purpose: str, fallback_purpose: str | None, kinds: tuple[str, ...]):
     if _has_purpose(ledger, primary_purpose):
         return resolve_active_account(ledger, purpose=primary_purpose, kinds=kinds, required=True)
     if fallback_purpose and _has_purpose(ledger, fallback_purpose):
         return resolve_active_account(ledger, purpose=fallback_purpose, kinds=kinds, required=True)
+    _ensure_ifrs3_purpose_account(ledger, primary_purpose)
     return resolve_active_account(ledger, purpose=primary_purpose, kinds=kinds, required=True)
 
 
