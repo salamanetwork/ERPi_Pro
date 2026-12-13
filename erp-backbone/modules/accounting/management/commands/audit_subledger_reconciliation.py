@@ -12,7 +12,7 @@ from accounting.subledger_reconciliation import DEFAULT_TOLERANCE, run_subledger
 
 
 class Command(BaseCommand):
-    help = "Audit Subledger-to-GL reconciliation invariants across all 8 financial domains."
+    help = "Audit Subledger-to-GL reconciliation invariants across all 10 financial domains."
 
     def add_arguments(self, parser):
         parser.add_argument("--ledger-id", type=int, default=None, help="Target Ledger ID (defaults to primary ledger).")
@@ -22,7 +22,7 @@ class Command(BaseCommand):
             "--domain",
             type=str,
             default="all",
-            help="Domain filter: all, ar, ap, inventory, fixed_assets, eosb, bank_cash, associate_investments, dividend_receivable.",
+            help="Domain filter: all, ar, ap, inventory, fixed_assets, eosb, bank_cash, associate_investments, dividend_receivable, sales_revenue, sales_vat_output.",
         )
         parser.add_argument(
             "--tolerance",

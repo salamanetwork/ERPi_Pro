@@ -550,8 +550,8 @@ class SubledgerReconciliationV235Tests(TestCase):
         )
         payload = json.loads(out.getvalue())
         self.assertEqual(payload["status"], "CLEAN")
-        self.assertEqual(payload["total_checks"], 8)
-        self.assertEqual(payload["passed_count"], 8)
+        self.assertEqual(payload["total_checks"], 18)
+        self.assertEqual(payload["passed_count"], 18)
 
         readiness = evaluate_period_close_readiness(apps, self.period)
         gate_32 = next(
@@ -585,4 +585,4 @@ class SubledgerReconciliationV235Tests(TestCase):
             c for c in readiness_warn["checks"] if c["key"] == "subledger_reconciliation_variances"
         )
         self.assertEqual(gate_32_warn["status"], "WARN")
-        self.assertEqual(gate_32_warn["count"], 1)
+        self.assertEqual(gate_32_warn["count"], 2)
