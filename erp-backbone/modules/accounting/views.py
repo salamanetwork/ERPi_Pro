@@ -4388,3 +4388,44 @@ def period_ifrs18_statement(request, pk):
     if period is None:
         raise Problem("not_found", 404)
     return generate_ifrs18_income_statement(period.ledger, period)
+
+
+@endpoint("GET", module="accounting")
+def audit_subledger_reconciliation(request):
+    from accounting.subledger_reconciliation import run_subledger_reconciliation
+
+    require_finance(request.user)
+    ledger = Ledger.objects.get(pk=1)
+    allowed_sites = scopes(request.user, "accounting.view")
+
+    site_id = None
+    raw_site = (request.GET.get("site_id") or "").strip()
+    if raw_site:
+        try:
+            site_id = int(raw_site)
+            if site_id <= 0:
+                raise ValueError
+        except ValueError:
+            raise Problem("invalid_site_id", field="site_id") from None
+        if None not in allowed_sites and site_id not in allowed_sites:
+            raise Problem("forbidden", 403)
+    elif None not in allowed_sites:
+        scoped_ids = [s for s in allowed_sites if s is not None]
+        if len(scoped_ids) == 1:
+            site_id = scoped_ids[0]
+
+    as_of = None
+    raw_as_of = (request.GET.get("as_of") or "").strip()
+    if raw_as_of:
+        as_of = day_field(request.GET, "as_of")
+
+    domain = (request.GET.get("domain") or "all").strip().lower()
+    try:
+        return run_subledger_reconciliation(
+            ledger,
+            as_of=as_of,
+            site_id=site_id,
+            domain=domain,
+        )
+    except ValueError as exc:
+        raise Problem("invalid_domain", field="domain", detail=str(exc)) from None
