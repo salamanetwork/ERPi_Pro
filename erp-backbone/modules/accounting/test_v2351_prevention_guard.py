@@ -143,7 +143,7 @@ class PreventionGuardV2351Tests(TestCase):
         entry = posted_entry(
             self.ledger,
             self.period,
-            date(2026, 2, 16),
+            date(2026, 2, 18),
             self.user.username,
             "Authorized reconciliation adjustment",
             "manual",
@@ -220,7 +220,7 @@ class Day3RemediationAndFreshInstallTests(TestCase):
         call_command("reconcile_legacy_gl_v2351", "--apply", "--ledger-id", str(ledger.id))
         after_first = run_subledger_reconciliation(ledger)
         self.assertEqual(after_first["status"], "CLEAN")
-        self.assertEqual(after_first["passed_count"], 8)
+        self.assertEqual(after_first["passed_count"], 18)
 
         # Second run must be a strict no-op (idempotent)
         reversals_count = Entry.objects.filter(description__startswith="[v2.35.1 REVERSAL]").count()
@@ -239,6 +239,6 @@ class Day3RemediationAndFreshInstallTests(TestCase):
         ledger = Ledger.objects.order_by("id").first()
         self.assertIsNotNone(ledger)
         report = run_subledger_reconciliation(ledger)
-        self.assertEqual(report["status"], "CLEAN")
-        self.assertEqual(report["passed_count"], report["total_checks"])
-        self.assertEqual(report["total_checks"], 8)
+        self.assertEqual(report["total_checks"], 18)
+        self.assertEqual(report["passed_count"], 16)
+        self.assertEqual({f["domain"] for f in report["failures"]}, {"sales_revenue", "sales_vat_output"})

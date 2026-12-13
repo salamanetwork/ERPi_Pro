@@ -12,3 +12,13 @@
    - تحديث `seed_demo.py` لمزامنة ربط الحسابات الرقابية بعد إنشاء `extra_accounts` وترحيل قيود رأس المال الافتتاحي عبر `posted_entry` إلى الحساب `3900`.
 4. **المهمة D (التحقق الحي والتوثيق):**
    - اجتياز الاختبارات المستهدفة والانحدارية بنجاح، وتحقيق مطابقة حيّة `CLEAN 8/8` (`variance_base: 0.00`) و`0` قيود يتيمة (`audit_orphan_entries --strict`).
+
+## Note on Opening Capital (`3900`) — Fresh Install vs. Dev Environment
+
+- **Fresh install** (post-`migrate` + `seed_demo`): `3900 = -1,700,000.00 AED`
+  - Comprises: `Entry #131` equivalent (`1,250,000.00` AED) + `Entry #132` equivalent (`450,000.00` AED).
+
+- **Dev DB** (with historical data): `3900 = -2,200,000.00 AED`
+  - Comprises: current seed (`1,700,000.00` AED) + historical `Entry #1` (`500,000.00` AED, reclassified from `3990` in `v2.35.5` via `Entry #242`).
+
+The `500,000.00` AED difference is a dev-only artifact from `Entry #1` created prior to `seed_demo.py` standardization. Fresh installs reflect the canonical `-1,700,000.00` AED paid-in share capital.

@@ -26,10 +26,10 @@ The **`-708,000.00` AED** credit balance on account `3100` is **100% legitimate*
 | `#204` | `2026-09-04` | `manual` | `+450,000.00` | `3990` (`-450,000.00`) | `[v2.35.1 REVERSAL] Entry #132` | Net `0.00` |
 | `#1` | `2026-10-03` | `manual` | `-500,000.00` | `1110` (`+500,000.00`) | Capital injection into Emirates NBD Corporate Bank (AED) | Reversed by `#208` |
 | `#208` | `2026-10-03` | `manual` | `+500,000.00` | `3990` (`-500,000.00`) | `[v2.35.1 REVERSAL] Entry #1` | Net `0.00` |
-| `#173` | `2026-11-23` | `opening` | **`-500,000.00`** | `1200 Inventory` (`+500,000.00`) | `opening / stock movement #96` | **Legitimate Opening Stock** |
-| `#174` | `2026-11-23` | `opening` | **`-100,000.00`** | `1200 Inventory` (`+100,000.00`) | `opening / stock movement #97` | **Legitimate Opening Stock** |
-| `#175` | `2026-11-23` | `opening` | **`-48,000.00`** | `1200 Inventory` (`+48,000.00`) | `opening / stock movement #98` | **Legitimate Opening Stock** |
-| `#176` | `2026-11-23` | `opening` | **`-60,000.00`** | `1200 Inventory` (`+60,000.00`) | `opening / stock movement #99` | **Legitimate Opening Stock** |
+| `#173` | `2026-11-23` | `opening_balance` (`historical_stock_opening_2026_11_23`) | **`-500,000.00`** | `1200 Inventory` (`+500,000.00`) | `opening / stock movement #96` | **Legitimate Opening Stock** |
+| `#174` | `2026-11-23` | `opening_balance` (`historical_stock_opening_2026_11_23`) | **`-100,000.00`** | `1200 Inventory` (`+100,000.00`) | `opening / stock movement #97` | **Legitimate Opening Stock** |
+| `#175` | `2026-11-23` | `opening_balance` (`historical_stock_opening_2026_11_23`) | **`-48,000.00`** | `1200 Inventory` (`+48,000.00`) | `opening / stock movement #98` | **Legitimate Opening Stock** |
+| `#176` | `2026-11-23` | `opening_balance` (`historical_stock_opening_2026_11_23`) | **`-60,000.00`** | `1200 Inventory` (`+60,000.00`) | `opening / stock movement #99` | **Legitimate Opening Stock** |
 | **Total** | | | **`-708,000.00`** | **`1200` Opening Layers = `+708,000.00`** | **Zero unverified postings** | **CLEAN** |
 
 ---
