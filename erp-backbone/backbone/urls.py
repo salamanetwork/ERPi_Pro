@@ -358,6 +358,7 @@ urlpatterns = [
     path("api/accounting/periods/<int:pk>/biological-assets-run", finance.period_biological_assets_run),
     path("api/accounting/ifrs18-mpms", finance.ifrs18_mpms),
     path("api/accounting/periods/<int:pk>/ifrs18-statement", finance.period_ifrs18_statement),
+    path("api/accounting/audit-subledger-reconciliation", finance.audit_subledger_reconciliation),
     path("api/accounting/reports/<slug:kind>", finance.reports),
     path("api/sales/catalog", sales.catalog),
     path("api/sales/customers", sales.customers),

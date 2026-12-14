@@ -128,8 +128,25 @@ class Account(models.Model):
     kind = models.CharField(max_length=12)
     parent = models.ForeignKey("self", on_delete=models.PROTECT, null=True)
     detail = models.BooleanField()
+    IFRS18_OPERATING = "operating"
+    IFRS18_INVESTING = "investing"
+    IFRS18_FINANCING = "financing"
+    IFRS18_INCOME_TAX = "income_tax"
+    IFRS18_CATEGORY_CHOICES = [
+        (IFRS18_OPERATING, "Operating"),
+        (IFRS18_INVESTING, "Investing"),
+        (IFRS18_FINANCING, "Financing"),
+        (IFRS18_INCOME_TAX, "Income Tax"),
+    ]
+
     control = models.BooleanField(default=False)
     active = models.BooleanField(default=True)
+    ifrs18_category = models.CharField(
+        max_length=16,
+        choices=IFRS18_CATEGORY_CHOICES,
+        blank=True,
+        default="",
+    )
 
     @property
     def is_effective_control(self) -> bool:
