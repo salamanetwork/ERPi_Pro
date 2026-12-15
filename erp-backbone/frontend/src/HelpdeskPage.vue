@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { allows, api, createRequest, requestKey, type Entry, type Workspace } from './api'
 import { locale, message, t } from './i18n'
 
-const pageSize=ref(25)
+const pageSize=ref(10)
 type Page<T> = {count:number;results:T[]; page:number; next:string|null; previous:string|null}
 type Category = {id:number; code:string; name_ar:string; name_en:string; active:boolean; revision:number}
 type Policy = {id:number; priority:string; version:number; first_response_minutes:number; resolution_minutes:number}
@@ -40,7 +40,23 @@ const labels: Record<string,string> = {
 const label = (value:string) => t(labels[value] ?? value)
 const fmt = (date:string|null) => date ? new Intl.DateTimeFormat(locale.value,{dateStyle:'medium',timeStyle:'short'}).format(new Date(date)) : '—'
 const siteName = (id:number) => workspace.sites.find(site => site.id === id)?.name ?? String(id)
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
 const filter = ref({q:'',site:'', status:'',priority:'',overdue:false})
+const ticketsFiltered = computed(() => (page.value?.results ?? []).filter(r => fuzzyMatches(filter.value.q, [r.number, r.subject, siteName(r.site_id), label(r.priority), label(r.status)])))
 const page = ref<Page<Ticket>>()
 const ticket = ref<Ticket>()
 const replies = ref<Page<Comment>>()
@@ -195,14 +211,14 @@ const links = computed(() => (target.value.type==='work_order' ? ticket.value?.w
     <div v-if="page?.results.length" class="table-panel">
       <table><thead><tr><th>{{ t('Ticket') }}</th><th>{{ t('Subject') }}</th><th>{{ t('Site') }}</th>
         <th>{{ t('Priority') }}</th><th>{{ t('Status') }}</th><th>{{ t('Resolution due') }}</th></tr></thead>
-        <tbody><tr v-for="row in page.results" :key="row.id">
+        <tbody><tr v-for="row in ticketsFiltered" :key="row.id">
           <td><RouterLink :to="base+'/'+row.id">{{ row.number }}</RouterLink></td><td>{{ row.subject }}</td>
           <td>{{ siteName(row.site_id) }}</td><td>{{ label(row.priority) }}</td><td>{{ label(row.status) }}</td>
           <td>{{ fmt(row.resolution_due) }} <strong v-if="row.overdue">{{ t('Overdue') }}</strong></td>
         </tr></tbody></table>
     </div>
     <p v-else-if="!loading && page" class="panel empty">{{ t('No tickets found.') }}</p>
-    <TableToolbar v-if="page" :page="page.page" :size="pageSize" :count="page.count" @page="load($event)" @size="pageSize=$event;load(1)"/>
+    <TableToolbar v-if="page" :page="page.page" :size="pageSize" :count="page.count" :query="filter.q" @search="filter.q=$event;load(1)" @page="load($event)" @size="pageSize=$event;load(1)"/>
   </template>
 
   <template v-if="(entry==='new' && requestSites.length) || ticket">

@@ -46,7 +46,23 @@ const stageName=(stage:Stage)=>locale.value==='ar'?stage.name_ar:stage.name_en
 const names:Record<string,string>={new:'New',qualified:'Qualified',converted:'Converted',disqualified:'Disqualified',
   open:'Open', completed:'Completed',cancelled:'Cancelled',pending:'Pending',approved:'Approved',rejected:'Rejected',
   call:'Call',meeting:'Meeting',task:'Task',note:'Note',won:'Won',lost:'Lost'}
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
 const stateLabel=(state:string)=>t(names[state]??state)
+const listFiltered = computed(() => (list.value?.results ?? []).filter(r => fuzzyMatches(String(route.query.q || ''), [r.number, rowTitle(r), 'stage' in r ? stageName(r.stage) : stateLabel(r.state), props.workspace.sites.find(s => s.id === r.site_id)?.name])))
 const scope=(site:number)=>allows(props.workspace,'crm.manage',site)
 const allowNew=computed(()=>props.workspace.sites.some(site=>site.active&&scope(site.id)&&allows(props.workspace,'crm.view',site.id)
   &&(section.value==='leads'||allows(props.workspace,'sales.view',site.id))))
@@ -203,15 +219,15 @@ const date=(value:string|null)=>value?new Date(value).toLocaleString(locale.valu
           <th v-if="section==='opportunities'">{{ t('Estimated value') }}</th>
           <th v-else-if="section==='activities'">{{ t('Due date and time') }}</th>
           <th>{{ t('Site') }}</th></tr></thead>
-        <tbody><tr v-for="row in list.results" :key="row.id">
+        <tbody><tr v-for="row in listFiltered" :key="row.id">
           <td><RouterLink :to="'/crm/'+section+'/'+row.id">{{ row.number }}</RouterLink></td><td>{{ rowTitle(row) }}</td>
           <td>{{ 'stage' in row?stageName(row.stage):stateLabel(row.state) }}</td>
           <td v-if="'estimated_amount' in row"><bdi>{{ row.estimated_amount }} {{ row.currency }}</bdi></td>
           <td v-if="'due_at' in row">{{ date(row.due_at) }}</td>
-          <td>{{ workspace.sites.find(site=>site.id===row.site_id)?.name }}</td></tr>
+          <td>{{ props.workspace.sites.find(site=>site.id===row.site_id)?.name }}</td></tr>
         </tbody>
       </table><p v-if="!list.results.length" class="empty">{{ t('No records found.') }}</p></div>
-      <TableToolbar :page="list.page" :count="list.count" :size="Number(route.query.page_size)||25" @page="router.replace({query:{...route.query,page:String($event)}})" @size="router.replace({query:{...route.query,page_size:String($event),page:'1'}})"/>
+      <TableToolbar :page="list.page" :count="list.count" :size="Number(route.query.page_size)||10" :query="String(route.query.q||'')" @search="router.replace({query:{...route.query,q:$event||undefined,page:'1'}})" @page="router.replace({query:{...route.query,page:String($event)}})" @size="router.replace({query:{...route.query,page_size:String($event),page:'1'}})"/>
     </template>
   </template>
 </template>

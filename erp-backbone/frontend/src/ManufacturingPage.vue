@@ -66,7 +66,24 @@ const labels:Record<string,string> = {
   'change-source':'Change source location',release:'Release',retire:'Retire',edit:'Edit',cancel:'Cancel order','undo-receipt':'Reverse held receipt',decide:'Review exception',
   extra:'Extra material issue',scrap:'Production scrap',make:'Make',buy:'Buy',transfer:'Transfer',
 }
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const mfgTerm = ref('')
 const label = (value:string) => t(labels[value] || value)
+const listFiltered = computed(() => (list.value?.results ?? []).filter(r => fuzzyMatches(mfgTerm.value, ['number' in r ? r.number : '#' + r.id, siteName(r.site_id), 'item' in r ? r.item : r.start + ' ' + r.end, 'state' in r ? label(r.state) : 'method' in r ? label(r.method) : ''])))
 const permission = (name:string, site?:number) => allows(props.workspace,'manufacturing.'+name,site)
 const siteName = (site:number) => catalog.value.sites.find(row=>row.id===site)?.name || String(site)
 const itemName = (id?:number) => catalog.value.items.find(row=>row.id===id)?.name || ''
@@ -192,8 +209,8 @@ const needReason = computed(()=>['return','cancel','undo-receipt','extra','scrap
 <template>
   <section class="mfg-page">
     <h1>{{ t('Manufacturing') }}</h1>
-    <nav class="actions mfg-tabs" :aria-label="t('Manufacturing')">
-      <RouterLink v-for="key in keys" :key="key" :to="root+key" :aria-current="key===section?'page':undefined">{{ t(tabs[key]) }}</RouterLink>
+    <nav class="section-tabs" :aria-label="t('Manufacturing')">
+      <RouterLink v-for="key in keys" :key="key" :to="root+key" class="tab-link" :aria-current="key===section?'page':undefined">{{ t(tabs[key]) }}</RouterLink>
     </nav>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <p v-if="success" class="success" role="status">{{ t('Saved successfully.') }}</p>
@@ -207,14 +224,14 @@ const needReason = computed(()=>['return','cancel','undo-receipt','extra','scrap
       </div>
       <section class="panel table-panel">
         <table><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Site') }}</th><th>{{ t('Item') }}</th><th>{{ t('Status') }}</th></tr></thead>
-          <tbody><tr v-for="row in list.results" :key="row.id">
+          <tbody><tr v-for="row in listFiltered" :key="row.id">
             <td><RouterLink v-if="section!=='policies'" :to="root+section+'/'+row.id">{{ 'number' in row ? row.number : '#'+row.id }}</RouterLink><span v-else>#{{ row.id }}</span></td>
             <td>{{ siteName(row.site_id) }}</td><td>{{ 'item' in row ? row.item : row.start+' → '+row.end }}</td>
             <td>{{ 'state' in row ? label(row.state) : 'method' in row ? label(row.method) : '—' }}</td>
           </tr></tbody>
         </table>
         <p v-if="!list.results.length">{{ t('No records found.') }}</p>
-        <TableToolbar :page="list.page" :count="list.count" :size="Number(route.query.page_size)||25" @page="router.replace({query:{...route.query,page:String($event)}})" @size="router.replace({query:{...route.query,page_size:String($event),page:'1'}})"/>
+        <TableToolbar :page="list.page" :count="list.count" :size="Number(route.query.page_size)||10" :query="mfgTerm" @search="mfgTerm=$event" @page="router.replace({query:{...route.query,page:String($event)}})" @size="router.replace({query:{...route.query,page_size:String($event),page:'1'}})"/>
       </section>
     </template>
 
@@ -385,8 +402,5 @@ const needReason = computed(()=>['return','cancel','undo-receipt','extra','scrap
 
 <style scoped>
 .mfg-page { display:grid; gap:1rem; min-inline-size:0 }
-.mfg-tabs { border-block-end:1px solid var(--line); padding-block-end:.25rem }
-.mfg-tabs a { padding:.55rem .8rem; text-decoration:none }
-.mfg-tabs a[aria-current] { border-block-end:2px solid currentColor; font-weight:700 }
 .mfg-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); align-items:end; gap:1rem }
 </style>

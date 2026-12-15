@@ -41,6 +41,25 @@ const hours=ref('0'),rate=ref('0')
 const categories=ref({materials:'0',expense:'0',labour:'0'})
 const linkType=ref('purchase'),linkSource=ref<number>(),linkTask=ref<number>(),linkLine=ref<number>()
 const action=ref('')
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const taskTerm = ref(''), taskPg = ref(1), taskPs = ref(10)
+const screenFiltered = computed(() => (screen.value?.results ?? []).filter(r => fuzzyMatches(String(route.query.q || ''), [r.code, r.name, siteName(r.site_id), label(r.state)])))
+const tasksFiltered = computed(() => (project.value?.tasks ?? []).filter(r => fuzzyMatches(taskTerm.value, [r.title, r.due, label(r.state), project.value?.members.find(m => m.id === r.owner_id)?.username])))
+const tasksPaged = computed(() => tasksFiltered.value.slice((taskPg.value - 1) * taskPs.value, taskPg.value * taskPs.value))
 const filteredSites=computed(()=>props.workspace.sites.filter(row=>row.active&&allows(props.workspace,'projects.manage',row.id)&&allows(props.workspace,'projects.view',row.id)))
 const sourceLines=computed(()=>project.value?.sources?.purchase?.find(row=>row.id===linkSource.value)?.lines??[])
 const tabs:Record<string,string>={tasks:'Tasks',members:'Project members',budget:'Project budget',links:'Linked documents'}
@@ -64,7 +83,7 @@ async function load(){
       return
     }
     if(!entry.value){
-      const loaded=await api<Page>('/projects?page='+(String(route.query.page||1))+'&page_size='+String(route.query.page_size||25)+'&q='+encodeURIComponent(String(route.query.q||'')))
+      const loaded=await api<Page>('/projects?page='+(String(route.query.page||1))+'&page_size='+String(route.query.page_size||10)+'&q='+encodeURIComponent(String(route.query.q||'')))
       if(loadId===id)screen.value=loaded
       return
     }
@@ -145,10 +164,10 @@ function editCosts(which:string){
     <template v-if="!entry&&screen">
       <div class="actions" style="margin-block-end: 14px;"><RouterLink v-if="filteredSites.length" class="button primary" to="/projects/new">{{ t('New project') }}</RouterLink></div>
       <div class="panel table-panel"><table><thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Site') }}</th><th>{{ t('Status') }}</th></tr></thead>
-        <tbody><tr v-for="row in screen.results" :key="row.id"><td><RouterLink :to="'/projects/'+row.id">{{ row.code }}</RouterLink></td>
+        <tbody><tr v-for="row in screenFiltered" :key="row.id"><td><RouterLink :to="'/projects/'+row.id">{{ row.code }}</RouterLink></td>
           <td>{{ row.name }}</td><td>{{ siteName(row.site_id) }}</td><td>{{ label(row.state) }}</td></tr></tbody></table>
         <p v-if="!screen.results.length">{{ t('No projects available.') }}</p>
-        <TableToolbar :page="screen.page" :query="String(route.query.q||'')" @search="router.replace({query:{...route.query,q:$event,page:'1'}})" :count="screen.count" :size="Number(route.query.page_size)||25" @page="router.replace({query:{...route.query,page:String($event)}})" @size="router.replace({query:{...route.query,page_size:String($event),page:'1'}})"/>
+        <TableToolbar :page="screen.page" :query="String(route.query.q||'')" @search="router.replace({query:{...route.query,q:$event,page:'1'}})" :count="screen.count" :size="Number(route.query.page_size)||10" @page="router.replace({query:{...route.query,page:String($event)}})" @size="router.replace({query:{...route.query,page_size:String($event),page:'1'}})"/>
       </div>
     </template>
     <RouterLink v-if="entry" to="/projects">{{ t('Projects') }}</RouterLink>
@@ -181,7 +200,7 @@ function editCosts(which:string){
         <label>{{ t('Reason') }}<textarea v-model="reason" data-field="reason" :required="['hold','close','reopen'].includes(action)"/></label>
         <button class="primary" :disabled="busy">{{ label(action) }}</button>
       </form>
-      <nav class="actions project-tabs"><button v-for="key in Object.keys(tabs).filter(key=>key!=='budget'||project?.can_cost).filter(key=>key!=='links'||linksPanel||project?.linked.purchase.length||project?.linked.work.length)"
+      <nav class="section-tabs"><button v-for="key in Object.keys(tabs).filter(key=>key!=='budget'||project?.can_cost).filter(key=>key!=='links'||linksPanel||project?.linked.purchase.length||project?.linked.work.length)"
         :key="key" class="tab-link" :aria-current="tab===key?'page':undefined" @click="tab=key">{{ t(tabs[key]) }}</button></nav>
 
       <template v-if="tab==='tasks'">
@@ -207,8 +226,9 @@ function editCosts(which:string){
           </form>
         </section>
         <section v-if="view==='list'" class="panel table-panel">
+          <TableToolbar :page="taskPg" :size="taskPs" :count="tasksFiltered.length" :query="taskTerm" @page="taskPg=$event" @size="taskPs=$event;taskPg=1" @search="taskTerm=$event;taskPg=1" />
           <table><thead><tr><th>{{ t('Title') }}</th><th>{{ t('Due date') }}</th><th>{{ t('Planned hours') }}</th><th>{{ t('Assignee') }}</th><th>{{ t('Status') }}</th></tr></thead>
-            <tbody><tr v-for="row in project.tasks" :key="row.id"><td>{{ row.title }} <span v-if="row.milestone">· {{ t('Milestone') }}</span></td><td>{{ row.due }}</td><td>{{ row.planned_hours }}</td>
+            <tbody><tr v-for="row in tasksPaged" :key="row.id"><td>{{ row.title }} <span v-if="row.milestone">· {{ t('Milestone') }}</span></td><td>{{ row.due }}</td><td>{{ row.planned_hours }}</td>
               <td>{{ project.members.find(member=>member.id===row.owner_id)?.username||'—' }}</td>
               <td><select v-if="allowMove(row)" :value="row.state" :aria-label="row.title+' '+t('Status')" @change="move(row,($event.target as HTMLSelectElement).value)"><option v-for="key in taskStates" :key="key" :value="key">{{ label(key) }}</option></select>
                 <span v-else>{{ label(row.state) }}</span>
@@ -341,6 +361,5 @@ function editCosts(which:string){
   .project-card { transition: none; }
   .project-card.is-movable:hover { transform: none; }
 }
-.project-tabs .tab-link[aria-current] {border-block-end:2px solid currentColor;font-weight:700}
 .project-fields dd {margin-inline-start:0;font-weight:700}
 </style>

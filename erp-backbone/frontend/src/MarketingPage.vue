@@ -29,7 +29,7 @@ const sites = computed(() => props.workspace.sites.filter(site => site.active &&
 const site = ref(sites.value[0]?.id)
 const panel = ref<Section>('campaigns')
 const rows = ref<Item[]>([])
-const page=ref(1),size=ref(25),total=ref(0)
+const page=ref(1),size=ref(10),total=ref(0),term=ref('')
 const more = ref(false)
 const selected = ref<Item>()
 const samples = ref<Sample[]>([])
@@ -68,7 +68,23 @@ let generation = 0
 function allowed(permission:string) { return site.value !== undefined && allows(props.workspace,permission,site.value) }
 const admin = computed(() => campaignDetail.value && selected.value ? allows(props.workspace,'marketing.admin',selected.value.site_id) : allowed('marketing.admin'))
 const editor = computed(() => campaignDetail.value && selected.value ? allows(props.workspace,'marketing.edit',selected.value.site_id) : allowed('marketing.edit'))
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
 const ids = (value:string) => value.split(',').filter(v=>v.trim()).map(Number)
+const rowsFiltered = computed(() => rows.value.filter(r => fuzzyMatches(term.value, [r.id, r.title, r.name, r.first_name, r.channel, r.status, r.reason])))
 
 async function load() {
   if (site.value===undefined && !detailId.value) return
@@ -232,10 +248,10 @@ function provider() {void execute(()=>post('/marketing/settings/'+site.value,{ch
       </form>
       <section class="panel">
         <div class="actions"><button class="secondary" :disabled="busy" @click="load">{{ t('Refresh') }}</button>
-          </div><TableToolbar :page="page" :size="size" :count="total" @page="page=$event" @size="page=1;size=$event"/>
+          </div><TableToolbar :page="page" :size="size" :count="total" :query="term" @search="term=$event" @page="page=$event" @size="page=1;size=$event"/>
         <table>
           <thead><tr><th>ID</th><th>{{ t('Name') }}</th><th>{{ t('Status') }}</th><th>{{ t('Details') }}</th></tr></thead>
-          <tbody><tr v-for="row in rows" :key="row.id">
+          <tbody><tr v-for="row in rowsFiltered" :key="row.id">
             <td>{{ row.id }}</td><td><RouterLink v-if="panel==='campaigns'" :to="'/marketing/campaigns/'+row.id">{{ row.title }}</RouterLink>
               <span v-else>{{ row.title ?? row.name ?? row.first_name ?? row.channel ?? '—' }}</span></td>
             <td>{{ row.forgotten ? t('Forgotten') : row.status ?? row.reason ?? '—' }}<br v-if="row.created_at"><time v-if="row.created_at" :datetime="row.created_at">{{ row.created_at }}</time></td>
