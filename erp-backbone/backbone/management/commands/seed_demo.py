@@ -10,7 +10,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
-from accounting.models import Account, AccountPurposeMapping, Entry, Ledger, Line, Period, Reference, Rule, SupplierInvoice
+from accounting.models import Account, AccountPurposeMapping, Entry, Ledger, Line, Period, Posting, Reference, Rule, SupplierInvoice
 from accounting.services import posted_entry, sync_control_account_mappings
 from assets.models import Asset, AssetProfile
 from backbone.models import Assignment, ModuleState, PrintTemplate, Profile, Role, Site
@@ -67,7 +67,7 @@ from publication.models import (
 )
 from public_identity.models import ExternalIdentity, ExternalMembership
 from purchasing.models import PurchaseOrder, Requisition, Supplier, Template as PurchaseTemplate
-from sales.models import Customer, Document as SalesDocument
+from sales.models import Customer, Document as SalesDocument, PostingEvent as SalesPostingEvent
 from scheduling.models import Appointment, PortalBookingRequest, Resource
 from subscriptions.models import (
     Contract,
@@ -271,7 +271,15 @@ class Command(BaseCommand):
                 )
 
         # Generate 40 balanced operational journal entries across periods & sites
-        je_templates = []
+        # Revenue/VAT batches are backed by posted sales.Document records (v2.38.0 Commit #2)
+        batch_customer, _ = Customer.objects.get_or_create(
+            code="CUST-BATCH-001",
+            defaults={
+                "name": "Northwind Gulf Commercial Accounts",
+                "legal_name": "Northwind Gulf Commercial Accounts LLC",
+                "terms": 30,
+            },
+        )
         rev_accounts = [accts["4200"], accts["4300"], accts["4400"]]
         exp_accounts = [accts["5300"], accts["5600"], accts["5700"], accts["5500"]]
         cc_vals = list(ccs.values())
@@ -292,27 +300,79 @@ class Command(BaseCommand):
                 rev_acc = rev_accounts[idx % len(rev_accounts)]
                 cash_or_ar = accts["1110"] if idx % 2 == 0 else accts["1120"]
                 desc = f"Northwind-Gulf Batch Revenue #{idx:03d} — {st.name.split('—')[0].strip()}"
-                lines = [(cash_or_ar, gross), (rev_acc, -net), (accts["2300"], -vat)]
+                if not Entry.objects.filter(ledger=ledger, description=desc).exists():
+                    deliv_doc = SalesDocument.objects.create(
+                        kind="delivery",
+                        site=st,
+                        customer=batch_customer,
+                        date=base_d,
+                        status="delivered",
+                        amount=net,
+                        lines=[{"description": desc, "qty": "1", "price": str(net), "amount": str(net)}],
+                        reason=desc,
+                        actor=admin.username,
+                    )
+                    inv_doc = SalesDocument.objects.create(
+                        kind="invoice",
+                        site=st,
+                        customer=batch_customer,
+                        source=deliv_doc,
+                        date=base_d,
+                        due=base_d + timedelta(days=30),
+                        status="paid",
+                        amount=gross,
+                        lines=[{"description": desc, "qty": "1", "price": str(net), "tax_rate": "0.05", "tax": str(vat)}],
+                        reason=desc,
+                        actor=admin.username,
+                    )
+                    deliv_entry = posted_entry(
+                        ledger=ledger,
+                        period=per,
+                        day=base_d,
+                        user=admin.username,
+                        description=f"{desc} (Delivery)",
+                        kind="delivery",
+                        values=[
+                            (accts["1300"], net, st.id, cc),
+                            (rev_acc, -net, st.id, cc),
+                        ],
+                        source_date=base_d,
+                    )
+                    pe_deliv = SalesPostingEvent.objects.create(document=deliv_doc)
+                    Posting.objects.create(ledger=ledger, sale=pe_deliv, entry=deliv_entry, state="posted")
+
+                    inv_entry = posted_entry(
+                        ledger=ledger,
+                        period=per,
+                        day=base_d,
+                        user=admin.username,
+                        description=desc,
+                        kind="invoice",
+                        values=[
+                            (cash_or_ar, gross, st.id, cc),
+                            (accts["1300"], -net, st.id, cc),
+                            (accts["2300"], -vat, st.id, cc),
+                        ],
+                        source_date=base_d,
+                    )
+                    pe_inv = SalesPostingEvent.objects.create(document=inv_doc)
+                    Posting.objects.create(ledger=ledger, sale=pe_inv, entry=inv_entry, state="posted")
             else:
                 amt = Decimal(str(3200 + idx * 410))
                 exp_acc = exp_accounts[idx % len(exp_accounts)]
                 bank_acc = accts["1110"] if st in (dxb, shj) else accts["1120"]
                 desc = f"Northwind-Gulf Operational Expenditure #{idx:03d} — {st.name.split('—')[0].strip()}"
-                lines = [(exp_acc, amt), (bank_acc, -amt)]
-            je_templates.append((desc, per, base_d, st, cc, lines))
-
-        for desc, per, jdate, st, cc, line_items in je_templates:
-            if not Entry.objects.filter(ledger=ledger, description=desc).exists():
-                posted_entry(
-                    ledger=ledger,
-                    period=per,
-                    day=jdate,
-                    user=admin.username,
-                    description=desc,
-                    kind="manual",
-                    values=[(acc, amt, st.id, cc) for acc, amt in line_items],
-                    source_date=jdate,
-                )
+                if not Entry.objects.filter(ledger=ledger, description=desc).exists():
+                    posted_entry(
+                        ledger=ledger,
+                        period=per,
+                        day=base_d,
+                        user=admin.username,
+                        description=desc,
+                        kind="manual",
+                        values=[(exp_acc, amt, st.id, cc), (bank_acc, -amt, st.id, cc)],
+                        source_date=base_d,
+                    )
 
         # 5. Live Public Sites (PublicationSpace) — 3 Distinct Portals
         space_specs = [
