@@ -2,12 +2,12 @@
 
 **نظام تخطيط موارد المؤسسات المتكامل ومحرك المحاسبة المالية وفق المعايير الدولية (IFRS / IAS)**
 
-[![Release](https://img.shields.io/github/v/release/salamanetwork/ERPi_Pro?style=for-the-badge&color=0ea5e9&label=Release)](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.35.0)
+[![Release](https://img.shields.io/github/v/release/salamanetwork/ERPi_Pro?style=for-the-badge&color=0ea5e9&label=Release)](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.45.0)
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Django](https://img.shields.io/badge/Django_&_DRF-Enterprise_Core-092E20?style=for-the-badge&logo=django&logoColor=white)](https://www.djangoproject.com/)
 [![Vue 3](https://img.shields.io/badge/Vue_3_+_TypeScript-Vite-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white)](https://vuejs.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-ACID_&_Row_Locks-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![i18n](https://img.shields.io/badge/Locales-14_Languages_(2,548_Keys)-f59e0b?style=for-the-badge)](#-global-localization--rtl-14-languages)
+[![i18n](https://img.shields.io/badge/Locales-14_Languages_(2,569_Keys)-f59e0b?style=for-the-badge)](#-global-localization--rtl-14-languages)
 [![Contracts](https://img.shields.io/badge/Module_Contracts-32%2F32_Verified-10b981?style=for-the-badge)](#-modular-architecture-32-verified-contracts)
 
 [English Overview](#-executive-overview) • [النظرة العامة بالعربية](#-النظرة-العامة-بالعربية) • [IFRS/IAS Engine](#-ifrs--ias-accounting-compliance-matrix) • [Live UI Preview](#-live-bilingual-interface-english--العربية) • [Quick Start](#-quick-start-local-development) • [Architecture](#-system-architecture)
@@ -42,7 +42,7 @@ Unlike lightweight invoicing tools, **ERPi_Pro** enforces **true double-entry ac
 
 ## 📊 IFRS & IAS Accounting Compliance Matrix
 
-Every financial engine in `erp-backbone/modules/accounting/` is built against explicit international accounting standards and verified by automated regression suites (**111/111 tests passing**):
+Every financial engine in `erp-backbone/modules/accounting/` is built against explicit international accounting standards and verified by automated regression suites (**261/261 accounting tests passing**):
 
 | Standard | Capability | Technical Implementation & Key Endpoints |
 | :--- | :--- | :--- |

@@ -1,3 +1,8 @@
+## Latest Certified Release — `v2.45.0` (2026-12-15)
+- **100% Unified Frontend UI Standardization & Verified IFRS/IAS Closure Completed:** Completed `.section-tabs`, default page size `10`, `TableToolbar`, and instant `fuzzyMatches` search across all modules and detail views (`v2.39.0`–`v2.45.0`, `896` Vite modules, `2,569` synchronized keys across `14` locales), building on the `v2.38.1` accounting closure (`261 / 261` tests passing, `18 / 18 CLEAN` subledger reconciliation invariants, `IAS 34` / `IFRS 7` / `IFRS 13`).
+
+---
+
 ## v2.35.5 Official Release — Control-Account Guard Hardening, `AccountPurposeMapping` Auto-Promotion & Share Capital `3900` (2026-12-12)
 - **Version & `.erp-release`:** `2.35.5`
 - **Key Deliverables (`Tasks A–D`):**

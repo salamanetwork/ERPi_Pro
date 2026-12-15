@@ -1,3 +1,8 @@
+## Latest Certified Release — `v2.45.0` (2026-12-15)
+- **100% Unified Frontend UI Standardization & Verified IFRS/IAS Closure Completed:** Completed `.section-tabs`, default page size `10`, `TableToolbar`, and instant `fuzzyMatches` search across all modules and detail views (`v2.39.0`–`v2.45.0`, `896` Vite modules, `2,569` synchronized keys across `14` locales), building on the `v2.38.1` accounting closure (`261 / 261` tests passing, `18 / 18 CLEAN` subledger reconciliation invariants, `IAS 34` / `IFRS 7` / `IFRS 13`).
+
+---
+
 ## Latest Certified Release — `v2.33.4` (2026-12-09)
 - **Dividend Receivable Lock & As-Of Migration Audit Completed:** Locked `receivable_account` ForeignKey on `AssociateDividendDeclaration` (`accounting.0047`), enforced DB `CheckConstraint` (`fin_assoc_div_decl_entry_or_opening_reason_chk`), and upgraded `audit_associate_dividend_migration` with point-in-time `--as-of` cutoff balances, explicit multi-associate `--allocations`, zero-tolerance reconciliation checks, and negative diff rejection (**136 / 136** accounting & sales tests passing, `32 / 32` module contracts, `0` orphan entries).
 

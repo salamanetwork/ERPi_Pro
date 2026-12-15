@@ -1,3 +1,14 @@
+## v2.45.0 Official Release — Complete 100% Frontend UI Standardization (`v2.39.0` – `v2.45.0`) (2026-12-15)
+- **Branch, Tag & `.erp-release`:** `master` (`460f4c0`) | `v2.45.0` | `.erp-release`: `2.45.0`
+- **Key Deliverables (`v2.39.0` → `v2.45.0`):**
+  - **Unified `.section-tabs` Architecture:** Standardized top-level tab navigation across Accounting (`v2.39.0`), Payables & Budgeting (`v2.40.0`), Purchasing/Sales/Orders (`v2.41.0`), Inventory/Supply/HR/Maintenance/Assets (`v2.42.0`), Projects/Manufacturing/CRM/Helpdesk/Marketing (`v2.43.0`), Admin/Audit/Reports/Inbox/Notifications (`v2.44.0`), and Gateway/Platform/Detail views (`v2.45.0`).
+  - **Unified Page Size (`10`) & Instant Fuzzy Search (`fuzzyMatches`):** Standardized default pagination to `10` rows and integrated instant client-side token/subsequence filtering across all `TableToolbar` and `DataTable` views.
+  - **IFRS/IAS Financial UI Panels (`v2.39.0`):** Added frontend workflows for `IAS 34` Interim Reporting, `IFRS 7` Financial Instruments Disclosures, `IFRS 13` Fair Value Measurements, and `18`-invariant Subledger Reconciliation (`v2.38.1` — `261 / 261` tests passing).
+- **Verification:** `npm run check:i18n` (`2,569` keys × `14` locales), `vue-tsc --noEmit`, and `vite build` (`896` modules) PASS.
+- **Canonical Docs:** `erp-backbone/ACCEPTANCE_V2_45_0_AR.md` | `docs/checkpoints/CHECKPOINT_V2_45_0.md` | `docs/releases/RELEASE_NOTES_V2_45_0.md`
+
+---
+
 ## v2.38.0 Official Release — Verified Accounting Closure (`RL73`–`RL81`), BS `3900` Share Capital & `IAS 34` / `IFRS 7` / `IFRS 13` (2026-12-15)
 - **Branch, Tag & `.erp-release`:** `master` (`65c5ffa`) | `v2.38.0` | `.erp-release`: `2.38.0`
 - **Key Deliverables (`RL73`–`RL81`):**
