@@ -13,3 +13,5 @@
 * **نسبة نجاح الاختبارات الجديدة:** `4 / 4` (`100%`)
 * **نسبة نجاح اختبارات POS والاشتراكات الكاملة:** `103 / 103` (`100%`)
 * **تعديل `subledger_reconciliation.py`:** لم يتم أي تعديل (`0` أسطر معدّلة).
+
+> **Scope Qualification (v2.38.0 Audit):** `18/18 CLEAN` in `v2.37.0` applied to sales, POS, and cross-module flows; subscription revenue/VAT (`SubscriptionGLPosting`) was subsequently merged into invariants `#9` and `#10` in `v2.38.0` (`RL73`).
