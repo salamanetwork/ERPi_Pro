@@ -99,10 +99,51 @@ const router = useRouter()
 const {workspace} = defineProps<{workspace: Workspace}>()
 const permissions = (key: string) => allows(workspace, 'accounting.' + key, null)
 const sections: Record<string, string> = {
-  journals: 'Journal entries', postings: 'Posting queue', reports: 'Reports', setup: 'Accounting setup',
+  journals: 'Journal entries',
+  postings: 'Posting queue',
+  reports: 'Reports',
+  reconciliation: 'Subledger reconciliation (18)',
+  ias34: 'IAS 34 Interim',
+  ifrs7: 'IFRS 7 Disclosures',
+  ifrs13: 'IFRS 13 Fair Value',
+  accounts: 'Chart of accounts',
+  periods: 'Financial periods',
+  rules: 'Posting rules',
+  cutover: 'Cutover',
+  references: 'Reference data',
+  rates: 'Exchange rates',
+  revaluation: 'FX revaluation',
+  amortization: 'Amortization',
+  ias20: 'IAS 20 Grants',
+  ias40: 'IAS 40 Property',
+  ifrs5: 'IFRS 5 Held for Sale',
+  ifrs9: 'IFRS 9 Hedges',
+  ifrs2: 'IFRS 2 Share-based',
+  ias33: 'IAS 33 EPS',
+  ias28: 'IAS 28 Associates',
+  ifrs3: 'IFRS 3 Combinations',
+  ifrs8: 'IFRS 8 Segments',
+  ias19: 'IAS 19 Benefits',
+  ias24: 'IAS 24 Related Parties',
+  ias10: 'IAS 10 Events',
+  ias41: 'IAS 41 Agriculture',
+  ifrs18: 'IFRS 18 Presentation',
 }
 const tabs = Object.entries(sections)
-const tab = computed(() => route.params.section === 'periods' ? sections.setup : sections[String(route.params.section)] ?? sections.journals)
+const setupSectionIds = new Set(['accounts', 'periods', 'rules', 'cutover', 'references', 'rates', 'revaluation', 'amortization'])
+const ifrsSectionIds = new Set(['ias20', 'ias40', 'ifrs5', 'ifrs9', 'ifrs2', 'ias33', 'ias28', 'ifrs3', 'ifrs8', 'ias19', 'ias24', 'ias10', 'ias41', 'ifrs18'])
+const currentSection = computed(() => {
+  const raw = String(route.params.section || 'journals')
+  if (raw === 'setup') return 'accounts'
+  if (raw === 'standards') return 'ias20'
+  return sections[raw] ? raw : 'journals'
+})
+const tab = computed(() => {
+  const sec = currentSection.value
+  if (setupSectionIds.has(sec)) return 'Accounting setup'
+  if (ifrsSectionIds.has(sec)) return 'IFRS / IAS Standards'
+  return sections[sec] ?? sections.journals
+})
 const config = ref<Setup>()
 const rows = ref<Entry[]>([])
 const nextBefore = ref<number | null>(null)
@@ -311,7 +352,12 @@ const govActionFilter = ref('')
 const govActorFilter = ref('')
 const govOverridesOnly = ref(false)
 const setupForm = ref('accounts')
-const form = computed(() => route.params.section === 'periods' ? 'periods' : setupForm.value)
+const form = computed(() => {
+  const sec = currentSection.value
+  if (setupSectionIds.has(sec)) return sec
+  if (ifrsSectionIds.has(sec)) return 'standards'
+  return setupForm.value
+})
 const kinds = ['asset', 'liability', 'equity', 'revenue', 'expense']
 const acct = ref<Partial<Account>>({kind: 'asset', detail: true, active: true})
 const rule = ref<Partial<Rule>>({kind: 'receipt'})
@@ -334,14 +380,31 @@ const explain = (value: string) => t(value ? value : 'Waiting to post')
 const normalAccounts = computed(() => config.value?.accounts.filter(a => a.active && a.detail && !a.control) ?? [])
 
 const tblState = ref<Record<string, {page: number; size: number; query: string}>>({})
+function fuzzyMatches(haystack: string, query: string): boolean {
+  const text = haystack.toLowerCase()
+  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!tokens.length) return true
+  return tokens.every(tok => {
+    if (text.includes(tok)) return true
+    let ti = 0
+    for (let ci = 0; ci < text.length && ti < tok.length; ci++) {
+      if (text[ci] === tok[ti]) ti++
+    }
+    return ti === tok.length
+  })
+}
 function tbl(key: string) {
-  if (!tblState.value[key]) tblState.value[key] = {page: 1, size: 25, query: ''}
+  if (!tblState.value[key]) tblState.value[key] = {page: 1, size: 10, query: ''}
   return tblState.value[key]!
 }
 function filterAndPage<T>(key: string, items: T[], extract: (row: T) => (string | number | null | undefined)[]) {
   const s = tbl(key)
-  const q = s.query.trim().toLowerCase()
-  const filtered = q ? items.filter(row => extract(row).some(v => v != null && String(v).toLowerCase().includes(q))) : items
+  const q = s.query.trim()
+  const filtered = q
+    ? items.filter(row => fuzzyMatches(extract(row).filter(v => v != null).map(String).join(' '), q))
+    : items
+  const maxPage = Math.max(1, Math.ceil(filtered.length / Math.max(1, s.size)))
+  if (s.page > maxPage) s.page = maxPage
   const start = (s.page - 1) * s.size
   return {total: filtered.length, rows: filtered.slice(start, start + s.size)}
 }
@@ -370,7 +433,7 @@ async function run(task: () => Promise<void>) {
 }
 async function getSetup() {
   config.value = await api<Setup>('/accounting/setup')
-  try { const fx = await api<{items: FxRate[]}>('/accounting/exchange-rates'); fxRates.value = fx.items } catch { fxRates.value = [] }
+  try { const fx = await api<{items: FxRate[]}>('/accounting/exchange-rates'); fxRates.value = fx.items } catch (failure) { fxRates.value = []; error.value = message(failure) }
 }
 interface FxRevalRunLine {
   id: number; source_kind: string; source_id: number; source_reference: string;
@@ -386,6 +449,108 @@ interface FxRevalRunRow {
 }
 const fxRevalSubTab = ref<'run' | 'history'>('run')
 const fxRevalRuns = ref<FxRevalRunRow[]>([])
+// v2.38.1 / v2.39.0 Flat Top-Level Screens State
+const reconDomain = ref('all')
+const reconAsOf = ref('')
+const reconResult = ref<Record<string, any> | null>(null)
+const reconStatusFilter = ref<'all' | 'CLEAN' | 'VARIANCE'>('all')
+const ias34Start = ref(new Date().getFullYear() + '-01-01')
+const ias34End = ref(new Date().toISOString().slice(0, 10))
+const ias34Seasonality = ref('')
+const ias34PolicyChanges = ref('')
+const ias34Report = ref<Record<string, any> | null>(null)
+const ifrs7AsOf = ref(new Date().toISOString().slice(0, 10))
+const ifrs7Report = ref<Record<string, any> | null>(null)
+const ifrs13AsOf = ref(new Date().toISOString().slice(0, 10))
+const ifrs13LevelFilter = ref<'all' | 'level_1' | 'level_2' | 'level_3'>('all')
+const ifrs13Report = ref<Record<string, any> | null>(null)
+const ifrs13Form = ref({
+  code: '',
+  instrument_name: '',
+  hierarchy_level: 'level_1',
+  measurement_date: new Date().toISOString().slice(0, 10),
+  valuation_technique: 'market_approach',
+  opening_fair_value_base: '0.00',
+  closing_fair_value_base: '',
+  unobservable_inputs_note: '',
+})
+
+const reconRowsFiltered = computed(() => {
+  const items: any[] = reconResult.value?.invariants ?? reconResult.value?.results ?? []
+  if (reconStatusFilter.value === 'all') return items
+  return items.filter(r => (reconStatusFilter.value === 'CLEAN' ? Number(r.variance ?? 0) === 0 : Number(r.variance ?? 0) !== 0))
+})
+const reconPaged = computed(() => filterAndPage('recon18', reconRowsFiltered.value, r => [r.index, r.name, r.key, r.subledger_total, r.gl_total, r.variance, r.status]))
+const ifrs7AccountsList = computed(() => {
+  const cats = ifrs7Report.value?.categories ?? {}
+  const out: any[] = []
+  for (const [cat, obj] of Object.entries(cats) as [string, any][]) {
+    for (const acc of (obj?.accounts ?? [])) out.push({ category: cat, ...acc })
+  }
+  return out
+})
+const ifrs7Paged = computed(() => filterAndPage('ifrs7', ifrs7AccountsList.value, r => [r.category, r.code, r.name, r.carrying_amount]))
+const ifrs13ItemsList = computed(() => {
+  const lvls = ifrs13Report.value?.levels ?? {}
+  const out: any[] = []
+  for (const [lvl, obj] of Object.entries(lvls) as [string, any][]) {
+    if (ifrs13LevelFilter.value !== 'all' && lvl !== ifrs13LevelFilter.value) continue
+    for (const it of (obj?.items ?? [])) out.push({ level: lvl, ...it })
+  }
+  return out
+})
+const ias20Paged = computed(() => filterAndPage('ias20', ias20Grants.value, (r: any) => [r.code, r.title, r.grant_type, r.grant_date, r.status]))
+const ias40Paged = computed(() => filterAndPage('ias40', ias40Properties.value, (r: any) => [r.code, r.name, r.measurement_model, r.acquisition_date, r.status]))
+const ifrs5Paged = computed(() => filterAndPage('ifrs5', ifrs5Assets.value, (r: any) => [r.code, r.name, r.classification_date, r.status]))
+const ifrs9Paged = computed(() => filterAndPage('ifrs9', ifrs9Hedges.value, (r: any) => [r.code, r.name, r.hedge_type, r.hedged_item_description, r.status]))
+const ifrs2Paged = computed(() => filterAndPage('ifrs2', ifrs2Plans.value, (r: any) => [r.code, r.name, r.settlement_type, r.grant_date, r.status]))
+const ias33Paged = computed(() => filterAndPage('ias33', ias33Capital.value, (r: any) => [r.code, r.name, r.share_class, r.effective_date]))
+const ias28Paged = computed(() => filterAndPage('ias28', ias28Associates.value, (r: any) => [r.code, r.associate_name, r.acquisition_date, r.status]))
+const ifrs3Paged = computed(() => filterAndPage('ifrs3', ifrs3Combinations.value, (r: any) => [r.code, r.acquiree_name, r.acquisition_date, r.status]))
+const ifrs8Paged = computed(() => filterAndPage('ifrs8', ifrs8Segments.value, (r: any) => [r.code, r.name, r.segment_type, r.cost_center_prefix]))
+const ias19Paged = computed(() => filterAndPage('ias19', ias19Plans.value, (r: any) => [r.code, r.name, r.plan_type]))
+const ias24Paged = computed(() => filterAndPage('ias24', ias24Transactions.value, (r: any) => [r.related_party_name, r.nature, r.description, r.transaction_date]))
+const ias10Paged = computed(() => filterAndPage('ias10', ias10Events.value, (r: any) => [r.code, r.title, r.event_type, r.event_date, r.status]))
+const ias41Paged = computed(() => filterAndPage('ias41', ias41Assets.value, (r: any) => [r.code, r.name, r.category, r.acquisition_date, r.status]))
+const ifrs18Paged = computed(() => filterAndPage('ifrs18', ifrs18Mpms.value, (r: any) => [r.code, r.name, r.subtotal_category, r.rationale]))
+const ifrs13Paged = computed(() => filterAndPage('ifrs13', ifrs13ItemsList.value, r => [r.level, r.code, r.instrument_name, r.valuation_technique, r.closing_fair_value_base]))
+
+async function loadSubledgerReconciliation() {
+  const params = new URLSearchParams()
+  if (reconDomain.value && reconDomain.value !== 'all') params.set('domain', reconDomain.value)
+  if (reconAsOf.value) params.set('as_of', reconAsOf.value)
+  const qs = params.toString() ? `?${params.toString()}` : ''
+  reconResult.value = await api<Record<string, any>>(`/accounting/audit-subledger-reconciliation${qs}`)
+}
+async function loadIas34Report() {
+  const params = new URLSearchParams({ start: ias34Start.value, end: ias34End.value })
+  if (ias34Seasonality.value.trim()) params.set('seasonality_note', ias34Seasonality.value.trim())
+  if (ias34PolicyChanges.value.trim()) params.set('accounting_policy_changes', ias34PolicyChanges.value.trim())
+  ias34Report.value = await api<Record<string, any>>(`/accounting/ias34-interim-report?${params.toString()}`)
+}
+async function loadIfrs7Report() {
+  const qs = ifrs7AsOf.value ? `?as_of=${encodeURIComponent(ifrs7AsOf.value)}` : ''
+  ifrs7Report.value = await api<Record<string, any>>(`/accounting/ifrs7-disclosures${qs}`)
+}
+async function loadIfrs13Report() {
+  const qs = ifrs13AsOf.value ? `?as_of=${encodeURIComponent(ifrs13AsOf.value)}` : ''
+  ifrs13Report.value = await api<Record<string, any>>(`/accounting/ifrs13-fair-value${qs}`)
+}
+async function saveIfrs13Measurement() {
+  await api('/accounting/ifrs13-fair-value', 'POST', { ledger_id: 1, ...ifrs13Form.value }, requestKey())
+  ifrs13Form.value = {
+    code: '',
+    instrument_name: '',
+    hierarchy_level: 'level_1',
+    measurement_date: ifrs13AsOf.value || new Date().toISOString().slice(0, 10),
+    valuation_technique: 'market_approach',
+    opening_fair_value_base: '0.00',
+    closing_fair_value_base: '',
+    unobservable_inputs_note: '',
+  }
+  await loadIfrs13Report()
+  notice.value = t('Record saved.')
+}
 const selectedRevalRun = ref<FxRevalRunRow | null>(null)
 async function loadFxRevalRuns() {
   try {
@@ -855,12 +1020,8 @@ function resolveSubsequentEventAction(id: unknown) {
 }
 
 function showSetup(section: string) {
-  if (section === 'periods') navigate('periods')
-  else {
-    setupForm.value = section
-    if (section === 'standards') void loadIfrsStandardsData()
-    if (route.params.section === 'periods') navigate('setup')
-  }
+  setupForm.value = section
+  navigate(section)
 }
 function openEntry(id: number) {
   void router.push({path: '/accounting/journals', query: {entry: id}})
@@ -1114,20 +1275,19 @@ function navigateToAuditTarget(section: string) {
     }
     navigate('reports')
   } else if (['government_grants', 'investment_properties', 'held_for_sale', 'hedges', 'sbp', 'eps', 'standards'].includes(section)) {
-    const subMap: Record<string, 'ias20' | 'ias40' | 'ifrs5' | 'ifrs9' | 'ifrs2' | 'ias33'> = {
+    const subMap: Record<string, string> = {
       government_grants: 'ias20',
       investment_properties: 'ias40',
       held_for_sale: 'ifrs5',
       hedges: 'ifrs9',
       sbp: 'ifrs2',
       eps: 'ias33',
+      standards: 'ias20',
     }
-    if (subMap[section]) ifrsSubTab.value = subMap[section]
     if (typeof readinessPeriodId.value === 'number') {
       ifrsPeriodId.value = readinessPeriodId.value
     }
-    showSetup('standards')
-    void loadIfrsStandardsData()
+    navigate(subMap[section] ?? 'ias20')
   }
 }
 function readinessCheckTitle(key: string) {
@@ -1681,6 +1841,18 @@ watch(() => route.fullPath, () => {
       }
     }
     if (tab.value === 'Posting queue') await postings()
+    const sec = currentSection.value
+    if (ifrsSectionIds.has(sec)) {
+      ifrsSubTab.value = sec as IfrsStandardTab
+      ifrsPreview.value = null
+      ifrsRunResult.value = null
+      await loadIfrsStandardsData()
+    }
+    if (sec === 'revaluation') void loadFxRevalRuns()
+    if (sec === 'reconciliation' && !reconResult.value) await loadSubledgerReconciliation()
+    if (sec === 'ias34' && !ias34Report.value) await loadIas34Report()
+    if (sec === 'ifrs7' && !ifrs7Report.value) await loadIfrs7Report()
+    if (sec === 'ifrs13' && !ifrs13Report.value) await loadIfrs13Report()
     if (form.value === 'periods' && config.value?.periods?.length) {
       const defaultPeriod = config.value.periods.find(p => !p.closed_at) ?? config.value.periods[0]
       if (defaultPeriod) await loadPeriodReadiness(defaultPeriod.id)
@@ -1693,7 +1865,7 @@ import DateInput from './DateInput.vue'
 <template>
   <h1>{{ t('Accounting') }}</h1>
   <nav class="section-tabs" :aria-label="t('Accounting')">
-    <button v-for="[section, page] in tabs" :key="section" class="tab-link" :aria-current="tab === page ? 'page' : undefined" :disabled="busy" @click="navigate(section)">{{ t(page) }}</button>
+    <button v-for="[section, page] in tabs" :key="section" class="tab-link" :aria-current="currentSection === section ? 'page' : undefined" :disabled="busy" @click="navigate(section)">{{ t(page) }}</button>
   </nav>
   <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
   <p v-if="notice" class="success" role="status">{{ t(notice) }}</p>
@@ -2231,11 +2403,133 @@ import DateInput from './DateInput.vue'
       <p v-if="!reportPaged.total" class="empty">{{ t('No report rows.') }}</p>
     </section>
   </template>
-  <template v-if="tab === 'Accounting setup' && config">
-    <nav class="section-tabs">
-      <button v-for="item in [{id:'accounts',label: t('Chart of accounts')},{id:'periods',label: t('Financial periods')},{id:'rules',label: t('Posting rules')},{id:'cutover',label: t('Cutover')},{id:'references',label: t('Reference data')},{id:'rates',label: t('Exchange rates')},{id:'revaluation',label: t('FX revaluation')},{id:'amortization',label: t('Amortization')},{id:'standards',label: t('IFRS / IAS Standards')}]" :key="item.id" class="tab-link"
-        :aria-current="form === item.id ? 'page' : undefined" @click="showSetup(item.id)">{{ t(item.label) }}</button>
-    </nav>
+  <!-- Flat Top-Level Tab: 18-Invariant Subledger Reconciliation -->
+  <template v-if="currentSection === 'reconciliation'">
+    <form class="panel record-form" @submit.prevent="run(loadSubledgerReconciliation)">
+      <h2>{{ t('Subledger reconciliation (18)') }}</h2>
+      <div class="field-wrap"><label>{{ t('Domain') }}<select v-model="reconDomain">
+        <option value="all">{{ t('All') }}</option>
+        <option value="ar">AR</option>
+        <option value="ap">AP</option>
+        <option value="inventory">Inventory</option>
+        <option value="assets">Fixed Assets</option>
+        <option value="bank">Bank</option>
+        <option value="payroll">Payroll</option>
+        <option value="vat">VAT</option>
+        <option value="revenue">Revenue</option>
+      </select></label></div>
+      <DateInput :label="t('As of')" v-model="reconAsOf" type="date" />
+      <div class="field-wrap"><label>{{ t('Status') }}<select v-model="reconStatusFilter">
+        <option value="all">{{ t('All') }}</option>
+        <option value="CLEAN">CLEAN</option>
+        <option value="VARIANCE">VARIANCE</option>
+      </select></label></div>
+      <div class="actions"><button type="submit" class="primary" :disabled="busy">{{ t('Refresh') }}</button></div>
+    </form>
+    <section v-if="reconResult" class="panel table-panel">
+      <p><strong>{{ t('Status') }}:</strong> {{ reconResult.status }} · <strong>{{ t('Passed') }}:</strong> {{ reconResult.clean_count ?? reconResult.passed_count ?? '—' }} / {{ reconResult.total_invariants ?? 18 }}</p>
+      <TableToolbar :page="tbl('recon18').page" :size="tbl('recon18').size" :count="reconPaged.total" :query="tbl('recon18').query" @page="tbl('recon18').page=$event" @size="tbl('recon18').size=$event;tbl('recon18').page=1" @search="tbl('recon18').query=$event;tbl('recon18').page=1" />
+      <table>
+        <thead><tr><th>#</th><th>{{ t('Invariant') }}</th><th class="num">{{ t('Subledger') }}</th><th class="num">{{ t('General Ledger') }}</th><th class="num">{{ t('Variance') }}</th><th>{{ t('Status') }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(inv, idx) in reconPaged.rows" :key="inv.key ?? idx">
+            <td>{{ inv.index ?? (idx + 1) }}</td>
+            <td>{{ inv.name ?? inv.key }}</td>
+            <td class="num">{{ inv.subledger_total ?? inv.subledger ?? '0.00' }}</td>
+            <td class="num">{{ inv.gl_total ?? inv.gl ?? '0.00' }}</td>
+            <td class="num"><strong>{{ inv.variance ?? '0.00' }}</strong></td>
+            <td>{{ inv.status ?? (Number(inv.variance ?? 0) === 0 ? 'CLEAN' : 'VARIANCE') }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="!reconPaged.total" class="empty">{{ t('No matching records.') }}</p>
+    </section>
+  </template>
+
+  <!-- Flat Top-Level Tab: IAS 34 Interim Financial Reporting -->
+  <template v-if="currentSection === 'ias34'">
+    <form class="panel record-form" @submit.prevent="run(loadIas34Report)">
+      <h2>{{ t('IAS 34 Interim') }}</h2>
+      <DateInput :label="t('From date')" v-model="ias34Start" type="date" required />
+      <DateInput :label="t('To date')" v-model="ias34End" type="date" required />
+      <div class="field-wrap"><label>{{ t('Seasonality note') }}<input v-model="ias34Seasonality" maxlength="500"></label></div>
+      <div class="field-wrap"><label>{{ t('Accounting policy changes') }}<input v-model="ias34PolicyChanges" maxlength="500"></label></div>
+      <div class="actions"><button type="submit" class="primary" :disabled="busy">{{ t('Refresh') }}</button></div>
+    </form>
+    <section v-if="ias34Report" class="panel">
+      <pre style="margin:0;white-space:pre-wrap;font-size:0.85rem;">{{ JSON.stringify(ias34Report, null, 2) }}</pre>
+    </section>
+  </template>
+
+  <!-- Flat Top-Level Tab: IFRS 7 Financial Instruments Disclosures -->
+  <template v-if="currentSection === 'ifrs7'">
+    <form class="panel record-form" @submit.prevent="run(loadIfrs7Report)">
+      <h2>{{ t('IFRS 7 Disclosures') }}</h2>
+      <DateInput :label="t('As of')" v-model="ifrs7AsOf" type="date" required />
+      <div class="actions"><button type="submit" class="primary" :disabled="busy">{{ t('Refresh') }}</button></div>
+    </form>
+    <section v-if="ifrs7Report" class="panel table-panel">
+      <TableToolbar :page="tbl('ifrs7').page" :size="tbl('ifrs7').size" :count="ifrs7Paged.total" :query="tbl('ifrs7').query" @page="tbl('ifrs7').page=$event" @size="tbl('ifrs7').size=$event;tbl('ifrs7').page=1" @search="tbl('ifrs7').query=$event;tbl('ifrs7').page=1" />
+      <table>
+        <thead><tr><th>{{ t('Category') }}</th><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th class="num">{{ t('Carrying amount') }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(row, idx) in ifrs7Paged.rows" :key="row.code ?? idx">
+            <td>{{ row.category }}</td>
+            <td>{{ row.code }}</td>
+            <td>{{ row.name }}</td>
+            <td class="num">{{ row.carrying_amount ?? row.balance ?? '0.00' }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="!ifrs7Paged.total" class="empty">{{ t('No matching records.') }}</p>
+    </section>
+  </template>
+
+  <!-- Flat Top-Level Tab: IFRS 13 Fair Value Hierarchy -->
+  <template v-if="currentSection === 'ifrs13'">
+    <form v-if="permissions('setup')" class="panel record-form" @submit.prevent="run(saveIfrs13Measurement)">
+      <h2>{{ t('IFRS 13 Fair Value') }}</h2>
+      <div class="field-wrap"><label>{{ t('Code') }}<input v-model="ifrs13Form.code" required maxlength="40"></label></div>
+      <div class="field-wrap"><label>{{ t('Name') }}<input v-model="ifrs13Form.instrument_name" required maxlength="160"></label></div>
+      <div class="field-wrap"><label>{{ t('Hierarchy level') }}<select v-model="ifrs13Form.hierarchy_level">
+        <option value="level_1">Level 1 (Quoted prices)</option>
+        <option value="level_2">Level 2 (Observable inputs)</option>
+        <option value="level_3">Level 3 (Unobservable inputs)</option>
+      </select></label></div>
+      <DateInput :label="t('Effective date')" v-model="ifrs13Form.measurement_date" type="date" required />
+      <div class="field-wrap"><label>{{ t('Opening balance') }}<input v-model="ifrs13Form.opening_fair_value_base" inputmode="decimal"></label></div>
+      <div class="field-wrap"><label>{{ t('Closing balance') }}<input v-model="ifrs13Form.closing_fair_value_base" required inputmode="decimal"></label></div>
+      <div class="actions"><button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button></div>
+    </form>
+    <section class="panel table-panel">
+      <div class="row-actions" style="gap:10px;align-items:flex-end;margin-bottom:10px;">
+        <DateInput :label="t('As of')" v-model="ifrs13AsOf" type="date" />
+        <div class="field-wrap"><label>{{ t('Hierarchy level') }}<select v-model="ifrs13LevelFilter">
+          <option value="all">{{ t('All') }}</option>
+          <option value="level_1">Level 1</option>
+          <option value="level_2">Level 2</option>
+          <option value="level_3">Level 3</option>
+        </select></label></div>
+        <button type="button" class="secondary" :disabled="busy" @click="run(loadIfrs13Report)">{{ t('Refresh') }}</button>
+      </div>
+      <TableToolbar :page="tbl('ifrs13').page" :size="tbl('ifrs13').size" :count="ifrs13Paged.total" :query="tbl('ifrs13').query" @page="tbl('ifrs13').page=$event" @size="tbl('ifrs13').size=$event;tbl('ifrs13').page=1" @search="tbl('ifrs13').query=$event;tbl('ifrs13').page=1" />
+      <table>
+        <thead><tr><th>{{ t('Hierarchy level') }}</th><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Type') }}</th><th class="num">{{ t('Closing balance') }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(it, idx) in ifrs13Paged.rows" :key="it.id ?? idx">
+            <td>{{ it.level }}</td>
+            <td>{{ it.code }}</td>
+            <td>{{ it.instrument_name }}</td>
+            <td>{{ it.valuation_technique }}</td>
+            <td class="num">{{ it.closing_fair_value_base }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="!ifrs13Paged.total" class="empty">{{ t('No matching records.') }}</p>
+    </section>
+  </template>
+
+  <template v-if="(tab === 'Accounting setup' || tab === 'IFRS / IAS Standards') && config">
     <template v-if="form === 'accounts'">
       <form v-validated-form v-if="permissions('setup')" class="panel record-form" @submit.prevent="saveConfig('accounts', acct, () => { acct = {kind: 'asset', detail: true, active: true} })">
         <h2>{{ t(acct.id ? 'Edit account' : 'New account') }}</h2>
@@ -3162,10 +3456,7 @@ import DateInput from './DateInput.vue'
             <button type="button" class="secondary" :disabled="busy" @click="run(loadIfrsStandardsData)">{{ t('Refresh') }}</button>
           </div>
         </div>
-        <nav class="section-tabs" style="margin-block-start: 12px; flex-wrap: wrap;">
-          <button v-for="st in [{id:'ias20',label: t('IAS 20 Grants')},{id:'ias40',label: t('IAS 40 Property')},{id:'ifrs5',label: t('IFRS 5 Held for Sale')},{id:'ifrs9',label: t('IFRS 9 Hedges')},{id:'ifrs2',label: t('IFRS 2 Share-based')},{id:'ias33',label: t('IAS 33 EPS')},{id:'ias28',label: t('IAS 28 Associates')},{id:'ifrs3',label: t('IFRS 3 Combinations')},{id:'ifrs8',label: t('IFRS 8 Segments')},{id:'ias19',label: t('IAS 19 Benefits')},{id:'ias24',label: t('IAS 24 Related Parties')},{id:'ias10',label: t('IAS 10 Events')},{id:'ias41',label: t('IAS 41 Agriculture')},{id:'ifrs18',label: t('IFRS 18 Presentation')}]" :key="st.id" type="button" class="tab-link"
-            :aria-current="ifrsSubTab === st.id ? 'page' : undefined" @click="ifrsSubTab = st.id as IfrsStandardTab; ifrsPreview = null; ifrsRunResult = null">{{ st.label }}</button>
-        </nav>
+
       </section>
 
       <!-- IAS 20 Government Grants -->
@@ -3186,15 +3477,16 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ias20').page" :size="tbl('ias20').size" :count="ias20Paged.total" :query="tbl('ias20').query" @page="tbl('ias20').page=$event" @size="tbl('ias20').size=$event;tbl('ias20').page=1" @search="tbl('ias20').query=$event;tbl('ias20').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Title') }}</th><th>{{ t('Type') }}</th><th>{{ t('Grant date') }}</th><th class="num">{{ t('Grant amount') }}</th><th class="num">{{ t('Recognized') }}</th><th>{{ t('Status') }}</th></tr></thead>
             <tbody>
-              <tr v-for="g in ias20Grants" :key="String(g.id)">
+              <tr v-for="g in ias20Paged.rows" :key="String(g.id)">
                 <td>{{ g.code }}</td><td>{{ g.title }}</td><td>{{ g.grant_type }}</td><td>{{ g.grant_date }}</td><td class="num">{{ g.grant_amount_base }}</td><td class="num">{{ g.recognized_to_date_base }}</td><td>{{ g.status }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ias20Grants.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ias20Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3215,15 +3507,16 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ias40').page" :size="tbl('ias40').size" :count="ias40Paged.total" :query="tbl('ias40').query" @page="tbl('ias40').page=$event" @size="tbl('ias40').size=$event;tbl('ias40').page=1" @search="tbl('ias40').query=$event;tbl('ias40').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Measurement model') }}</th><th class="num">{{ t('Initial cost') }}</th><th class="num">{{ t('Carrying amount') }}</th><th class="num">{{ t('Latest fair value') }}</th><th>{{ t('Status') }}</th></tr></thead>
             <tbody>
-              <tr v-for="p in ias40Properties" :key="String(p.id)">
+              <tr v-for="p in ias40Paged.rows" :key="String(p.id)">
                 <td>{{ p.code }}</td><td>{{ p.name }}</td><td>{{ p.measurement_model }}</td><td class="num">{{ p.initial_cost_base }}</td><td class="num">{{ p.carrying_amount_base }}</td><td class="num">{{ p.latest_fair_value_base }}</td><td>{{ p.status }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ias40Properties.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ias40Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3244,15 +3537,16 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ifrs5').page" :size="tbl('ifrs5').size" :count="ifrs5Paged.total" :query="tbl('ifrs5').query" @page="tbl('ifrs5').page=$event" @size="tbl('ifrs5').size=$event;tbl('ifrs5').page=1" @search="tbl('ifrs5').query=$event;tbl('ifrs5').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Classification date') }}</th><th class="num">{{ t('Carrying amount') }}</th><th class="num">{{ t('Fair value less costs to sell') }}</th><th>{{ t('Status') }}</th></tr></thead>
             <tbody>
-              <tr v-for="a in ifrs5Assets" :key="String(a.id)">
+              <tr v-for="a in ifrs5Paged.rows" :key="String(a.id)">
                 <td>{{ a.code }}</td><td>{{ a.name }}</td><td>{{ a.classification_date }}</td><td class="num">{{ a.carrying_amount_base }}</td><td class="num">{{ a.fair_value_less_costs_to_sell_base }}</td><td>{{ a.status }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ifrs5Assets.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ifrs5Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3276,15 +3570,16 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ifrs9').page" :size="tbl('ifrs9').size" :count="ifrs9Paged.total" :query="tbl('ifrs9').query" @page="tbl('ifrs9').page=$event" @size="tbl('ifrs9').size=$event;tbl('ifrs9').page=1" @search="tbl('ifrs9').query=$event;tbl('ifrs9').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Hedge type') }}</th><th>{{ t('Hedged item') }}</th><th class="num">{{ t('Notional amount') }}</th><th>{{ t('Status') }}</th></tr></thead>
             <tbody>
-              <tr v-for="h in ifrs9Hedges" :key="String(h.id)">
+              <tr v-for="h in ifrs9Paged.rows" :key="String(h.id)">
                 <td>{{ h.code }}</td><td>{{ h.name }}</td><td>{{ h.hedge_type }}</td><td>{{ h.hedged_item_description }}</td><td class="num">{{ h.notional_amount_base }}</td><td>{{ h.status }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ifrs9Hedges.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ifrs9Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3308,15 +3603,16 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ifrs2').page" :size="tbl('ifrs2').size" :count="ifrs2Paged.total" :query="tbl('ifrs2').query" @page="tbl('ifrs2').page=$event" @size="tbl('ifrs2').size=$event;tbl('ifrs2').page=1" @search="tbl('ifrs2').query=$event;tbl('ifrs2').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Settlement type') }}</th><th>{{ t('Grant date') }}</th><th class="num">{{ t('Granted units') }}</th><th class="num">{{ t('Recognized') }}</th><th>{{ t('Status') }}</th></tr></thead>
             <tbody>
-              <tr v-for="p in ifrs2Plans" :key="String(p.id)">
+              <tr v-for="p in ifrs2Paged.rows" :key="String(p.id)">
                 <td>{{ p.code }}</td><td>{{ p.name }}</td><td>{{ p.settlement_type }}</td><td>{{ p.grant_date }}</td><td class="num">{{ p.granted_units }}</td><td class="num">{{ p.cumulative_expense_recognized_base }}</td><td>{{ p.status }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ifrs2Plans.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ifrs2Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3339,15 +3635,17 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ias33').page" :size="tbl('ias33').size" :count="ias33Paged.total" :query="tbl('ias33').query" @page="tbl('ias33').page=$event" @size="tbl('ias33').size=$event;tbl('ias33').page=1" @search="tbl('ias33').query=$event;tbl('ias33').page=1" />
+          <TableToolbar :page="tbl('ias28').page" :size="tbl('ias28').size" :count="ias28Paged.total" :query="tbl('ias28').query" @page="tbl('ias28').page=$event" @size="tbl('ias28').size=$event;tbl('ias28').page=1" @search="tbl('ias28').query=$event;tbl('ias28').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Share class') }}</th><th class="num">{{ t('Shares count') }}</th><th class="num">{{ t('Weighting factor') }}</th><th>{{ t('Effective date') }}</th></tr></thead>
             <tbody>
-              <tr v-for="c in ias33Capital" :key="String(c.id)">
+              <tr v-for="c in ias33Paged.rows" :key="String(c.id)">
                 <td>{{ c.code }}</td><td>{{ c.name }}</td><td>{{ c.share_class }}</td><td class="num">{{ c.shares_count }}</td><td class="num">{{ c.weighting_factor }}</td><td>{{ c.effective_date }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ias33Capital.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ias33Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3371,7 +3669,7 @@ import DateInput from './DateInput.vue'
         </form>
         <form v-if="permissions('post') && ias28Associates.length" class="panel record-form" @submit.prevent="receiveAssociateDividendAction">
           <h3>{{ t('Receive Associate Dividend (IAS 28)') }}</h3>
-          <div class="field-wrap"><label>{{ t('Associate') }}<select v-model="ias28ReceiptForm.associate_id" required><option v-for="a in ias28Associates" :key="String(a.id)" :value="String(a.id)">{{ a.code }} · {{ a.associate_name }}</option></select></label></div>
+          <div class="field-wrap"><label>{{ t('Associate') }}<select v-model="ias28ReceiptForm.associate_id" required><option v-for="a in ias28Paged.rows" :key="String(a.id)" :value="String(a.id)">{{ a.code }} · {{ a.associate_name }}</option></select></label></div>
           <div class="field-wrap"><label>{{ t('Received amount') }}<input v-model="ias28ReceiptForm.amount" required inputmode="decimal"></label></div>
           <DateInput :label="t('Receipt date')" v-model="ias28ReceiptForm.receipt_date" type="date" />
           <div class="field-wrap"><label>{{ t('Declaration ID (optional)') }}<input v-model="ias28ReceiptForm.declaration_id" inputmode="numeric"></label></div>
@@ -3388,7 +3686,7 @@ import DateInput from './DateInput.vue'
               </tr>
             </tbody>
           </table>
-          <p v-if="!ias28Associates.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ias28Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3409,16 +3707,17 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ifrs3').page" :size="tbl('ifrs3').size" :count="ifrs3Paged.total" :query="tbl('ifrs3').query" @page="tbl('ifrs3').page=$event" @size="tbl('ifrs3').size=$event;tbl('ifrs3').page=1" @search="tbl('ifrs3').query=$event;tbl('ifrs3').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Acquiree name') }}</th><th>{{ t('Acquisition date') }}</th><th class="num">{{ t('Consideration transferred') }}</th><th class="num">{{ t('Goodwill') }}</th><th class="num">{{ t('Bargain purchase gain') }}</th><th>{{ t('Status') }}</th><th></th></tr></thead>
             <tbody>
-              <tr v-for="b in ifrs3Combinations" :key="String(b.id)">
+              <tr v-for="b in ifrs3Paged.rows" :key="String(b.id)">
                 <td>{{ b.code }}</td><td>{{ b.acquiree_name }}</td><td>{{ b.acquisition_date }}</td><td class="num">{{ b.consideration_transferred_base }}</td><td class="num">{{ b.goodwill_base }}</td><td class="num">{{ b.bargain_purchase_gain_base }}</td><td>{{ b.status }}</td>
                 <td><button v-if="b.status !== 'posted' && permissions('post')" type="button" class="secondary" :disabled="busy" @click="postBusinessCombinationAction(b.id)">{{ t('Post acquisition') }}</button></td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ifrs3Combinations.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ifrs3Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3438,15 +3737,16 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ifrs8').page" :size="tbl('ifrs8').size" :count="ifrs8Paged.total" :query="tbl('ifrs8').query" @page="tbl('ifrs8').page=$event" @size="tbl('ifrs8').size=$event;tbl('ifrs8').page=1" @search="tbl('ifrs8').query=$event;tbl('ifrs8').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Type') }}</th><th>{{ t('Cost center prefix') }}</th><th class="num">{{ t('Allocated assets') }}</th><th class="num">{{ t('Allocated liabilities') }}</th></tr></thead>
             <tbody>
-              <tr v-for="s in ifrs8Segments" :key="String(s.id)">
+              <tr v-for="s in ifrs8Paged.rows" :key="String(s.id)">
                 <td>{{ s.code }}</td><td>{{ s.name }}</td><td>{{ s.segment_type }}</td><td>{{ s.cost_center_prefix || '—' }}</td><td class="num">{{ s.allocated_assets_base }}</td><td class="num">{{ s.allocated_liabilities_base }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ifrs8Segments.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ifrs8Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3470,15 +3770,16 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ias19').page" :size="tbl('ias19').size" :count="ias19Paged.total" :query="tbl('ias19').query" @page="tbl('ias19').page=$event" @size="tbl('ias19').size=$event;tbl('ias19').page=1" @search="tbl('ias19').query=$event;tbl('ias19').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Type') }}</th><th class="num">{{ t('Discount rate (%)') }}</th><th class="num">{{ t('Present value obligation') }}</th><th class="num">{{ t('Current service cost') }}</th></tr></thead>
             <tbody>
-              <tr v-for="p in ias19Plans" :key="String(p.id)">
+              <tr v-for="p in ias19Paged.rows" :key="String(p.id)">
                 <td>{{ p.code }}</td><td>{{ p.name }}</td><td>{{ p.plan_type }}</td><td class="num">{{ p.discount_rate_pct }}</td><td class="num">{{ p.present_value_obligation_base }}</td><td class="num">{{ p.current_service_cost_base }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ias19Plans.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ias19Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3505,15 +3806,16 @@ import DateInput from './DateInput.vue'
           <div class="actions"><button type="submit" class="primary" :disabled="busy">{{ t('Save') }}</button></div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ias24').page" :size="tbl('ias24').size" :count="ias24Paged.total" :query="tbl('ias24').query" @page="tbl('ias24').page=$event" @size="tbl('ias24').size=$event;tbl('ias24').page=1" @search="tbl('ias24').query=$event;tbl('ias24').page=1" />
           <table>
             <thead><tr><th>{{ t('Date') }}</th><th>{{ t('Related party') }}</th><th>{{ t('Nature') }}</th><th>{{ t('Description') }}</th><th class="num">{{ t('Transaction volume') }}</th><th class="num">{{ t('Outstanding balance') }}</th></tr></thead>
             <tbody>
-              <tr v-for="tx in ias24Transactions" :key="String(tx.id)">
+              <tr v-for="tx in ias24Paged.rows" :key="String(tx.id)">
                 <td>{{ tx.transaction_date }}</td><td>{{ tx.related_party_name }}</td><td>{{ tx.nature }}</td><td>{{ tx.description }}</td><td class="num">{{ tx.transaction_amount_base }}</td><td class="num">{{ tx.outstanding_balance_base }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ias24Transactions.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ias24Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3531,16 +3833,17 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ias10').page" :size="tbl('ias10').size" :count="ias10Paged.total" :query="tbl('ias10').query" @page="tbl('ias10').page=$event" @size="tbl('ias10').size=$event;tbl('ias10').page=1" @search="tbl('ias10').query=$event;tbl('ias10').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Title') }}</th><th>{{ t('Event date') }}</th><th>{{ t('Event classification') }}</th><th class="num">{{ t('Financial impact') }}</th><th>{{ t('Status') }}</th><th></th></tr></thead>
             <tbody>
-              <tr v-for="ev in ias10Events" :key="String(ev.id)">
+              <tr v-for="ev in ias10Paged.rows" :key="String(ev.id)">
                 <td>{{ ev.code }}</td><td>{{ ev.title }}</td><td>{{ ev.event_date }}</td><td>{{ ev.event_type }}</td><td class="num">{{ ev.financial_impact_base }}</td><td>{{ ev.status }}</td>
                 <td><button v-if="ev.status !== 'resolved' && permissions('post')" type="button" class="secondary" :disabled="busy" @click="resolveSubsequentEventAction(ev.id)">{{ t('Resolve event') }}</button></td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ias10Events.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ias10Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3563,15 +3866,16 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ias41').page" :size="tbl('ias41').size" :count="ias41Paged.total" :query="tbl('ias41').query" @page="tbl('ias41').page=$event" @size="tbl('ias41').size=$event;tbl('ias41').page=1" @search="tbl('ias41').query=$event;tbl('ias41').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Category') }}</th><th class="num">{{ t('Quantity') }}</th><th class="num">{{ t('Carrying amount') }}</th><th class="num">{{ t('Fair value less costs to sell') }}</th></tr></thead>
             <tbody>
-              <tr v-for="bio in ias41Assets" :key="String(bio.id)">
+              <tr v-for="bio in ias41Paged.rows" :key="String(bio.id)">
                 <td>{{ bio.code }}</td><td>{{ bio.name }}</td><td>{{ bio.category }}</td><td class="num">{{ bio.quantity }}</td><td class="num">{{ bio.carrying_amount_base }}</td><td class="num">{{ bio.fair_value_less_costs_to_sell_base }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ias41Assets.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ias41Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 
@@ -3591,15 +3895,16 @@ import DateInput from './DateInput.vue'
           </div>
         </form>
         <section class="panel table-panel">
+          <TableToolbar :page="tbl('ifrs18').page" :size="tbl('ifrs18').size" :count="ifrs18Paged.total" :query="tbl('ifrs18').query" @page="tbl('ifrs18').page=$event" @size="tbl('ifrs18').size=$event;tbl('ifrs18').page=1" @search="tbl('ifrs18').query=$event;tbl('ifrs18').page=1" />
           <table>
             <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Subtotal category') }}</th><th class="num">{{ t('MPM adjustment') }}</th><th class="num">{{ t('Tax effect') }}</th><th class="num">{{ t('NCI effect') }}</th></tr></thead>
             <tbody>
-              <tr v-for="m in ifrs18Mpms" :key="String(m.id)">
+              <tr v-for="m in ifrs18Paged.rows" :key="String(m.id)">
                 <td>{{ m.code }}</td><td>{{ m.name }}</td><td>{{ m.subtotal_category }}</td><td class="num">{{ m.adjustment_amount_base }}</td><td class="num">{{ m.tax_effect_base }}</td><td class="num">{{ m.nci_effect_base }}</td>
               </tr>
             </tbody>
           </table>
-          <p v-if="!ifrs18Mpms.length" class="empty">{{ t('No report rows.') }}</p>
+          <p v-if="!ifrs18Paged.total" class="empty">{{ t('No report rows.') }}</p>
         </section>
       </template>
 

@@ -2554,5 +2554,18 @@
   "Receipt date": "Fecha de cobro",
   "Declaration ID (optional)": "ID de declaración (opcional)",
   "Record dividend receipt": "Registrar cobro de dividendo",
-  "Cumulative dividends": "Dividendos acumulados"
+  "Cumulative dividends": "Dividendos acumulados",
+  "Fuzzy search...": "Fuzzy search...",
+  "Pagination": "Pagination",
+  "Subledger reconciliation (18)": "Subledger reconciliation (18)",
+  "IAS 34 Interim": "IAS 34 Interim",
+  "IFRS 7 Disclosures": "IFRS 7 Disclosures",
+  "IFRS 13 Fair Value": "IFRS 13 Fair Value",
+  "Domain": "Domain",
+  "Invariant": "Invariant",
+  "Subledger": "Subledger",
+  "Passed": "Passed",
+  "Seasonality note": "Seasonality note",
+  "Accounting policy changes": "Accounting policy changes",
+  "Hierarchy level": "Hierarchy level"
 }

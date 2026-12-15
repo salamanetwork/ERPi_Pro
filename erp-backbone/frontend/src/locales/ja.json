@@ -2554,5 +2554,18 @@
   "Receipt date": "受取日",
   "Declaration ID (optional)": "配当決議ID（任意）",
   "Record dividend receipt": "配当受取を記録",
-  "Cumulative dividends": "累計配当金"
+  "Cumulative dividends": "累計配当金",
+  "Fuzzy search...": "Fuzzy search...",
+  "Pagination": "Pagination",
+  "Subledger reconciliation (18)": "Subledger reconciliation (18)",
+  "IAS 34 Interim": "IAS 34 Interim",
+  "IFRS 7 Disclosures": "IFRS 7 Disclosures",
+  "IFRS 13 Fair Value": "IFRS 13 Fair Value",
+  "Domain": "Domain",
+  "Invariant": "Invariant",
+  "Subledger": "Subledger",
+  "Passed": "Passed",
+  "Seasonality note": "Seasonality note",
+  "Accounting policy changes": "Accounting policy changes",
+  "Hierarchy level": "Hierarchy level"
 }

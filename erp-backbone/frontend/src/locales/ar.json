@@ -2554,5 +2554,18 @@
   "Receipt date": "تاريخ الاستلام",
   "Declaration ID (optional)": "معرّف إعلان التوزيع (اختياري)",
   "Record dividend receipt": "تسجيل استلام التوزيعات",
-  "Cumulative dividends": "التوزيعات المتراكمة"
+  "Cumulative dividends": "التوزيعات المتراكمة",
+  "Fuzzy search...": "بحث ضبابي سريع...",
+  "Pagination": "ترقيم الصفحات",
+  "Subledger reconciliation (18)": "مطابقة القيود الفرعية (18 قيد)",
+  "IAS 34 Interim": "التقرير المرحلي IAS 34",
+  "IFRS 7 Disclosures": "إفصاحات الأدوات المالية IFRS 7",
+  "IFRS 13 Fair Value": "القيمة العادلة IFRS 13",
+  "Domain": "النطاق",
+  "Invariant": "قيد التسوية",
+  "Subledger": "الأستاذ الفرعي",
+  "Passed": "اجتاز",
+  "Seasonality note": "ملاحظة الموسمية",
+  "Accounting policy changes": "التغيرات في السياسات المحاسبية",
+  "Hierarchy level": "مستوى التسلسل الهرمي"
 }
