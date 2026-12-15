@@ -1,3 +1,15 @@
+## v2.38.0 Official Release — Verified Accounting Closure (`RL73`–`RL81`), BS `3900` Share Capital & `IAS 34` / `IFRS 7` / `IFRS 13` (2026-12-15)
+- **Branch, Tag & `.erp-release`:** `master` (`65c5ffa`) | `v2.38.0` | `.erp-release`: `2.38.0`
+- **Key Deliverables (`RL73`–`RL81`):**
+  - **Subscription Subledger Parity (`RL73`):** Merged `SubscriptionGLPosting` into subledger reconciliation invariants `#9` (`deferred_revenue`) and `#10` (`sales_vat_output`) (`modules/accounting/subledger_reconciliation.py`, `test_v2380_rl73_subscription_reconciliation.py`).
+  - **`seed_demo.py` Sales & VAT Backing:** Backed seeded revenue and output VAT entries with canonical `sales.Document` records and audited posting events, achieving `CLEAN (18/18)` subledger parity on fresh installs (`backbone/management/commands/seed_demo.py`, `test_v2380_seed_demo_sales_backing.py`, `test_v2351_prevention_guard.py`).
+  - **Balance Sheet `3900` Share Capital Disclosure (`IAS 1.79(a)`):** Added `disclosures.share_capital` linked to account `3900` in `build_comparative_balance_sheet` (`modules/accounting/comparative_statements.py`, `test_v2380_bs_share_capital.py`).
+  - **Interim Reporting, Financial Instruments & Fair Value (`IAS 34`, `IFRS 7`, `IFRS 13`):** Added `interim_reporting.py`, `financial_instruments_disclosure.py`, `fair_value.py` (`FairValueMeasurement`, migration `0054_v2380_task_c_ifrs13_fair_value`), and REST endpoints `/api/accounting/ias34-interim-report`, `/api/accounting/ifrs7-disclosures`, and `/api/accounting/ifrs13-fair-value` (`test_v2380_task_c_ias34_ifrs7_ifrs13.py`).
+- **Verification:** **249 / 249 PASS** (`modules/accounting`), `CLEAN (18/18)` (`Variance: 0.00`) on fresh `seed_demo`, and `No changes detected` on `makemigrations --check --dry-run`.
+- **Canonical Docs:** `erp-backbone/ACCEPTANCE_V2_38_0_AR.md`
+
+---
+
 ## v2.35.5 Official Release — Control-Account Guard Hardening, `AccountPurposeMapping` Auto-Promotion & Share Capital `3900` (2026-12-12)
 - **Version & `.erp-release`:** `2.35.5`
 - **Key Deliverables (`Tasks A–D`):**
