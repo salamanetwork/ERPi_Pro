@@ -240,5 +240,6 @@ class Day3RemediationAndFreshInstallTests(TestCase):
         self.assertIsNotNone(ledger)
         report = run_subledger_reconciliation(ledger)
         self.assertEqual(report["total_checks"], 18)
-        self.assertEqual(report["passed_count"], 16)
-        self.assertEqual({f["domain"] for f in report["failures"]}, {"sales_revenue", "sales_vat_output"})
+        self.assertEqual(report["passed_count"], 18)
+        self.assertEqual(report["status"], "CLEAN")
+        self.assertEqual(report["failures"], [])

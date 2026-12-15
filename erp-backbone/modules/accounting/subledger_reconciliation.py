@@ -819,11 +819,60 @@ def reconcile_sales_revenue(
             if as_of is None or ps.reversal_entry.date <= as_of:
                 pos_sub_rev -= net_rev
 
-    sub_bal = _q2(sales_sub_rev + pos_sub_rev)
+    sub_rev_base = ZERO
+    sub_rev_postings_count = 0
+    try:
+        SubscriptionGLMapping = registry.get_model("subscriptions", "SubscriptionGLMapping")
+        SubscriptionGLPosting = registry.get_model("subscriptions", "SubscriptionGLPosting")
+    except LookupError:
+        SubscriptionGLMapping = None
+        SubscriptionGLPosting = None
+
+    if SubscriptionGLMapping is not None and SubscriptionGLPosting is not None:
+        sub_map_qs = SubscriptionGLMapping.objects.filter(
+            revenue__ledger=ledger
+        ).select_related("revenue", "setup")
+        if site_id is not None:
+            sub_map_qs = sub_map_qs.filter(site_id=site_id)
+        sub_rev_account_ids: set[int] = set()
+        for sm in sub_map_qs:
+            if sm.revenue_id:
+                sub_rev_account_ids.add(sm.revenue_id)
+                extra_rev_accounts.append(sm.revenue)
+            if sm.setup_id:
+                sub_rev_account_ids.add(sm.setup_id)
+                extra_rev_accounts.append(sm.setup)
+        if sub_rev_account_ids:
+            accounts = _resolve_control_accounts(
+                ledger,
+                purpose="sales_revenue",
+                fallback_codes=("SALES-REV", "4000", "4100", "4200", "4300", "4400"),
+                kinds=("revenue", "income"),
+                extra_accounts=extra_rev_accounts,
+            )
+            sub_post_qs = SubscriptionGLPosting.objects.filter(
+                entry__ledger=ledger,
+                entry__posted_at__isnull=False,
+            ).select_related("entry", "cycle__contract")
+            if as_of is not None:
+                sub_post_qs = sub_post_qs.filter(entry__date__lte=as_of)
+            if site_id is not None:
+                sub_post_qs = sub_post_qs.filter(cycle__contract__site_id=site_id)
+            rev_lines_qs = Line.objects.filter(
+                entry_id__in=sub_post_qs.values_list("entry_id", flat=True),
+                account_id__in=sub_rev_account_ids,
+            )
+            if site_id is not None:
+                rev_lines_qs = rev_lines_qs.filter(site_id=site_id)
+            sub_rev_agg = rev_lines_qs.aggregate(total=Sum("amount"))["total"] or ZERO
+            sub_rev_base = _q2(-sub_rev_agg)
+            sub_rev_postings_count = sub_post_qs.count()
+
+    sub_bal = _q2(sales_sub_rev + pos_sub_rev + sub_rev_base)
     gl_bal = _gl_posted_balance(ledger, accounts, as_of=as_of, site_id=site_id, normal_side="credit")
     return _build_result(
         domain="sales_revenue",
-        label="Sales & POS Revenue Subledger vs Revenue GL",
+        label="Sales, POS & Subscriptions Revenue Subledger vs Revenue GL",
         accounts=accounts,
         as_of=as_of,
         site_id=site_id,
@@ -833,8 +882,10 @@ def reconcile_sales_revenue(
         details={
             "sales_subledger_revenue_base": str(_q2(sales_sub_rev)),
             "pos_subledger_revenue_base": str(_q2(pos_sub_rev)),
+            "subscriptions_subledger_revenue_base": str(_q2(sub_rev_base)),
             "sales_documents_checked": sales_docs_count,
             "pos_sales_checked": pos_sales_count,
+            "subscription_postings_checked": sub_rev_postings_count,
         },
     )
 
@@ -927,11 +978,57 @@ def reconcile_sales_vat(
                 if as_of is None or ps.reversal_entry.date <= as_of:
                     pos_sub_vat -= tax_amt
 
-    sub_bal = _q2(sales_sub_vat + pos_sub_vat)
+    sub_vat_base = ZERO
+    sub_vat_postings_count = 0
+    try:
+        SubscriptionGLMapping = registry.get_model("subscriptions", "SubscriptionGLMapping")
+        SubscriptionGLPosting = registry.get_model("subscriptions", "SubscriptionGLPosting")
+    except LookupError:
+        SubscriptionGLMapping = None
+        SubscriptionGLPosting = None
+
+    if SubscriptionGLMapping is not None and SubscriptionGLPosting is not None:
+        sub_map_qs = SubscriptionGLMapping.objects.filter(
+            vat__ledger=ledger
+        ).select_related("vat")
+        if site_id is not None:
+            sub_map_qs = sub_map_qs.filter(site_id=site_id)
+        sub_vat_account_ids: set[int] = set()
+        for sm in sub_map_qs:
+            if sm.vat_id:
+                sub_vat_account_ids.add(sm.vat_id)
+                extra_vat_accounts.append(sm.vat)
+        if sub_vat_account_ids:
+            accounts = _resolve_control_accounts(
+                ledger,
+                purpose="vat_output",
+                fallback_codes=("VAT-OUTPUT", "2300"),
+                kinds=("liability",),
+                extra_accounts=extra_vat_accounts,
+            )
+            sub_post_qs = SubscriptionGLPosting.objects.filter(
+                entry__ledger=ledger,
+                entry__posted_at__isnull=False,
+            ).select_related("entry", "cycle__contract")
+            if as_of is not None:
+                sub_post_qs = sub_post_qs.filter(entry__date__lte=as_of)
+            if site_id is not None:
+                sub_post_qs = sub_post_qs.filter(cycle__contract__site_id=site_id)
+            vat_lines_qs = Line.objects.filter(
+                entry_id__in=sub_post_qs.values_list("entry_id", flat=True),
+                account_id__in=sub_vat_account_ids,
+            )
+            if site_id is not None:
+                vat_lines_qs = vat_lines_qs.filter(site_id=site_id)
+            sub_vat_agg = vat_lines_qs.aggregate(total=Sum("amount"))["total"] or ZERO
+            sub_vat_base = _q2(-sub_vat_agg)
+            sub_vat_postings_count = sub_post_qs.count()
+
+    sub_bal = _q2(sales_sub_vat + pos_sub_vat + sub_vat_base)
     gl_bal = _gl_posted_balance(ledger, accounts, as_of=as_of, site_id=site_id, normal_side="credit")
     return _build_result(
         domain="sales_vat_output",
-        label="Sales & POS Output VAT Subledger vs VAT Output GL",
+        label="Sales, POS & Subscriptions Output VAT Subledger vs VAT Output GL",
         accounts=accounts,
         as_of=as_of,
         site_id=site_id,
@@ -941,8 +1038,10 @@ def reconcile_sales_vat(
         details={
             "sales_subledger_vat_base": str(_q2(sales_sub_vat)),
             "pos_subledger_vat_base": str(_q2(pos_sub_vat)),
+            "subscriptions_subledger_vat_base": str(_q2(sub_vat_base)),
             "taxed_sales_docs_count": taxed_docs_count,
             "taxed_pos_sales_count": pos_taxed_count,
+            "subscription_postings_checked": sub_vat_postings_count,
         },
     )
 

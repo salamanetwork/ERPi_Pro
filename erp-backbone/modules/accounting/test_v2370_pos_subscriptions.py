@@ -400,37 +400,7 @@ class PosAndSubscriptionsReconciliationTests(TestCase):
 
         audit = self._sync_subledgers()
         self.assertEqual(audit["total_checks"], 18)
-        non_sub_failures = [
-            f for f in audit["failures"] if f["domain"] not in ("sales_revenue", "sales_vat_output")
-        ]
-        self.assertEqual(non_sub_failures, [], f"Unexpected failures: {non_sub_failures}")
-
-        from accounting.models import Line as AccLine
-        from subscriptions.models import SubscriptionGLPosting
-        sub_entry_ids = SubscriptionGLPosting.objects.values_list("entry_id", flat=True)
-        sub_rev_gl = -sum(
-            AccLine.objects.filter(
-                entry_id__in=sub_entry_ids,
-                account__in=[self.rev_acc, self.setup_rev_acc],
-            ).values_list("amount", flat=True),
-            Decimal("0.00"),
-        )
-        sub_vat_gl = -sum(
-            AccLine.objects.filter(
-                entry_id__in=sub_entry_ids,
-                account=self.vat_acc,
-            ).values_list("amount", flat=True),
-            Decimal("0.00"),
-        )
-        by_domain = {f["domain"]: f for f in audit["failures"]}
-        self.assertEqual(
-            Decimal(by_domain["sales_revenue"]["gl_balance_base"]) - Decimal(by_domain["sales_revenue"]["subledger_balance_base"]),
-            sub_rev_gl,
-        )
-        self.assertEqual(
-            Decimal(by_domain["sales_vat_output"]["gl_balance_base"]) - Decimal(by_domain["sales_vat_output"]["subledger_balance_base"]),
-            sub_vat_gl,
-        )
+        self.assertEqual(audit["failures"], [], f"Expected 18/18 CLEAN after RL73 merge: {audit['failures']}")
 
     def test_04_combined_pos_and_subscriptions_zero_orphan_posted_records(self):
         self.test_01_pos_shift_sale_and_close_reconciliation()

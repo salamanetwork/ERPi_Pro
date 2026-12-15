@@ -4,7 +4,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.db.models import Q, Sum
 
 from backbone.http import Problem
-from .models import Account, BudgetMonth, Line
+from .models import Account, BudgetMonth, EquityShareCapital, Line
 
 ZERO = Decimal("0.00")
 
@@ -289,6 +289,70 @@ def build_comparative_balance_sheet(
             "variance_pct": _pct_variance(retained_curr, retained_comp),
         })
 
+    # IAS 1 para 79(a): Account 3900 Share Capital disclosure
+    acct_3900 = Account.objects.filter(ledger=ledger, code="3900").first()
+    sc_curr = ZERO
+    sc_comp = ZERO
+    if acct_3900 is not None:
+        sc_curr = (-(curr_all.get(acct_3900.pk) or ZERO)).quantize(Decimal("0.01"))
+        sc_comp = (-(comp_all.get(acct_3900.pk) or ZERO)).quantize(Decimal("0.01"))
+
+    def _share_classes_snapshot(cutoff: date) -> tuple[list[dict], Decimal]:
+        qs = EquityShareCapital.objects.filter(
+            ledger=ledger,
+            active=True,
+            effective_date__lte=cutoff,
+        ).order_by("code", "id")
+        items = []
+        total_shares = ZERO
+        for sc in qs:
+            shares = sc.shares_count.quantize(Decimal("0.01"))
+            if sc.share_class in (
+                EquityShareCapital.CLASS_ORDINARY,
+                EquityShareCapital.CLASS_PREFERENCE,
+            ):
+                total_shares = (total_shares + shares).quantize(Decimal("0.01"))
+            items.append({
+                "id": sc.pk,
+                "code": sc.code,
+                "name": sc.name,
+                "share_class": sc.share_class,
+                "shares_count": str(shares),
+                "weighting_factor": str(sc.weighting_factor),
+                "preference_dividend_base": str(sc.preference_dividend_base.quantize(Decimal("0.01"))),
+                "effective_date": sc.effective_date.isoformat(),
+            })
+        return items, total_shares
+
+    sc_classes_curr, total_shares_curr = _share_classes_snapshot(as_of)
+    sc_classes_comp, total_shares_comp = _share_classes_snapshot(compare_as_of)
+
+    share_capital_disclosure = {
+        "standard": "IAS 1.79(a)",
+        "account_code": "3900",
+        "account_id": acct_3900.pk if acct_3900 is not None else None,
+        "account_name": acct_3900.name if acct_3900 is not None else "Share Capital",
+        "carrying_amount": {
+            "current": str(sc_curr),
+            "comparative": str(sc_comp),
+            "variance": str((sc_curr - sc_comp).quantize(Decimal("0.01"))),
+            "variance_pct": _pct_variance(sc_curr, sc_comp),
+        },
+        "issued_shares": {
+            "current": str(total_shares_curr),
+            "comparative": str(total_shares_comp),
+            "variance": str((total_shares_curr - total_shares_comp).quantize(Decimal("0.01"))),
+        },
+        "classes": {
+            "current": sc_classes_curr,
+            "comparative": sc_classes_comp,
+        },
+    }
+
+    for row in equity_rows:
+        if row.get("code") == "3900":
+            row["disclosure"] = share_capital_disclosure
+
     liab_eq_curr = (liab_curr + eq_curr).quantize(Decimal("0.01"))
     liab_eq_comp = (liab_comp + eq_comp).quantize(Decimal("0.01"))
 
@@ -305,6 +369,9 @@ def build_comparative_balance_sheet(
             "assets": assets_rows,
             "liabilities": liab_rows,
             "equity": equity_rows,
+        },
+        "disclosures": {
+            "share_capital": share_capital_disclosure,
         },
         "totals": {
             "assets": {
