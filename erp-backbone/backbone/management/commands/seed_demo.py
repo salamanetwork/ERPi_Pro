@@ -227,6 +227,7 @@ class Command(BaseCommand):
             ("2400", "Deferred Subscription Revenue", "liability", acc_2000, True, False),
             ("2500", "Salaries & Wages Payable", "liability", acc_2000, True, False),
             ("3900", "Share Capital", "equity", acc_3000, True, False),
+            ("4100", "Bank Interest & Other Revenue", "revenue", acc_4000, True, False),
             ("4200", "Equipment & Solution Sales", "revenue", acc_4000, True, False),
             ("4300", "Subscription & Maintenance Revenue", "revenue", acc_4000, True, False),
             ("4400", "Field Commissioning & Engineering Services", "revenue", acc_4000, True, False),
