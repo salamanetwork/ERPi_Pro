@@ -4429,3 +4429,99 @@ def audit_subledger_reconciliation(request):
         )
     except ValueError as exc:
         raise Problem("invalid_domain", field="domain", detail=str(exc)) from None
+
+
+@endpoint("GET", module="accounting")
+def ias34_interim_report(request):
+    from accounting.interim_reporting import build_ias34_interim_report
+
+    require_finance(request.user)
+    ledger = Ledger.objects.get(pk=1)
+    allowed_sites = scopes(request.user, "accounting.view")
+    site_filter = _parse_optional_id(request.GET.get("site_id"))
+    if site_filter is not None and None not in allowed_sites and site_filter not in allowed_sites:
+        raise Problem("forbidden", 403)
+    center_filter = _parse_optional_id(request.GET.get("cost_center_id"))
+    start = day_field(request.GET, "start")
+    end = day_field(request.GET, "end")
+    if end < start:
+        raise Problem("invalid_report_range")
+    compare_start = day_field(request.GET, "compare_start") if request.GET.get("compare_start") else None
+    compare_end = day_field(request.GET, "compare_end") if request.GET.get("compare_end") else None
+    return build_ias34_interim_report(
+        ledger,
+        interim_start=start,
+        interim_end=end,
+        compare_start=compare_start,
+        compare_end=compare_end,
+        seasonality_note=(request.GET.get("seasonality_note") or "").strip(),
+        accounting_policy_changes=(request.GET.get("accounting_policy_changes") or "").strip(),
+        allowed_sites=allowed_sites,
+        site_filter=site_filter,
+        cost_center_id=center_filter,
+    )
+
+
+@endpoint("GET", module="accounting")
+def ifrs7_disclosures(request):
+    from accounting.financial_instruments_disclosure import build_ifrs7_disclosures
+
+    require_finance(request.user)
+    ledger = Ledger.objects.get(pk=1)
+    allowed_sites = scopes(request.user, "accounting.view")
+    site_filter = _parse_optional_id(request.GET.get("site_id"))
+    if site_filter is not None and None not in allowed_sites and site_filter not in allowed_sites:
+        raise Problem("forbidden", 403)
+    as_of = day_field(request.GET, "as_of") if request.GET.get("as_of") else timezone.localdate()
+    return build_ifrs7_disclosures(
+        ledger,
+        as_of=as_of,
+        allowed_sites=allowed_sites,
+        site_filter=site_filter,
+    )
+
+
+@endpoint("GET", "POST", module="accounting")
+def ifrs13_fair_value(request):
+    from accounting.fair_value import (
+        build_ifrs13_fair_value_report,
+        upsert_fair_value_measurement,
+    )
+
+    if request.method == "GET":
+        require_finance(request.user)
+        ledger = Ledger.objects.get(pk=1)
+        as_of = day_field(request.GET, "as_of") if request.GET.get("as_of") else timezone.localdate()
+        return build_ifrs13_fair_value_report(ledger, as_of=as_of)
+
+    require_finance(request.user, "setup")
+    data = body(request)
+
+    def _exec():
+        obj = upsert_fair_value_measurement(
+            ledger_id=1,
+            code=string(data, "code", 40),
+            instrument_name=string(data, "instrument_name", 160),
+            hierarchy_level=string(data, "hierarchy_level", 16),
+            measurement_date=day_field(data, "measurement_date"),
+            user=request.user,
+            account_id=_parse_optional_id(data.get("account_id")),
+            valuation_technique=str(data.get("valuation_technique", "market_approach")),
+            unobservable_inputs_note=str(data.get("unobservable_inputs_note", "")),
+            opening_fair_value_base=data.get("opening_fair_value_base", "0.00"),
+            unrealized_gain_loss_base=data.get("unrealized_gain_loss_base", "0.00"),
+            additions_base=data.get("additions_base", "0.00"),
+            disposals_base=data.get("disposals_base", "0.00"),
+            transfers_in_base=data.get("transfers_in_base", "0.00"),
+            transfers_out_base=data.get("transfers_out_base", "0.00"),
+            closing_fair_value_base=data.get("closing_fair_value_base"),
+            recurring=bool(data.get("recurring", True)),
+        )
+        return {
+            "id": obj.id,
+            "code": obj.code,
+            "hierarchy_level": obj.hierarchy_level,
+            "closing_fair_value_base": str(obj.closing_fair_value_base),
+        }
+
+    return once(request, "accounting.ifrs13.upsert", data, _exec)

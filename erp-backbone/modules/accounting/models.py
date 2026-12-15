@@ -2313,4 +2313,45 @@ class AccountPurposeMapping(models.Model):
         return f"{self.ledger_id}:{self.purpose} -> {self.account.code}"
 
 
+
+
+class FairValueMeasurement(models.Model):
+    """IFRS 13 Fair Value Hierarchy Measurement & Level 3 Reconciliation Register."""
+    LEVEL_1 = "level_1"
+    LEVEL_2 = "level_2"
+    LEVEL_3 = "level_3"
+    LEVEL_CHOICES = [
+        (LEVEL_1, "Level 1 — Quoted Prices in Active Markets"),
+        (LEVEL_2, "Level 2 — Observable Inputs"),
+        (LEVEL_3, "Level 3 — Significant Unobservable Inputs"),
+    ]
+
+    ledger = models.ForeignKey(Ledger, on_delete=models.PROTECT, related_name="fair_value_measurements")
+    account = models.ForeignKey(Account, on_delete=models.PROTECT, null=True, blank=True, related_name="fair_value_measurements")
+    code = models.CharField(max_length=40)
+    instrument_name = models.CharField(max_length=160)
+    hierarchy_level = models.CharField(max_length=16, choices=LEVEL_CHOICES, default=LEVEL_1)
+    measurement_date = models.DateField()
+    valuation_technique = models.CharField(max_length=80, default="market_approach")
+    unobservable_inputs_note = models.TextField(blank=True)
+    opening_fair_value_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    unrealized_gain_loss_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    additions_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    disposals_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    transfers_in_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    transfers_out_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    closing_fair_value_base = models.DecimalField(max_digits=18, decimal_places=2, default=Decimal("0.00"))
+    recurring = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["hierarchy_level", "code", "-measurement_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["ledger", "code", "measurement_date"],
+                name="fin_fv_meas_ledger_code_date_uniq",
+            ),
+        ]
+
+
 from . import signals as _accounting_signals  # noqa: E402,F401
