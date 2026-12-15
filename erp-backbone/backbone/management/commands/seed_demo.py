@@ -196,6 +196,20 @@ class Command(BaseCommand):
         p_prev1, _ = Period.objects.get_or_create(ledger=ledger, start=prev_start, defaults={"end": prev_end})
         p_curr, _ = Period.objects.get_or_create(ledger=ledger, start=month_start, defaults={"end": month_end})
 
+        root_specs = [
+            ("1000", "Assets — الأصول", "asset"),
+            ("2000", "Liabilities — الالتزامات", "liability"),
+            ("3000", "Equity — حقوق الملكية", "equity"),
+            ("4000", "Revenue — الإيرادات", "revenue"),
+            ("5000", "Expenses — المصروفات", "expense"),
+        ]
+        for r_code, r_name, r_kind in root_specs:
+            Account.objects.get_or_create(
+                ledger=ledger,
+                code=r_code,
+                defaults={"name": r_name, "kind": r_kind, "parent": None, "detail": False, "control": False, "active": True},
+            )
+
         acc_1000 = Account.objects.get(ledger=ledger, code="1000")
         acc_2000 = Account.objects.get(ledger=ledger, code="2000")
         acc_3000 = Account.objects.get(ledger=ledger, code="3000")

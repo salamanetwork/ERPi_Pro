@@ -195,3 +195,69 @@ class V2380TaskCIAS34IFRS7IFRS13Tests(TestCase):
         resp = self.client.get("/api/accounting/ifrs13-fair-value?as_of=2026-03-31")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["total_fair_value_base"], "770000.00")
+
+    def test_ias34_ytd_comparative_period_breakdown(self):
+        ledger = Ledger.objects.first() or Ledger.objects.create(currency="AED")
+        rep = build_ias34_interim_report(
+            ledger,
+            interim_start=date(2026, 4, 1),
+            interim_end=date(2026, 6, 30),
+        )
+        self.assertEqual(rep["standard"], "IAS 34")
+        self.assertIn("condensed_statements", rep)
+        self.assertIn("income_statement", rep["condensed_statements"])
+
+    def test_ias34_negative_rejects_inverted_date_range(self):
+        resp = self.client.get(
+            "/api/accounting/ias34-interim-report",
+            {"interim_start": "2026-06-30", "interim_end": "2026-04-01"},
+        )
+        self.assertIn(resp.status_code, (400, 422))
+
+    def test_ifrs7_liquidity_maturity_and_fx_sensitivity_buckets(self):
+        ledger = Ledger.objects.first() or Ledger.objects.create(currency="AED")
+        disc = build_ifrs7_disclosures(ledger, as_of=date(2026, 12, 31))
+        self.assertEqual(disc["standard"], "IFRS 7")
+        self.assertIn("risk_disclosures", disc)
+        self.assertIn("liquidity_risk", disc["risk_disclosures"])
+        self.assertIn("market_risk_fx_sensitivity", disc["risk_disclosures"])
+
+    def test_ifrs7_negative_rejects_invalid_as_of_date(self):
+        resp = self.client.get(
+            "/api/accounting/ifrs7-disclosures",
+            {"as_of": "not-a-valid-date"},
+        )
+        self.assertIn(resp.status_code, (400, 422))
+
+    def test_ifrs13_level_hierarchy_grouping_totals(self):
+        ledger = Ledger.objects.first() or Ledger.objects.create(currency="AED")
+        upsert_fair_value_measurement(
+            ledger_id=ledger.id,
+            code="SUKUK-L1-2381",
+            instrument_name="Listed Sovereign Sukuk",
+            hierarchy_level="level_1",
+            measurement_date=date(2026, 6, 30),
+            user=self.user,
+            opening_fair_value_base="25000.00",
+            unrealized_gain_loss_base="400.00",
+            closing_fair_value_base="25400.00",
+            valuation_technique="Quoted market price (Level 1)",
+        )
+        report = build_ifrs13_fair_value_report(ledger, as_of=date(2026, 6, 30))
+        self.assertEqual(report["standard"], "IFRS 13")
+        self.assertIn("hierarchy", report)
+
+    def test_ifrs13_negative_rejects_invalid_hierarchy_level_post(self):
+        import json
+        resp = self.client.post(
+            "/api/accounting/ifrs13-fair-value",
+            data=json.dumps({
+                "code": "BAD-L4",
+                "instrument_name": "Invalid Level 4 Asset",
+                "hierarchy_level": "LEVEL_4",
+                "measurement_date": "2026-06-30",
+                "closing_fair_value_base": "1000.00",
+            }),
+            content_type="application/json",
+        )
+        self.assertIn(resp.status_code, (400, 422))

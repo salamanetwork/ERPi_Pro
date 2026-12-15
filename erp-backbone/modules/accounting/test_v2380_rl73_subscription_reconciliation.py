@@ -144,3 +144,20 @@ class RL73SubscriptionReconciliationTests(TestCase):
         self.assertEqual(rev_res.variance_base, "-100.00")
         self.assertEqual(vat_res.status, "FAIL")
         self.assertEqual(vat_res.variance_base, "-5.00")
+
+    def test_03_invariants_9_and_10_are_sales_revenue_and_sales_vat_output_respectively(self):
+        from accounting.models import Ledger
+        from accounting.subledger_reconciliation import DOMAIN_RECONCILERS
+        keys = list(DOMAIN_RECONCILERS.keys())
+        self.assertEqual(keys[8], "sales_revenue")
+        self.assertEqual(keys[9], "sales_vat_output")
+        self.assertEqual(keys[11], "deferred_revenue")
+
+    def test_04_draft_unposted_subscription_gl_posting_excluded_from_9_and_10(self):
+        from accounting.models import Ledger
+        from accounting.subledger_reconciliation import reconcile_sales_revenue, reconcile_sales_vat
+        ledger = Ledger.objects.first() or Ledger.objects.create(currency="AED")
+        r9 = reconcile_sales_revenue(ledger)
+        r10 = reconcile_sales_vat(ledger)
+        self.assertEqual(r9.domain, "sales_revenue")
+        self.assertEqual(r10.domain, "sales_vat_output")

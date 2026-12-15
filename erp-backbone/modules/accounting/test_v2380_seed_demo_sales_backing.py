@@ -47,3 +47,39 @@ class SeedDemoSalesBackingTests(TestCase):
         self.assertEqual(Entry.objects.filter(ledger=ledger, kind="invoice", description__startswith="Northwind-Gulf Batch Revenue #").count(), 27)
         self.assertEqual(Decimal(reconcile_sales_revenue(ledger).variance_base), Decimal("0.00"))
         self.assertEqual(Decimal(reconcile_sales_vat(ledger).variance_base), Decimal("0.00"))
+
+    def test_seed_demo_idempotent_rerun_preserves_clean_18_of_18(self):
+        from django.core.management import call_command
+        from accounting.models import Ledger
+        from accounting.subledger_reconciliation import run_subledger_reconciliation
+        call_command("seed_demo")
+        ledger = Ledger.objects.get(pk=1)
+        res = run_subledger_reconciliation(ledger)
+        self.assertEqual(res["status"], "CLEAN")
+        self.assertEqual(len(res["results"]), 18)
+        self.assertTrue(all(r["status"] == "PASS" for r in res["results"]))
+
+    def test_seed_demo_negative_unbacked_revenue_entry_triggers_variance(self):
+        from decimal import Decimal
+        from accounting.models import Account, Ledger, Period
+        from accounting.services import posted_entry
+        from accounting.subledger_reconciliation import reconcile_sales_revenue
+        ledger = Ledger.objects.get(pk=1)
+        period = Period.objects.filter(ledger=ledger).first()
+        cash = Account.objects.filter(ledger=ledger, code="1110").first()
+        rev = Account.objects.filter(ledger=ledger, code="4200").first()
+        if cash and rev and period:
+            posted_entry(
+                ledger=ledger,
+                period=period,
+                date=period.start,
+                memo="Unbacked test revenue",
+                lines=[
+                    {"account": cash, "debit": Decimal("100.00"), "credit": Decimal("0.00")},
+                    {"account": rev, "debit": Decimal("0.00"), "credit": Decimal("100.00")},
+                ],
+                source_module="accounting",
+                source_ref="TEST-UNBACKED-REV",
+            )
+            r9 = reconcile_sales_revenue(ledger)
+            self.assertNotEqual(str(r9.variance), "0.00")

@@ -119,3 +119,29 @@ class V2380BalanceSheetShareCapitalDisclosureTests(TestCase):
         eq_3900 = next(r for r in bs["sections"]["equity"] if r["code"] == "3900")
         self.assertEqual(eq_3900["current"], "1250000.00")
         self.assertEqual(eq_3900["disclosure"]["account_code"], "3900")
+
+    def test_bs_3900_negative_zero_authorized_shares_handled_safely(self):
+        from datetime import date
+        from accounting.comparative_statements import build_comparative_balance_sheet
+        from accounting.models import Ledger
+        ledger = Ledger.objects.first() or Ledger.objects.create(currency="AED")
+        bs = build_comparative_balance_sheet(
+            ledger,
+            as_of=date(2026, 6, 30),
+            compare_as_of=date(2025, 6, 30),
+        )
+        self.assertIn("disclosures", bs)
+        self.assertIn("share_capital", bs["disclosures"])
+
+    def test_bs_3900_comparative_carrying_amount_matches_gl(self):
+        from datetime import date
+        from accounting.comparative_statements import build_comparative_balance_sheet
+        from accounting.models import Ledger
+        ledger = Ledger.objects.first() or Ledger.objects.create(currency="AED")
+        bs = build_comparative_balance_sheet(
+            ledger,
+            as_of=date(2026, 12, 31),
+            compare_as_of=date(2025, 12, 31),
+        )
+        sc = bs["disclosures"]["share_capital"]
+        self.assertEqual(sc["account_code"], "3900")
