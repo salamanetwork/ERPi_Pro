@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
 import {watch as watchPaging,ref as pagingRef} from 'vue'
-const pg=pagingRef(1),ps=pagingRef(25),term=pagingRef(''),total=pagingRef(0)
+const pg=pagingRef(1),ps=pagingRef(10),term=pagingRef(''),total=pagingRef(0)
 function queryPage(){return new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value}).toString()}
 
 import SavedViews from './SavedViews.vue'
@@ -421,6 +421,24 @@ function more() {
 const openingLocations = computed(() => catalog.value?.locations.filter(row =>
   catalog.value?.warehouses.some(w => w.id === row.warehouse_id && w.active && w.site_id === openingSite.value)) ?? [])
 const visibleSetup = computed(() => catalog.value?.sites.filter(row => scoped('setup', row.id)) ?? [])
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const rowsFiltered = computed(() => rows.value.filter(r => fuzzyMatches(term.value, [r.number, r.order_number, name(catalog.value?.warehouses, r.warehouse_id), r.status])))
+const balancesFiltered = computed(() => balances.value.filter(b => fuzzyMatches(term.value, [catalog.value?.sites.find(s => s.id === b.site_id)?.name, name(catalog.value?.items, b.item_id), locationName(b.location_id)])))
+const movementsFiltered = computed(() => movements.value.filter(m => fuzzyMatches(term.value, [m.id, m.kind, name(catalog.value?.items, m.item_id), locationName(m.location_id), m.business_date, m.actor])))
 const tabs = computed(() => [
   {id: 'receipts', label: t('Goods receipts')}, {id: 'items', label: t('Inventory items')}, {id: 'balances', label: t('Stock balances')}, {id: 'movements', label: t('Stock movements')},
   ...(scoped('opening') ? [{id: 'opening', label: t('Opening balance')}] : []),
@@ -514,16 +532,16 @@ async function warehouseState(id:number, active:boolean){
         @apply="archived = $event.archived === '1'" />
       <button class="secondary" :aria-pressed="archived" @click="archived = !archived">{{ t(archived ? 'Goods receipts' : 'Archived drafts') }}</button>
       <section class="panel table-panel">
-        <TableToolbar  :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="rows.length"><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Purchase order') }}</th><th>{{ t('Warehouse') }}</th><th>{{ t('Status') }}</th></tr></thead>
-          <tbody><tr v-for="row in rows" :key="row.id"><td><RouterLink :to="'/inventory/receipts/' + row.id">{{ row.number }}</RouterLink></td>
+        <TableToolbar  :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="rowsFiltered.length"><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Purchase order') }}</th><th>{{ t('Warehouse') }}</th><th>{{ t('Status') }}</th></tr></thead>
+          <tbody><tr v-for="row in rowsFiltered" :key="row.id"><td><RouterLink :to="'/inventory/receipts/' + row.id">{{ row.number }}</RouterLink></td>
             <td>{{ row.order_number }}</td><td>{{ name(catalog.warehouses, row.warehouse_id) }}</td>
             <td>{{ t(row.archived ? 'Archived' : row.status === 'confirmed' ? 'Confirmed' : 'Draft') }}</td></tr></tbody></table>
         <p v-else class="empty">{{ t('No goods receipts yet.') }}</p>
       </section>
     </template>
     <section v-else-if="tab === 'balances'" class="panel table-panel">
-      <TableToolbar  :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="balances.length"><thead><tr><th>{{ t('Site') }}</th><th>{{ t('Item') }}</th><th>{{ t('Location') }}</th><th>{{ t('On hand') }}</th><th>{{ t('Reserved') }}</th><th>{{ t('Available') }}</th><th>{{ t('Site average cost (AED)') }}</th></tr></thead>
-        <tbody><tr v-for="row in balances" :key="row.item_id + '-' + row.location_id">
+      <TableToolbar  :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="balancesFiltered.length"><thead><tr><th>{{ t('Site') }}</th><th>{{ t('Item') }}</th><th>{{ t('Location') }}</th><th>{{ t('On hand') }}</th><th>{{ t('Reserved') }}</th><th>{{ t('Available') }}</th><th>{{ t('Site average cost (AED)') }}</th></tr></thead>
+        <tbody><tr v-for="row in balancesFiltered" :key="row.item_id + '-' + row.location_id">
           <td>{{ catalog.sites.find(site => site.id === row.site_id)?.name }}</td><td>{{ name(catalog.items, row.item_id) }}</td><td>{{ locationName(row.location_id) }}</td>
           <td>{{ row.on_hand }} {{ name(catalog.units, catalog.items.find(item => item.id === row.item_id)?.base_unit_id) }}</td>
           <td><RouterLink v-if="Number(row.reserved)>0 && workspace.modules.some(module=>module.id==='supply'&&module.enabled) && allows(workspace,'supply.view',row.site_id)"
@@ -540,9 +558,9 @@ async function warehouseState(id:number, active:boolean){
         <div class="actions"><button class="primary" :disabled="busy">{{ t('Save') }}</button><button type="button" class="secondary" @click="reversal = undefined">{{ t('Cancel') }}</button></div>
       </form>
       <section class="panel table-panel">
-        <TableToolbar  :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="movements.length"><thead><tr><th>{{ t('Movement') }}</th><th>{{ t('Item') }}</th><th>{{ t('Location') }}</th><th>{{ t('Base quantity') }}</th>
+        <TableToolbar  :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="movementsFiltered.length"><thead><tr><th>{{ t('Movement') }}</th><th>{{ t('Item') }}</th><th>{{ t('Location') }}</th><th>{{ t('Base quantity') }}</th>
           <th>{{ t('Amount') }} AED</th><th>{{ t('Business date') }}</th><th>{{ t('Actor') }}</th><th>{{ t('Actions') }}</th></tr></thead>
-          <tbody><tr v-for="row in movements" :key="row.id"><td>#{{ row.id }} · {{ t(row.kind) }}
+          <tbody><tr v-for="row in movementsFiltered" :key="row.id"><td>#{{ row.id }} · {{ t(row.kind) }}
             <RouterLink v-if="row.receipt_id" :to="'/inventory/receipts/' + row.receipt_id">GRN</RouterLink><span v-if="row.original_id"> · #{{ row.original_id }}</span></td>
             <td>{{ name(catalog.items, row.item_id) }}</td><td>{{ locationName(row.location_id) }}</td><td>{{ row.quantity }}</td><td>{{ row.value }}</td>
             <td>{{ row.business_date }}<br>{{ new Date(row.occurred_at).toLocaleString() }}</td><td>{{ row.actor }}</td>
@@ -575,8 +593,11 @@ async function warehouseState(id:number, active:boolean){
     </form>
     <template v-else-if="tab === 'setup' && scoped('setup')">
       <nav class="section-tabs" style="margin-block-start: 6px;">
-        <button type="button" class="tab-link" :aria-current="setupTab === 'warehouses' ? 'page' : undefined" @click="openSetupTab('warehouses')">
-          {{ t('Warehouses') }} &amp; {{ t('Locations') }} ({{ filteredWarehouses.length }})
+        <button type="button" class="tab-link" :aria-current="setupTab === 'warehouses' && overviewSubTab === 'warehouses' ? 'page' : undefined" @click="openSetupTab('warehouses'); overviewSubTab = 'warehouses'">
+          {{ t('Warehouses') }} ({{ filteredWarehouses.length }})
+        </button>
+        <button type="button" class="tab-link" :aria-current="setupTab === 'warehouses' && overviewSubTab === 'locations' ? 'page' : undefined" @click="openSetupTab('warehouses'); overviewSubTab = 'locations'">
+          {{ t('Locations') }} ({{ filteredLocations.length }})
         </button>
         <button type="button" class="tab-link" :aria-current="setupTab === 'units' ? 'page' : undefined" @click="openSetupTab('units')">
           {{ t('Units of measure') }} ({{ filteredUnits.length }})
@@ -597,14 +618,6 @@ async function warehouseState(id:number, active:boolean){
 
       <!-- TAB 1: Warehouses & Locations Overview -->
       <template v-if="setupTab === 'warehouses'">
-        <nav class="section-tabs" style="margin-block-start: 10px; margin-block-end: 6px;">
-          <button type="button" class="tab-link" :aria-current="overviewSubTab === 'warehouses' ? 'page' : undefined" @click="overviewSubTab = 'warehouses'; setupSearch = ''; setupPage = 1">
-            {{ t('Warehouses') }} ({{ filteredWarehouses.length }})
-          </button>
-          <button type="button" class="tab-link" :aria-current="overviewSubTab === 'locations' ? 'page' : undefined" @click="overviewSubTab = 'locations'; setupSearch = ''; setupPage = 1">
-            {{ t('Locations') }} ({{ filteredLocations.length }})
-          </button>
-        </nav>
 
         <section v-if="overviewSubTab === 'warehouses'" class="panel table-panel" style="padding: 18px; display: grid; gap: 14px;">
           <div class="page-heading">

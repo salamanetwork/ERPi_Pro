@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
 import {watch as watchPage} from 'vue'
-const pg=ref(1),ps=ref(25),total=ref(0),term=ref('')
+const pg=ref(1),ps=ref(10),total=ref(0),term=ref('')
 const paging=()=>new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value})
 
 import { computed, ref, watch } from 'vue'
@@ -40,7 +40,23 @@ const review = computed(() => allows(props.workspace, 'attendance.approve') || a
 const correctionsAllowed = computed(() => record.value || allows(props.workspace, 'attendance.correct'))
 const sites = computed(() => props.workspace.sites.filter(site => site.active && allows(props.workspace, 'attendance.setup', site.id)))
 const id = computed(() => Number(route.params.id || 0))
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
 const sheets = ref<Sheet[]>([])
+const sheetsFiltered = computed(() => sheets.value.filter(s => fuzzyMatches(term.value, ['TS-' + s.id, s.employee, siteName(s.site_id), s.week_start, s.state])))
 const current = ref<Detail>()
 const requested = ref<Decisions>({})
 const approved = ref<Decisions>({})
@@ -222,7 +238,7 @@ import DateInput from './DateInput.vue'
       <table>
         <thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Employee') }}</th><th>{{ t('Site') }}</th>
           <th>{{ t('Week start') }}</th><th>{{ t('Status') }}</th></tr></thead>
-        <tbody><tr v-for="row in sheets" :key="row.id">
+        <tbody><tr v-for="row in sheetsFiltered" :key="row.id">
           <td><RouterLink :to="'/hr/attendance/' + row.id">TS-{{ row.id }}</RouterLink></td>
           <td>{{ row.employee }}</td><td>{{ siteName(row.site_id) }}</td><td>{{ row.week_start }}</td><td>{{ t(row.state) }}</td>
         </tr></tbody>

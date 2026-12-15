@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TableToolbar from './TableToolbar.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { allows, api, requestKey, type Asset, type Workspace } from './api'
@@ -29,8 +30,29 @@ const correct = ref('')
 const partRows = ref<Spare[]>([])
 const acknowledge = ref<Record<number, boolean>>({})
 const permissions = (site?: number | null) => allows(workspace, 'maintenance.plan', site)
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const assetTerm = ref(''), assetPg = ref(1), assetPs = ref(10)
+const planTerm = ref(''), planPg = ref(1), planPs = ref(10)
 const activeAssets = computed(() => assets.value.filter(row => row.site_id !== null && permissions(row.site_id)))
+const filteredAssets = computed(() => assets.value.filter(a => fuzzyMatches(assetTerm.value, [a.tag, a.name, workspace.sites.find(s => s.id === a.site_id)?.name])))
+const pagedAssets = computed(() => filteredAssets.value.slice((assetPg.value - 1) * assetPs.value, assetPg.value * assetPs.value))
 const related = computed(() => profile.value?.plans ?? plans.value)
+const filteredPlans = computed(() => related.value.filter(r => fuzzyMatches(planTerm.value, [r.title, r.asset, r.frequency, r.next_due, r.overdue ? 'overdue' : r.due ? 'due' : 'active'])))
+const pagedPlans = computed(() => filteredPlans.value.slice((planPg.value - 1) * planPs.value, planPg.value * planPs.value))
 const latest = computed(() => profile.value?.orders.map(row => row.completed_at).filter(Boolean).sort().at(-1))
 const next = computed(() => related.value.filter(row => row.active && !row.asset_retired && row.next_due)
   .map(row => row.next_due!).sort()[0])
@@ -113,11 +135,16 @@ import DateInput from './DateInput.vue'
 <template>
   <RouterLink v-if="assetId" class="back-link" to="/maintenance">{{ t('Maintenance') }}</RouterLink>
   <h1>{{ profile ? profile.tag + ' · ' + profile.name : t(route.query.tab === 'plans' ? 'Preventive maintenance' : 'Maintenance') }}</h1>
+  <nav v-if="!assetId" class="section-tabs" :aria-label="t('Maintenance')">
+    <RouterLink class="tab-link" to="/maintenance" :aria-current="route.query.tab !== 'plans' ? 'page' : undefined">{{ t('Assets') }}</RouterLink>
+    <RouterLink class="tab-link" :to="{path:'/maintenance',query:{tab:'plans'}}" :aria-current="route.query.tab === 'plans' ? 'page' : undefined">{{ t('Preventive maintenance') }}</RouterLink>
+  </nav>
   <p v-if="error" role="alert" class="alert">{{ t(error) }}</p>
   <p v-if="notice" role="status" class="success">{{ t(notice) }}</p>
   <section v-if="!assetId && route.query.tab !== 'plans'" class="panel record-form">
     <h2>{{ t('Assets') }}</h2>
-    <ul><li v-for="asset in assets" :key="asset.id"><RouterLink :to="'/maintenance/assets/' + asset.id">{{ asset.tag }} · {{ asset.name }}</RouterLink></li></ul>
+    <TableToolbar :page="assetPg" :size="assetPs" :count="filteredAssets.length" :query="assetTerm" @page="assetPg=$event" @size="assetPs=$event;assetPg=1" @search="assetTerm=$event;assetPg=1" />
+    <ul><li v-for="asset in pagedAssets" :key="asset.id"><RouterLink :to="'/maintenance/assets/' + asset.id">{{ asset.tag }} · {{ asset.name }}</RouterLink></li></ul>
   </section>
   <template v-if="profile">
     <form v-validated-form class="panel record-form" @submit.prevent="saveProfile">
@@ -178,8 +205,9 @@ import DateInput from './DateInput.vue'
         <button class="secondary" type="button" @click="form = undefined">{{ t('Cancel') }}</button>
       </div>
     </form>
+    <TableToolbar :page="planPg" :size="planPs" :count="filteredPlans.length" :query="planTerm" @page="planPg=$event" @size="planPs=$event;planPg=1" @search="planTerm=$event;planPg=1" />
     <ul>
-      <li v-for="row in related" :key="row.id">
+      <li v-for="row in pagedPlans" :key="row.id">
         <strong>{{ row.title }}</strong> · {{ row.asset }} · {{ t('Next due') }} · {{ row.next_due ?? '—' }}
         <span v-if="!row.active"> · {{ t('Paused') }}</span>
         <span v-else-if="row.due && !row.asset_retired"> · {{ t(row.overdue ? 'Overdue' : 'Due') }}</span>

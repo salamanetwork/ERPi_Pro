@@ -68,6 +68,24 @@ const currentPage = computed(() => Math.max(1, Number(route.query.page) || 1))
 const pageInfo = computed(() => section.value === 'transfers' ? transfers.value : section.value==='shipments' ? shipmentPage.value : holds.value)
 const pages = ['transfers','reservations','shipments','transit']
 const labels:Record<string,string> = {transfers:'Stock transfers', reservations:'Reservations', shipments:'Shipment tracking', transit:'In transit'}
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const transfersFiltered = computed(() => (transfers.value?.results ?? []).filter(r => fuzzyMatches(String(route.query.q || ''), [r.number, siteName(r.site_id), siteName(r.destination_id), status(r.state)])))
+const holdsFiltered = computed(() => (holds.value?.results ?? []).filter(r => fuzzyMatches(String(route.query.q || ''), [r.item, r.location, r.transfer, r.order])))
+const shipmentsFiltered = computed(() => (shipmentPage.value?.results ?? []).filter(r => fuzzyMatches(String(route.query.q || ''), [r.number, r.carrier, r.reference, status(r.state)])))
 const blank = () => ({quantity:''})
 let loadRevision = 0
 async function load() {
@@ -175,8 +193,8 @@ function page(offset:number) {
 <template>
   <section class="supply-page">
     <h1>{{ t('Supply Chain') }}</h1>
-    <nav class="actions supply-tabs" :aria-label="t('Supply Chain')">
-      <RouterLink v-for="part in pages.filter(part=>part!=='transit'||canFinance)" :key="part" :to="'/supply/'+part" :class="{active:part===section}">{{ t(labels[part]) }}</RouterLink>
+    <nav class="section-tabs" :aria-label="t('Supply Chain')">
+      <RouterLink v-for="part in pages.filter(part=>part!=='transit'||canFinance)" :key="part" :to="'/supply/'+part" class="tab-link" :aria-current="part===section ? 'page' : undefined">{{ t(labels[part]) }}</RouterLink>
     </nav>
     <p v-if="error" class="alert error" role="alert">{{ error }}</p>
     <p v-if="notice" class="alert success" role="status">{{ notice }}</p>
@@ -193,9 +211,9 @@ function page(offset:number) {
         <label class="check"><input type="checkbox" :checked="route.query.discrepancy==='pending'" @change="changeFilter('discrepancy',($event.target as HTMLInputElement).checked?'pending':'')"><span>{{ t('Pending discrepancies') }}</span></label>
       </div>
       <section v-if="!entry && transfers" class="panel table-panel">
-        <TableToolbar :page="currentPage" :query="String(route.query.q||'')" @search="changeFilter('q',$event)" :count="transfers.count" :size="Number(route.query.page_size)||25" @page="router.replace({query:{...route.query,page:String($event)}})" @size="router.replace({query:{...route.query,page_size:String($event),page:'1'}})" />
+        <TableToolbar :page="currentPage" :query="String(route.query.q||'')" @search="changeFilter('q',$event)" :count="transfers.count" :size="Number(route.query.page_size)||10" @page="router.replace({query:{...route.query,page:String($event)}})" @size="router.replace({query:{...route.query,page_size:String($event),page:'1'}})" />
         <table><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Source site') }}</th><th>{{ t('Destination site') }}</th><th>{{ t('Status') }}</th></tr></thead>
-          <tbody><tr v-for="row in transfers.results" :key="row.id"><td><RouterLink :to="'/supply/transfers/'+row.id">{{ row.number }}</RouterLink></td><td>{{ siteName(row.site_id) }}</td><td>{{ siteName(row.destination_id) }}</td><td>{{ status(row.state) }}</td></tr></tbody></table>
+          <tbody><tr v-for="row in transfersFiltered" :key="row.id"><td><RouterLink :to="'/supply/transfers/'+row.id">{{ row.number }}</RouterLink></td><td>{{ siteName(row.site_id) }}</td><td>{{ siteName(row.destination_id) }}</td><td>{{ status(row.state) }}</td></tr></tbody></table>
         <p v-if="!transfers.count" style="padding: 14px;">{{ t('No records found.') }}</p>
       </section>
       <RouterLink v-if="entry" to="/supply/transfers">{{ t('Stock transfers') }}</RouterLink>
@@ -291,7 +309,7 @@ function page(offset:number) {
       </form>
       <section v-if="holds" class="panel table-panel">
         <table><thead><tr><th>{{ t('Item') }}</th><th>{{ t('Location') }}</th><th>{{ t('Reserved') }}</th><th>{{ t('Record number') }}</th><th></th></tr></thead>
-          <tbody><tr v-for="row in holds.results" :key="row.id"><td>{{ row.item }}</td><td>{{ row.location }}</td><td>{{ row.quantity }}</td>
+          <tbody><tr v-for="row in holdsFiltered" :key="row.id"><td>{{ row.item }}</td><td>{{ row.location }}</td><td>{{ row.quantity }}</td>
             <td><RouterLink v-if="row.transfer_id" :to="'/supply/transfers/'+row.transfer_id">{{ row.transfer }}</RouterLink><RouterLink v-else-if="row.order_id" :to="'/sales/'+row.order_id">{{ row.order }}</RouterLink><span v-else>—</span></td>
             <td><button v-if="canHold" class="secondary" @click="releaseHold=row.id; amount=row.quantity">{{ t('Release reservation') }}</button></td></tr></tbody></table>
         <p v-if="!holds.count">{{ t('No records found.') }}</p>
@@ -307,7 +325,7 @@ function page(offset:number) {
       </div>
       <section v-if="shipmentPage" class="panel table-panel">
         <table><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Carrier') }}</th><th>{{ t('Tracking reference') }}</th><th>{{ t('Expected arrival date') }}</th><th>{{ t('Status') }}</th></tr></thead>
-          <tbody><tr v-for="row in shipmentPage.results" :key="row.id"><td><RouterLink :to="'/supply/transfers/'+row.transfer_id">{{ row.number }}</RouterLink></td>
+          <tbody><tr v-for="row in shipmentsFiltered" :key="row.id"><td><RouterLink :to="'/supply/transfers/'+row.transfer_id">{{ row.number }}</RouterLink></td>
             <td>{{ row.carrier || '—' }}</td><td>{{ row.reference || '—' }}</td><td>{{ row.eta || '—' }}</td><td>{{ status(row.state) }}</td></tr></tbody></table>
         <p v-if="!shipmentPage.count">{{ t('No records found.') }}</p>
       </section>
@@ -320,15 +338,12 @@ function page(offset:number) {
         <ul><li v-for="(row,index) in transit.items" :key="index"><RouterLink :to="'/supply/transfers/'+row.transfer_id">{{ row.shipment }}</RouterLink> · {{ row.item }} · {{ row.quantity }} · {{ row.value }} AED</li></ul>
       </section>
     </template>
-    <TableToolbar v-if="!entry && section!=='transit' && section!=='transfers' && pageInfo" :page="currentPage" :query="String(route.query.q||'')" @search="changeFilter('q',$event)" :count="pageInfo.count" :size="Number(route.query.page_size)||25" @page="router.replace({query:{...route.query,page:String($event)}})" @size="router.replace({query:{...route.query,page_size:String($event),page:'1'}})"/>
+    <TableToolbar v-if="!entry && section!=='transit' && section!=='transfers' && pageInfo" :page="currentPage" :query="String(route.query.q||'')" @search="changeFilter('q',$event)" :count="pageInfo.count" :size="Number(route.query.page_size)||10" @page="router.replace({query:{...route.query,page:String($event)}})" @size="router.replace({query:{...route.query,page_size:String($event),page:'1'}})"/>
   </section>
 </template>
 
 <style scoped>
 .supply-page { display:grid; gap:1rem; min-width:0 }
-.supply-tabs { border-block-end:1px solid var(--line); margin-block-end:.5rem }
-.supply-tabs a { padding:.6rem .8rem; text-decoration:none }
-.supply-tabs .active { border-block-end:2px solid currentColor; font-weight:700 }
 .supply-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:1rem; align-items:end }
 .supply-line { margin-block:.7rem }
 .panel { min-width:0 }

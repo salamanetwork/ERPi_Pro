@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
 import {watch as watchPaging,ref as pagingRef} from 'vue'
-const pg=pagingRef(1),ps=pagingRef(25),term=pagingRef(''),total=pagingRef(0)
+const pg=pagingRef(1),ps=pagingRef(10),term=pagingRef(''),total=pagingRef(0)
 function queryPage(){return new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value}).toString()}
 
 import CsvExport from './CsvExport.vue'
@@ -13,9 +13,24 @@ import { message, t } from './i18n'
 const { workspace } = defineProps<{ workspace: Workspace }>()
 const route = useRoute()
 const rows = ref<Asset[]>([])
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
 const matchingRecords = computed(() => {
   const id = Number(route.query.tag)
-  return rows.value.filter(row => !id || row.id === id)
+  return rows.value.filter(row => (!id || row.id === id) && fuzzyMatches(term.value, [row.tag, row.name, workspace.sites.find(s => s.id === row.site_id)?.name]))
 })
 const loading = ref(true)
 const editing = ref(false)

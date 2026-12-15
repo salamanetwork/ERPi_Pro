@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
-const pg=ref(1),ps=ref(25),term=ref(''),total=ref(0)
+const pg=ref(1),ps=ref(10),term=ref(''),total=ref(0)
 function pagedQuery(){return '?'+new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value})}
 
 import { computed, ref, watch } from 'vue'
@@ -43,10 +43,32 @@ const optionsUnavailable = ref(false)
 const options = ref<{automatic:boolean; references:Record<string,{id:number;code:string;name:string}[]>}>()
 const backToEmployees = computed(() => ({path:'/hr/employees',query:route.query}))
 
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const adjTerm = ref(''), adjPg = ref(1), adjPs = ref(10)
 const workers = ref<Employee[]>([])
 const leaveRows = ref<Leave[]>([])
 const runs = ref<Run[]>([])
 const slips = ref<Slip[]>([])
+const leaveRowsFiltered = computed(() => leaveRows.value.filter(r => fuzzyMatches(term.value, [r.employee, siteName(r.site_id), r.start, r.end, r.state])))
+const runsFiltered = computed(() => runs.value.filter(r => fuzzyMatches(term.value, ['PAY-' + r.id, siteName(r.site_id), r.month, r.state])))
+const slipsFiltered = computed(() => slips.value.filter(r => fuzzyMatches(term.value, [r.number, r.name, r.month, r.state])))
+const adjustmentsFiltered = computed(() => adjustments.value.filter(r => fuzzyMatches(adjTerm.value, [r.employee, r.kind, r.reference, r.reason, r.approved ? 'approved' : 'pending'])))
+const adjustmentsPaged = computed(() => adjustmentsFiltered.value.slice((adjPg.value - 1) * adjPs.value, adjPg.value * adjPs.value))
+watch(section, () => { pg.value = 1; term.value = '' })
 const run = computed(() => runs.value.find(row => row.id === selectedId.value))
 const preview = computed(() => breakdown.value?.preview ?? run.value?.preview)
 const worker = computed(() => workers.value.find(row => row.id === selectedId.value))
@@ -324,7 +346,7 @@ import DateInput from './DateInput.vue'
     <h2>{{ t('Leave requests') }}</h2>
     <div class="table-wrap" v-if="!selectedId && leaveRows.length"><TableToolbar v-if="!selectedId" :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table>
       <thead><tr><th>{{ t('Employee') }}</th><th>{{ t('Site') }}</th><th>{{ t('Date range') }}</th><th>{{ t('Status') }}</th></tr></thead>
-      <tbody><tr v-for="row in leaveRows" :key="row.id"><td><RouterLink :to="'/hr/leaves/' + row.id">{{ row.employee }}</RouterLink></td><td>{{ siteName(row.site_id) }}</td><td>{{ row.start }} – {{ row.end }}</td><td>{{ t(row.state) }}</td></tr></tbody>
+      <tbody><tr v-for="row in leaveRowsFiltered" :key="row.id"><td><RouterLink :to="'/hr/leaves/' + row.id">{{ row.employee }}</RouterLink></td><td>{{ siteName(row.site_id) }}</td><td>{{ row.start }} – {{ row.end }}</td><td>{{ t(row.state) }}</td></tr></tbody>
     </table></div>
     <section class="panel hr-card" v-if="leave">
       <h3>{{ leave.employee }}</h3>
@@ -360,7 +382,7 @@ import DateInput from './DateInput.vue'
     <p class="muted">{{ t('Parallel monthly payroll · AED') }}</p>
     <div class="table-wrap" v-if="!selectedId && runs.length"><TableToolbar v-if="!selectedId" :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table>
       <thead><tr><th>{{ t('Payroll run') }}</th><th>{{ t('Site') }}</th><th>{{ t('Month') }}</th><th>{{ t('Status') }}</th><th>{{ t('Net salary') }}</th></tr></thead>
-      <tbody><tr v-for="row in runs" :key="row.id"><td><RouterLink :to="'/payroll/runs/' + row.id">PAY-{{ row.id }}</RouterLink></td><td>{{ siteName(row.site_id) }}</td><td>{{ row.month.slice(0,7) }}</td><td>{{ t(row.state) }}</td><td>{{ row.net }} {{ row.currency || 'AED' }}</td></tr></tbody>
+      <tbody><tr v-for="row in runsFiltered" :key="row.id"><td><RouterLink :to="'/payroll/runs/' + row.id">PAY-{{ row.id }}</RouterLink></td><td>{{ siteName(row.site_id) }}</td><td>{{ row.month.slice(0,7) }}</td><td>{{ t(row.state) }}</td><td>{{ row.net }} {{ row.currency || 'AED' }}</td></tr></tbody>
     </table></div>
     <form v-validated-form v-if="!selectedId && can('payroll.prepare')" class="panel hr-card" @submit.prevent="createRun">
       <h3>{{ t('New payroll run') }}</h3>
@@ -414,9 +436,9 @@ import DateInput from './DateInput.vue'
       </section>
       <section v-if="['draft','submitted'].includes(run.state) && (run.can_read_inputs || run.can_review_inputs)" class="panel hr-card">
         <h3>{{ t('Payroll inputs') }}</h3>
-        <div class="table-wrap" v-if="adjustments.length"><table>
+        <div class="table-wrap" v-if="adjustments.length"><TableToolbar :page="adjPg" :size="adjPs" :count="adjustmentsFiltered.length" :query="adjTerm" @page="adjPg=$event" @size="adjPs=$event;adjPg=1" @search="adjTerm=$event;adjPg=1" /><table>
           <thead><tr><th>{{ t('Employee') }}</th><th>{{ t('Type') }}</th><th>{{ t('Amount') }}</th><th>{{ t('Reference') }} / {{ t('Reason') }}</th><th>{{ t('Status') }}</th><th>{{ t('Actions') }}</th></tr></thead>
-          <tbody><tr v-for="row in adjustments" :key="row.id">
+          <tbody><tr v-for="row in adjustmentsPaged" :key="row.id">
             <td>{{ row.employee }}</td><td>{{ t(row.kind) }}</td><td>{{ row.amount }}</td><td>{{ row.reference }} · {{ row.reason }}</td><td>{{ t(row.approved ? 'approved' : 'pending') }}</td>
             <td><button v-if="run.state === 'draft' && run.can_approve && !row.approved" :disabled="busy" @click="inputAction('approve',row.id)">{{ t('Approve') }}</button><button v-if="run.state === 'draft' && run.can_prepare" :disabled="busy" @click="inputAction('remove',row.id)">{{ t('Remove') }}</button></td>
           </tr></tbody>
@@ -437,7 +459,7 @@ import DateInput from './DateInput.vue'
     <h2>{{ t('Payslips') }}</h2>
     <div class="table-wrap" v-if="slips.length"><TableToolbar v-if="!selectedId" :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table>
       <thead><tr><th>{{ t('Employee') }}</th><th>{{ t('Month') }}</th><th>{{ t('Status') }}</th><th>{{ t('Net salary') }}</th><th>{{ t('Actions') }}</th></tr></thead>
-      <tbody><tr v-for="row in slips" :key="row.id"><td>{{ row.number }} · {{ row.name }}</td><td>{{ row.month.slice(0,7) }}</td><td>{{ t(row.state) }}</td><td>{{ row.net }} {{ row.base_currency || 'AED' }}</td><td><a :href="'/hr/print/payslip/' + row.id + '?language=' + locale" target="_blank" rel="noopener">{{ t('Print or save PDF') }}</a></td></tr></tbody>
+      <tbody><tr v-for="row in slipsFiltered" :key="row.id"><td>{{ row.number }} · {{ row.name }}</td><td>{{ row.month.slice(0,7) }}</td><td>{{ t(row.state) }}</td><td>{{ row.net }} {{ row.base_currency || 'AED' }}</td><td><a :href="'/hr/print/payslip/' + row.id + '?language=' + locale" target="_blank" rel="noopener">{{ t('Print or save PDF') }}</a></td></tr></tbody>
     </table></div>
     <p v-else-if="!loading">{{ t('No payslips available.') }}</p>
   </template>
