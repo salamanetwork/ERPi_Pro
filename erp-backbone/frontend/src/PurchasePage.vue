@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
 import {watch as watchPaging,ref as pagingRef} from 'vue'
-const pg=pagingRef(1),ps=pagingRef(25),term=pagingRef(''),total=pagingRef(0)
+const pg=pagingRef(1),ps=pagingRef(10),term=pagingRef(''),total=pagingRef(0)
 function queryPage(){return new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value}).toString()}
 
 import SavedViews from './SavedViews.vue'
@@ -29,6 +29,22 @@ const route = useRoute()
 const router = useRouter()
 const id = computed(() => route.params.id ? Number(route.params.id) : null)
 const rows = ref<Request[]>([])
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const rowsFiltered = computed(() => rows.value.filter(r => fuzzyMatches(term.value, [r.number, r.title, workspace.sites.find(s => s.id === r.site_id)?.name, r.status, r.currency])))
 const currencies = ref<string[]>([])
 const record = ref<Request>()
 const creating = ref(false)
@@ -94,6 +110,7 @@ async function load() {
 }
 
 watchPaging([pg,ps,term],load)
+watch(listMode, () => { pg.value = 1; term.value = '' })
 watch([id, listMode], load, { immediate: true })
 
 function start() {
@@ -182,6 +199,12 @@ const dirty = computed(() => record.value && (
       {{ t('New purchase requisition') }}
     </button>
   </div>
+  <nav v-if="!id && !creating" class="section-tabs" :aria-label="t('Purchase requisitions')">
+    <button type="button" class="tab-link" :aria-current="listMode === 'active' ? 'page' : undefined" @click="listMode = 'active'">{{ t('Purchase requisitions') }}</button>
+    <button v-if="allows(workspace, 'purchasing.approve')" type="button" class="tab-link" :aria-current="listMode === 'mine' ? 'page' : undefined" @click="listMode = 'mine'">{{ t('Needs my review') }}</button>
+    <button type="button" class="tab-link" :aria-current="listMode === 'archived' ? 'page' : undefined" @click="listMode = 'archived'">{{ t('Archived drafts') }}</button>
+    <RouterLink v-if="workspace.admin" class="tab-link" to="/purchase-templates">{{ t('Approval templates') }}</RouterLink>
+  </nav>
   <SavedViews v-if="!id && !creating" :workspace="workspace" screen="purchase-requests"
     :filters="{review: listMode === 'mine' ? 'mine' : '', archived: listMode === 'archived' ? '1' : ''}"
     @apply="listMode = $event.review === 'mine' ? 'mine' : $event.archived ? 'archived' : 'active'" />
@@ -277,10 +300,10 @@ const dirty = computed(() => record.value && (
     </div>
     <section class="panel table-panel approval-section">
 <TableToolbar  :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/>
-      <table v-if="rows.length">
+      <table v-if="rowsFiltered.length">
         <thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Title') }}</th><th>{{ t('Site') }}</th>
           <th>{{ t('Estimated total') }}</th><th>{{ t('Status') }}</th></tr></thead>
-        <tbody><tr v-for="item in rows" :key="item.id">
+        <tbody><tr v-for="item in rowsFiltered" :key="item.id">
           <td><RouterLink :to="'/purchase-requests/' + item.id">{{ item.number }}</RouterLink></td>
           <td>{{ item.title }}</td><td>{{ workspace.sites.find(site => site.id === item.site_id)?.name }}</td>
           <td><bdi>{{ item.total }} {{ item.currency }}</bdi></td><td>{{ t(item.archived ? 'Archived' : statuses[item.status]) }}</td>

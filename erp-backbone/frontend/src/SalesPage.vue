@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
 import {watch as watchPaging,ref as pagingRef} from 'vue'
-const pg=pagingRef(1),ps=pagingRef(25),term=pagingRef(''),total=pagingRef(0)
+const pg=pagingRef(1),ps=pagingRef(10),term=pagingRef(''),total=pagingRef(0)
 function queryPage(){return new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value}).toString()}
 
 import CsvExport from './CsvExport.vue'
@@ -37,10 +37,26 @@ function localToday() {
   const now = new Date()
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(value => String(value).padStart(2, '0')).join('-')
 }
-const tabs = ['Sales documents', 'Customers', 'AR aging']
-const tab = computed(() => route.params.section === 'aging' ? 'AR aging' : 'Sales documents')
+const tabs = ['Sales documents', 'Quotations', 'Customers', 'AR aging']
+const tab = computed(() => route.params.section === 'aging' ? 'AR aging' : route.params.section === 'quotations' ? 'Quotations' : 'Sales documents')
 const filter = ref('')
 const rows = ref<Doc[]>([])
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const rowsFiltered = computed(() => rows.value.filter(r => fuzzyMatches(term.value, [r.number, label(r.kind), r.customer, siteName(r.site_id), r.status, r.bucket, r.currency])))
 const current = ref<Doc>()
 const next = ref<number | null>(null)
 const customerRows = ref<Customer[]>([])
@@ -103,7 +119,8 @@ watch([id, () => route.params.section, () => route.query.kind], () => {
   void load().catch(failure => { error.value = message(failure) })
 }, {immediate: true})
 function go(page: string) {
-  void router.push(page === 'Customers' ? '/sales/customers' : page === 'AR aging' ? '/sales/aging' : '/sales')
+  pg.value = 1; term.value = ''
+  void router.push(page === 'Customers' ? '/sales/customers' : page === 'AR aging' ? '/sales/aging' : page === 'Quotations' ? '/sales/quotations' : '/sales')
 }
 function changeFilter() {
   if (filter.value === 'quote') void router.push('/sales/quotations')
@@ -182,7 +199,7 @@ import DateInput from './DateInput.vue'
   </nav>
   <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
   <p v-if="notice" class="success" role="status">{{ t(notice) }}</p>
-    <template v-if="tab === 'Sales documents'">
+    <template v-if="tab === 'Sales documents' || tab === 'Quotations'">
       <SavedViews v-if="!id && !draft" :workspace="workspace" screen="sales-documents" :filters="{kind: filter}"
         :skip-default="Boolean(route.params.section || route.query.kind)" @apply="filter = $event.kind ?? ''; changeFilter()" />
       <div v-if="!id && !draft" class="actions">
@@ -292,15 +309,15 @@ import DateInput from './DateInput.vue'
     </template>
     <p v-if="tab === 'AR aging'">{{ t('As of') }} · {{ asOf }}<template v-if="agingTotalBase"> · {{ t('Base amount (AED)') }} · <strong>{{ agingTotalBase }} AED</strong></template> · <span v-for="(val, cur) in agingCurrencyTotals" :key="cur">[{{ cur }}: {{ val }}] </span></p>
     <section v-if="!id" class="panel table-panel approval-section">
-      <TableToolbar  :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="rows.length"><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Customer') }}</th><th>{{ t('Site') }}</th>
+      <TableToolbar  :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="rowsFiltered.length"><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Customer') }}</th><th>{{ t('Site') }}</th>
         <template v-if="tab === 'AR aging'"><th>{{ t('Due date') }}</th><th>{{ t('Aging bucket') }}</th><th>{{ t('Currency') }}</th><th>{{ t('Foreign balance') }}</th><th>{{ t('Base amount (AED)') }}</th></template>
         <template v-else><th>{{ t('Status') }}</th><th>{{ t('Currency') }}</th><th>{{ t('Amount') }}</th></template></tr></thead>
-        <tbody><tr v-for="row in rows" :key="row.id"><td><RouterLink :to="'/sales/' + row.id">{{ row.number }} · {{ label(row.kind) }}</RouterLink></td>
+        <tbody><tr v-for="row in rowsFiltered" :key="row.id"><td><RouterLink :to="'/sales/' + row.id">{{ row.number }} · {{ label(row.kind) }}</RouterLink></td>
           <td>{{ row.customer }}</td><td>{{ siteName(row.site_id) }}</td>
           <template v-if="tab === 'AR aging'"><td>{{ row.due }}</td><td>{{ t(row.bucket ?? '') }}</td><td>{{ row.currency || 'AED' }}</td><td>{{ row.outstanding }}</td><td>{{ row.base_outstanding ?? row.outstanding }}</td></template>
           <template v-else><td>{{ t(row.status) }}</td><td>{{ row.currency || 'AED' }}</td><td>{{ row.amount }}</td></template></tr></tbody></table>
       <p v-else class="empty">{{ t('No sales records in this view.') }}</p>
     </section>
-    <button v-if="!id && tab === 'Sales documents' && next" class="secondary" :disabled="busy" @click="run(() => loadDocs(next!))">{{ t('Load more') }}</button>
+    <button v-if="!id && (tab === 'Sales documents' || tab === 'Quotations') && next" class="secondary" :disabled="busy" @click="run(() => loadDocs(next!))">{{ t('Load more') }}</button>
 
 </template>

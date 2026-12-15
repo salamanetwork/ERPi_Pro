@@ -135,11 +135,12 @@ import DateInput from './DateInput.vue'
     <span v-if="record" class="badge" :class="{ on: record.status === 'issued' }">
       {{ t(record.archived ? 'Archived' : statuses[record.status]) }}
     </span>
-    <RouterLink v-if="!id && readyOnly" class="button secondary" to="/purchase-orders">{{ t('Show all purchase orders') }}</RouterLink>
-    <button v-if="!id && !readyOnly" class="secondary" type="button" :aria-pressed="archived" @click="change('archived',archived ? '' : '1')">
-      {{ t(archived ? 'Show all purchase orders' : 'Archived drafts') }}
-    </button>
   </div>
+  <nav v-if="!id" class="section-tabs" :aria-label="t('Purchase orders')">
+    <RouterLink class="tab-link" to="/purchase-orders" :aria-current="!readyOnly && !archived ? 'page' : undefined">{{ t('Purchase orders') }}</RouterLink>
+    <RouterLink class="tab-link" :to="{path:'/purchase-orders',query:{ready:'1'}}" :aria-current="readyOnly ? 'page' : undefined">{{ t('Purchase orders ready to issue') }}</RouterLink>
+    <button type="button" class="tab-link" :aria-current="archived ? 'page' : undefined" @click="change('archived', archived ? '' : '1')">{{ t('Archived drafts') }}</button>
+  </nav>
   <SavedViews v-if="!id && !readyOnly" :workspace="workspace" screen="purchase-orders" :filters="filters"
     :skip-default="Object.keys(filters).length > 0" @apply="router.replace({query:$event})" />
   <div v-if="!id" class="directory-filters">

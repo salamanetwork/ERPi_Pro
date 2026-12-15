@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
 import {watch as watchPaging,ref as pagingRef} from 'vue'
-const pg=pagingRef(1),ps=pagingRef(25),term=pagingRef(''),total=pagingRef(0)
+const pg=pagingRef(1),ps=pagingRef(10),term=pagingRef(''),total=pagingRef(0)
 function queryPage(){return new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value}).toString()}
 
 import WorkOrderMaintenance from './WorkOrderMaintenance.vue'
@@ -17,6 +17,22 @@ const router = useRouter()
 const route = useRoute()
 const id = computed(() => route.params.id ? Number(route.params.id) : null)
 const rows = ref<WorkOrder[]>([])
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const rowsFiltered = computed(() => rows.value.filter(o => fuzzyMatches(term.value, ['WO-' + o.id, o.title, workspace.sites.find(s => s.id === o.site_id)?.name, o.status, o.maintenance_stage])))
 const assets = ref<Asset[]>([])
 const record = ref<WorkOrder>()
 const loading = ref(true)
@@ -96,6 +112,7 @@ async function load() {
   }
 }
 watchPaging([pg,ps,term],load)
+watch(myReview, () => { pg.value = 1; term.value = '' })
 watch([id, myReview], load, { immediate: true })
 
 async function refreshOrder() {
@@ -199,6 +216,11 @@ async function review(action: 'approve' | 'return') {
     </RouterLink>
     <span v-if="record" class="badge" :class="{ on: ['submitted', 'approved'].includes(record.status) }">{{ statusText(record.status, record.maintenance_stage) }}</span>
   </div>
+  <nav v-if="!id && !creating" class="section-tabs" :aria-label="t('Work orders')">
+    <button type="button" class="tab-link" :aria-current="!myReview ? 'page' : undefined" @click="myReview = false">{{ t('Work orders') }}</button>
+    <button v-if="allows(workspace, 'workorders.approve')" type="button" class="tab-link" :aria-current="myReview ? 'page' : undefined" @click="myReview = true">{{ t('Needs my review') }}</button>
+    <RouterLink v-if="workspace.admin" class="tab-link" to="/approval-templates">{{ t('Approval templates') }}</RouterLink>
+  </nav>
   <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
   <p v-if="notice" class="success" role="status">{{ t(notice) }}</p>
   <div v-if="conflict" class="actions">
@@ -279,8 +301,8 @@ async function review(action: 'approve' | 'return') {
   </div>
 <TableToolbar v-if="!id && !creating" :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/>
   <section v-if="!id && !loading" class="panel table-panel">
-    <table v-if="rows.length"><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Title') }}</th><th>{{ t('Site') }}</th><th>{{ t('Status') }}</th></tr></thead>
-      <tbody><tr v-for="order in rows" :key="order.id">
+    <table v-if="rowsFiltered.length"><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Title') }}</th><th>{{ t('Site') }}</th><th>{{ t('Status') }}</th></tr></thead>
+      <tbody><tr v-for="order in rowsFiltered" :key="order.id">
         <td><RouterLink :to="'/work-orders/' + order.id">WO-{{ order.id }}</RouterLink></td><td>{{ order.title }}</td>
         <td>{{ workspace.sites.find(item => item.id === order.site_id)?.name ?? '—' }}</td>
         <td><span class="badge" :class="{ on: ['submitted', 'approved'].includes(order.status) }">{{ statusText(order.status, order.maintenance_stage) }}</span></td>
