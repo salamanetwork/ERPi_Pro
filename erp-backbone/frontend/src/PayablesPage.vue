@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
-const pg=ref(1),ps=ref(25),term=ref(''),total=ref(0)
+const pg=ref(1),ps=ref(10),term=ref(''),total=ref(0)
 function pagedQuery(){return '?'+new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value})}
 
 import { computed, ref, watch } from 'vue'
@@ -29,7 +29,11 @@ const {workspace} = defineProps<{workspace: Workspace}>()
 const route = useRoute()
 const router = useRouter()
 const invoiceId = computed(() => Number(route.params.id) || 0)
-const section = computed(() => route.params.section === 'aging' ? 'aging' : route.params.section === 'prepayments' ? 'prepayments' : 'invoices')
+const section = computed(() => {
+  const s = String(route.params.section || 'invoices')
+  if (s === 'aging' || s === 'prepayments' || s === 'record-prepayment') return s
+  return 'invoices'
+})
 const permits = (action: string, site?: number) => allows(workspace, 'ap.' + action, site)
 const orders = ref<Order[]>([])
 const rows = ref<Invoice[]>([])
@@ -52,7 +56,7 @@ const result = ref<Aging>()
 const prepayments = ref<SupplierPrepayment[]>([])
 const prepayTotal = ref(0)
 const prepayPage = ref(1)
-const prepayPageSize = ref(25)
+const prepayPageSize = ref(10)
 const prepayQuery = ref('')
 const prepayStatusFilter = ref<'all' | 'open' | 'applied' | 'reversed'>('all')
 const editingPrepayId = ref<number | null>(null)
@@ -69,6 +73,33 @@ const applyAllocations = ref<Record<number, string>>({})
 const asOf = ref(today())
 const agingSite = ref('')
 const agingSupplier = ref('')
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const agingPg = ref(1), agingPs = ref(10), agingTerm = ref('')
+const agingFiltered = computed(() => {
+  const items = result.value?.items ?? []
+  return items.filter(r => fuzzyMatches(agingTerm.value, [r.number, r.supplier_number, r.supplier, siteName(r.site_id), r.due_date, r.currency, r.bucket]))
+})
+const agingPaged = computed(() => {
+  const start = (agingPg.value - 1) * agingPs.value
+  return agingFiltered.value.slice(start, start + agingPs.value)
+})
+const rowsFiltered = computed(() => rows.value.filter(r => fuzzyMatches(term.value, [r.number, r.supplier_number, r.supplier, r.order, r.status, r.declared_total])))
+const prepaymentsFiltered = computed(() => prepayments.value.filter(p => fuzzyMatches(prepayQuery.value, [p.number, p.purchase_order_number, p.reference, p.supplier, siteName(p.site_id), p.status, p.currency])))
+
 const settlement = ref<'payment' | 'credit' | 'reverse'>()
 const reference = ref('')
 const reason = ref('')
@@ -453,29 +484,23 @@ import DateInput from './DateInput.vue'
 
 <template>
   <RouterLink v-if="invoiceId" class="back-link" to="/payables/invoices">‹ {{ t('Supplier invoices') }}</RouterLink>
-  <h1>{{ current?.number ?? t(section === 'aging' ? 'AP aging' : section === 'prepayments' ? 'Supplier prepayments' : 'Supplier invoices') }}</h1>
+  <h1>{{ current?.number ?? t(section === 'aging' ? 'AP aging' : section === 'prepayments' ? 'Supplier prepayments' : section === 'record-prepayment' ? 'Record prepayment' : 'Supplier invoices') }}</h1>
   <nav v-if="!invoiceId" class="section-tabs">
     <RouterLink class="tab-link" to="/payables/invoices" :aria-current="section === 'invoices' ? 'page' : undefined">{{ t('Supplier invoices') }}</RouterLink>
-    <RouterLink class="tab-link" to="/payables/prepayments" :aria-current="section === 'prepayments' ? 'page' : undefined" @click="run(loadPrepayments)">{{ t('Supplier prepayments') }}</RouterLink>
+    <RouterLink class="tab-link" to="/payables/prepayments" :aria-current="section === 'prepayments' ? 'page' : undefined" @click="prepayView = 'list'; run(loadPrepayments)">{{ t('Supplier prepayments') }}</RouterLink>
+    <RouterLink v-if="permits('pay')" class="tab-link" to="/payables/record-prepayment" :aria-current="section === 'record-prepayment' ? 'page' : undefined" @click="openNewPrepayment">{{ t('Record prepayment') }}</RouterLink>
     <RouterLink class="tab-link" to="/payables/aging" :aria-current="section === 'aging' ? 'page' : undefined">{{ t('AP aging') }}</RouterLink>
   </nav>
   <div v-if="!invoiceId" class="actions"><button v-if="section === 'invoices' && permits('create') && !createMode" class="primary" @click="start">{{ t('New supplier invoice') }}</button></div>
   <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
   <p v-if="status" class="success" role="status">{{ t(status) }}</p>
   <p v-if="loading">{{ t('Loading') }}…</p>
-  <template v-else-if="section === 'prepayments'">
-    <div class="prepay-subnav">
-      <div class="prepay-subtabs" role="tablist">
-        <button type="button" :class="{active: prepayView === 'list'}" @click="prepayView = 'list'">{{ t('Prepayments list') }} ({{ prepayTotal }})</button>
-        <button v-if="permits('pay')" type="button" :class="{active: prepayView === 'record'}" @click="openNewPrepayment">{{ t('Record prepayment') }}</button>
-        <button v-if="prepayView === 'edit' && editingPrepayId" type="button" class="active">{{ t('Edit prepayment') }}</button>
-        <button v-if="prepayView === 'apply' && applyTarget" type="button" class="active">{{ t('Apply prepayment') }} · {{ applyTarget.number }}</button>
-        <button v-if="prepayView === 'refund' && refundTarget" type="button" class="active">{{ t('Refund prepayment') }} · {{ refundTarget.number }}</button>
-      </div>
-      <button v-if="prepayView !== 'list'" type="button" class="secondary" @click="resetPrepayForm(true); applyTarget = null; refundTarget = null">‹ {{ t('Back to list') }}</button>
+  <template v-else-if="section === 'prepayments' || section === 'record-prepayment'">
+    <div v-if="section === 'prepayments' && prepayView !== 'list'" class="actions">
+      <button type="button" class="secondary" @click="resetPrepayForm(true); applyTarget = null; refundTarget = null">‹ {{ t('Back to list') }}</button>
     </div>
 
-    <form v-if="(prepayView === 'record' || prepayView === 'edit') && permits('pay')" v-validated-form class="panel record-form" @submit.prevent="createPrepayment">
+    <form v-if="(section === 'record-prepayment' || prepayView === 'record' || prepayView === 'edit') && permits('pay')" v-validated-form class="panel record-form" @submit.prevent="createPrepayment">
       <h2>{{ prepayView === 'edit' ? t('Edit prepayment') : t('Record supplier prepayment') }}</h2>
       <EntityAutocomplete
         data-field="purchase_order_id"
@@ -526,9 +551,9 @@ import DateInput from './DateInput.vue'
           </select>
         </label>
       </TableToolbar>
-      <table v-if="prepayments.length" class="prepay-compact-table">
+      <table v-if="prepaymentsFiltered.length" class="prepay-compact-table">
         <thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Purchase order') }}</th><th>{{ t('Reference') }}</th><th>{{ t('Supplier') }}</th><th>{{ t('Site') }}</th><th>{{ t('Status') }}</th><th>{{ t('Currency') }}</th><th>{{ t('Amount') }}</th><th>{{ t('Remaining') }}</th><th>{{ t('Base amount') }} ({{ baseCurrency }})</th><th>{{ t('Actions') }}</th></tr></thead>
-        <tbody><tr v-for="item in prepayments" :key="item.id">
+        <tbody><tr v-for="item in prepaymentsFiltered" :key="item.id">
           <td>{{ item.number }}</td><td>{{ item.purchase_order_number || '—' }}</td><td>{{ item.reference }}</td><td>{{ item.supplier }}</td><td>{{ siteName(item.site_id) }}</td>
           <td><span class="badge">{{ t(item.status) }}</span></td>
           <td>{{ item.currency }}</td><td>{{ item.transaction_amount }}</td><td><div>{{ item.remaining_transaction_amount }}</div><small v-if="Number(item.reserved_transaction_amount || 0) > 0" class="muted">{{ t('Reserved') }}: {{ item.reserved_transaction_amount }} · {{ t('Available to refund') }}: {{ item.available_transaction_amount ?? '0.00' }}</small></td><td>{{ item.remaining_amount }} {{ baseCurrency }}</td>
@@ -614,9 +639,10 @@ import DateInput from './DateInput.vue'
     <section v-if="result" class="panel table-panel">
       <p>{{ t('As of date') }} · {{ result.as_of }} · {{ t('Base amount (AED)') }} · <strong>{{ result.total }} AED</strong><template v-if="result.currency_totals"> · <span v-for="(val, cur) in result.currency_totals" :key="cur">[{{ cur }}: {{ val }}] </span></template></p>
       <p v-for="(value, key) in result.buckets" :key="key">{{ t(key === 'current' ? 'Not overdue' : key === 'credit' ? 'Supplier credits' : key) }} · {{ value }}</p>
+      <TableToolbar :page="agingPg" :size="agingPs" :count="agingFiltered.length" :query="agingTerm" @page="agingPg=$event" @size="agingPs=$event;agingPg=1" @search="agingTerm=$event;agingPg=1" />
       <table><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Supplier') }}</th><th>{{ t('Site') }}</th><th>{{ t('Due date') }}</th><th>{{ t('Currency') }}</th>
         <th>{{ t('Total') }}</th><th>{{ t('Paid') }}</th><th>{{ t('Credited') }}</th><th>{{ t('Foreign balance') }}</th><th>{{ t('Base amount (AED)') }}</th><th>{{ t('Aging bucket') }}</th></tr></thead>
-        <tbody><tr v-for="row in result.items" :key="row.id">
+        <tbody><tr v-for="row in agingPaged" :key="row.id">
           <td><RouterLink :to="'/payables/invoices/' + row.id">{{ row.number }}</RouterLink> · <bdi>{{ row.supplier_number }}</bdi></td>
           <td>{{ row.supplier }}</td><td>{{ siteName(row.site_id) }}</td><td>{{ row.due_date }}</td><td>{{ row.currency || 'AED' }}</td><td>{{ row.total }}</td><td>{{ row.paid }}</td>
           <td>{{ row.credited }}</td><td><bdi>{{ row.tx_balance ?? row.balance }} {{ row.currency || 'AED' }}</bdi></td><td>{{ row.balance }}</td><td>{{ t(row.bucket === 'current' ? 'Not overdue' : row.bucket === 'credit' ? 'Supplier credits' : row.bucket) }}</td>
@@ -624,9 +650,9 @@ import DateInput from './DateInput.vue'
     </section>
   </template>
   <section v-else-if="!invoiceId && !createMode" class="panel table-panel">
-    <TableToolbar v-if="!invoiceId" :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="rows.length"><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Supplier invoice number') }}</th><th>{{ t('Supplier') }}</th>
+    <TableToolbar v-if="!invoiceId" :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="rowsFiltered.length"><thead><tr><th>{{ t('Record number') }}</th><th>{{ t('Supplier invoice number') }}</th><th>{{ t('Supplier') }}</th>
       <th>{{ t('Purchase order') }}</th><th>{{ t('Status') }}</th><th>{{ t('Total') }}</th></tr></thead>
-      <tbody><tr v-for="row in rows" :key="row.id"><td><RouterLink :to="'/payables/invoices/' + row.id">{{ row.number }}</RouterLink></td>
+      <tbody><tr v-for="row in rowsFiltered" :key="row.id"><td><RouterLink :to="'/payables/invoices/' + row.id">{{ row.number }}</RouterLink></td>
         <td>{{ row.supplier_number }}</td><td>{{ row.supplier }}</td><td>{{ row.order }}</td><td>{{ t(row.status === 'draft' ? 'Draft' : row.status === 'reversed' ? 'Reversed' : 'Posted') }}</td>
         <td><bdi>{{ row.declared_total }} {{ row.currency || 'AED' }}</bdi></td></tr></tbody></table>
     <p v-else class="empty muted">{{ t('No supplier invoices.') }}</p>

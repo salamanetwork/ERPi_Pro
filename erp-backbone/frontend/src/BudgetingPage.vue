@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
-const pg=ref(1),ps=ref(25),term=ref(''),total=ref(0)
+const pg=ref(1),ps=ref(10),term=ref(''),total=ref(0)
 const paging=()=>new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value})
 
 import { computed, ref, watch } from 'vue'
@@ -23,6 +23,26 @@ type Filters = Record<string,string>
 const {workspace} = defineProps<{workspace:Workspace}>()
 const route=useRoute(), router=useRouter()
 const page = computed(() => String(route.params.section ?? 'report'))
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const centersFiltered = computed(() => centers.value.filter(r => fuzzyMatches(term.value, [r.code, r.name, siteName(r.site_id)])))
+const budgetsFiltered = computed(() => budgets.value.filter(r => fuzzyMatches(term.value, [siteName(r.site_id), centerName(r.center_id), accountName(r.account_id), r.year, r.state])))
+const reportFiltered = computed(() => (report.value?.items ?? []).filter(r => fuzzyMatches(term.value, [r.month, r.site, r.center, r.account, r.status])))
+const detailFiltered = computed(() => (detail.value?.items ?? []).filter(r => fuzzyMatches(term.value, [r.date, r.number, r.description])))
+
 const centers = ref<Center[]>([])
 const accounts = ref<Account[]>([])
 const budgets = ref<Budget[]>([])
@@ -93,6 +113,7 @@ async function load() {
   } catch(failure) {if (sequence===token) error.value=message(failure)}
 }
 watch([pg,ps,term],load)
+watch(()=>route.params.section,()=>{pg.value=1;term.value=''})
 watch(()=>route.fullPath,()=>{void load()},{immediate:true})
 function apply(query:Filters){
   void router.push({path:'/budgeting/report',query:Object.fromEntries(Object.entries(query).filter(([,v])=>v))}).then(failure=>{
@@ -163,7 +184,7 @@ import DateInput from './DateInput.vue'
       <div class="actions"><button class="primary" :disabled="busy">{{ t('Save') }}</button><button class="secondary" type="button" @click="centerEdit=undefined">{{ t('Cancel') }}</button></div>
     </form>
     <div class="table-panel"><TableToolbar :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table><thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Site') }}</th><th>{{ t('Status') }}</th><th>{{ t('Action') }}</th></tr></thead>
-      <tbody><tr v-for="row in centers" :key="row.id"><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ siteName(row.site_id) }}</td>
+      <tbody><tr v-for="row in centersFiltered" :key="row.id"><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ siteName(row.site_id) }}</td>
         <td>{{ t(row.active===null?'Historical center':row.active?'Active':'Inactive') }}</td>
         <td><button v-if="permits('centers',row.site_id)" class="secondary" @click="centerEdit={...row,active:row.active??true}">{{ t('Edit') }}</button></td></tr></tbody></table></div>
   </template>
@@ -205,7 +226,7 @@ import DateInput from './DateInput.vue'
       </div>
     </section>
     <div class="table-panel"><TableToolbar :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table><thead><tr><th>{{ t('Site') }}</th><th>{{ t('Cost center') }}</th><th>{{ t('Account') }}</th><th>{{ t('Financial year') }}</th><th>{{ t('Version') }}</th><th>{{ t('Status') }}</th></tr></thead>
-      <tbody><tr v-for="row in budgets" :key="row.id"><td>{{siteName(row.site_id)}}</td><td>{{centerName(row.center_id)}}</td><td>{{accountName(row.account_id)}}</td><td>{{row.year}}</td>
+      <tbody><tr v-for="row in budgetsFiltered" :key="row.id"><td>{{siteName(row.site_id)}}</td><td>{{centerName(row.center_id)}}</td><td>{{accountName(row.account_id)}}</td><td>{{row.year}}</td>
         <td><RouterLink :to="{path:'/budgeting/budgets',query:{budget:row.id}}">{{row.version}}</RouterLink></td>
         <td>{{ t(stateText[row.state] ?? row.state) }} <span v-if="row.current">· {{ t('Current') }}</span></td></tr></tbody></table></div>
   </template>
@@ -217,7 +238,7 @@ import DateInput from './DateInput.vue'
       <p>{{ t('Site') }} · {{ siteName(Number(route.query.site)) }} · {{ t('Cost center') }} · {{ route.query.center==='unassigned'?t('Unassigned'):centerName(Number(route.query.center)) }} · {{ accountName(Number(route.query.account)) }} · {{route.query.as_of}}</p>
       <ul><li v-for="row in detail.budgets" :key="row.id"><RouterLink :to="{path:'/budgeting/budgets',query:{budget:row.id}}">{{ t('Version') }} {{ row.version }}</RouterLink> · {{ row.amount }} AED · {{ row.reason }}</li></ul>
       <div class="table-panel"><TableToolbar :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table><thead><tr><th>{{t('Date')}}</th><th>{{t('Journal entry')}}</th><th>{{t('Description')}}</th><th>{{t('Debit')}}</th><th>{{t('Credit')}}</th></tr></thead>
-        <tbody><tr v-for="(row,index) in detail.items" :key="index"><td>{{row.date}}</td><td>
+        <tbody><tr v-for="(row,index) in detailFiltered" :key="index"><td>{{row.date}}</td><td>
           <RouterLink v-if="allows(workspace,'accounting.view',null)" :to="{path:'/accounting/journals',query:{entry:row.entry_id}}">{{row.number}}</RouterLink>
           <span v-else>{{row.number}}</span></td><td>{{row.description}}</td><td>{{row.debit}}</td><td>{{row.credit}}</td></tr></tbody></table></div>
       
@@ -239,7 +260,7 @@ import DateInput from './DateInput.vue'
       <CsvExport :workspace="workspace" screen="budget-vs-actual" :filters="report.filters" />
       <p>{{ t('As of date') }} · {{ report.filters.as_of }} · {{ t('Year to date') }} · {{ t('Budget') }} {{ report.ytd.budget }} AED · {{ t('Actual expense') }} {{ report.ytd.actual }} AED · {{t('Remaining')}} {{report.ytd.remaining}} AED</p>
       <div class="table-panel"><TableToolbar :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table><thead><tr><th v-for="title in ['Month','Site','Cost center','Account','Budget','Debit','Credit','Actual expense','Remaining','Usage (%)','Status']" :key="title">{{t(title)}}</th></tr></thead>
-        <tbody><tr v-for="row in report.items" :key="[row.month,row.site_id,row.center_id,row.account_id].join(':')">
+        <tbody><tr v-for="row in reportFiltered" :key="[row.month,row.site_id,row.center_id,row.account_id].join(':')">
           <td><RouterLink :to="link(row)">{{row.month}}</RouterLink></td><td>{{row.site||t('Unassigned')}}</td><td>{{row.center||t('Unassigned')}}</td><td>{{row.account}}</td>
           <td>{{row.budget??'—'}}</td><td>{{row.debit}}</td><td>{{row.credit}}</td><td>{{row.actual}}</td><td>{{row.remaining??'—'}}</td><td>{{row.usage??'—'}}</td><td>{{t(stateText[row.status]??row.status)}}</td></tr></tbody></table></div>
     </template>
