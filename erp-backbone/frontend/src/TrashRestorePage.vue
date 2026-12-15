@@ -32,7 +32,7 @@ const dateFrom = ref('')
 const dateTo = ref('')
 const search = ref('')
 const page = ref(1)
-const size = ref(25)
+const size = ref(10)
 
 const busy = ref(false)
 const actionKey = ref('')

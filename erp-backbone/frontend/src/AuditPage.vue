@@ -11,7 +11,23 @@ const applied=ref('')
 const exporter=computed(()=>'/api/audit/export?'+applied.value)
 const events = ref<Event[]>()
 const error = ref('')
-const page=ref(1),size=ref(25),count=ref(0),q=ref(""); let serial=0
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const page=ref(1),size=ref(10),count=ref(0),q=ref(""); let serial=0
+const eventsFiltered = computed(() => (events.value ?? []).filter(e => fuzzyMatches(q.value, [e.display_name, e.actor, e.action, e.target])))
 async function load(){
   const token=++serial
   error.value=''
@@ -40,7 +56,7 @@ import DateInput from './DateInput.vue'
   <p v-else-if="!events">{{ t('Loading') }}…</p>
   <section v-else class="panel table-panel">
     <table v-if="events.length"><thead><tr><th>{{ t('Actor') }}</th><th>{{ t('Action') }}</th><th>{{ t('Target') }}</th><th>{{ t('Time') }}</th></tr></thead>
-      <tbody><tr v-for="event in events" :key="event.id"><td><bdi>{{ event.display_name }}</bdi><small v-if="event.actor_user_id" class="muted audit-identity"><bdi>{{ event.actor }} · #{{ event.actor_user_id }}</bdi></small></td><td><bdi>{{ event.action }}</bdi></td><td><bdi>{{ event.target }}</bdi></td><td>{{ new Date(event.occurred_at).toLocaleString(locale) }}</td></tr></tbody>
+      <tbody><tr v-for="event in eventsFiltered" :key="event.id"><td><bdi>{{ event.display_name }}</bdi><small v-if="event.actor_user_id" class="muted audit-identity"><bdi>{{ event.actor }} · #{{ event.actor_user_id }}</bdi></small></td><td><bdi>{{ event.action }}</bdi></td><td><bdi>{{ event.target }}</bdi></td><td>{{ new Date(event.occurred_at).toLocaleString(locale) }}</td></tr></tbody>
     </table>
     <p v-else class="empty muted">{{ t('No activity yet.') }}</p>
   </section>

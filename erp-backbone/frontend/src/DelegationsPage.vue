@@ -1,7 +1,22 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
 import {watch as watchPage} from 'vue'
-const pg=ref(1),ps=ref(25),total=ref(0),term=ref('')
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const pg=ref(1),ps=ref(10),total=ref(0),term=ref('')
 const paging=()=>new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value})
 
 import { computed, onMounted, ref } from 'vue'
@@ -32,6 +47,7 @@ const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 const assignment = computed(() => directory.value?.assignments.find(item => item.id === assignmentId.value))
+const itemsFiltered = computed(() => (directory.value?.items ?? []).filter(g => fuzzyMatches(term.value, ['#' + g.id, g.requester, g.delegate, g.role, g.site, g.reason, g.permissions.join(' '), t(labels[g.status] ?? g.status)])))
 const labels: Record<string, string> = {
   pending: 'Pending approval', active: 'Active', scheduled: 'Scheduled', expired: 'Expired',
   inactive: 'Inactive', rejected: 'Rejected', revoked: 'Revoked',
@@ -148,7 +164,7 @@ import DateInput from './DateInput.vue'
     <TableToolbar :page="pg" :size="ps" :count="total" :query="term" @page="pg=$event" @size="ps=$event;pg=1" @search="term=$event;pg=1"/><table v-if="directory.items.length">
       <thead><tr><th>{{ t('Delegation') }}</th><th>{{ t('Scope and permissions') }}</th>
         <th>{{ t('Period') }}</th><th>{{ t('Status') }}</th><th>{{ t('Actions') }}</th></tr></thead>
-      <tbody><tr v-for="grant in directory.items" :key="grant.id">
+      <tbody><tr v-for="grant in itemsFiltered" :key="grant.id">
         <td><strong>#{{ grant.id }}</strong> · <bdi>{{ grant.requester }}</bdi> → <bdi>{{ grant.delegate }}</bdi>
           <div v-if="grant.previous" class="muted">{{ t('Extension of') }} #{{ grant.previous }}</div>
           <div class="approval-reason">{{ grant.reason }}</div>

@@ -53,6 +53,22 @@ const tabs = computed(() => [
   ['maintenance', available('maintenance.view','workorders') && available('workorders.view','workorders')
     && workspace.modules.some(row => row.id === 'assets' && row.enabled)],
 ].filter(([, enabled]) => enabled).map(([key]) => String(key)))
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const reportTerm = ref('')
 const filters = ref<Filters>({})
 const cards = ref<Report[]>([])
 const report = ref<Report>()
@@ -61,6 +77,7 @@ const busy = ref(false)
 const error = ref('')
 const tableColumns = computed(() => Object.keys(columns).filter(key =>
   key === 'reference' || report.value?.items?.some(row => row[key] !== undefined && row[key] !== null)))
+const reportItemsFiltered = computed(() => (report.value?.items ?? []).filter(row => fuzzyMatches(reportTerm.value, tableColumns.value.map(k => cell(row, k)))))
 const boardPath = computed(() => '/reports/' + board.value)
 const section = (key: string) => '/reports/' + key
 const detailPath = (key: string) => '/reports/detail/' + key
@@ -85,7 +102,7 @@ async function load() {
   cards.value = []
   const input = Object.fromEntries(Object.entries(route.query).filter(([key, value]) =>
     (boardFields[board.value]?.includes(key) || Boolean(metric.value && ['page','page_size','bucket','currency'].includes(key))) && typeof value === 'string')) as Filters
-  if(metric.value)input.page_size ||= '25'
+  if(metric.value)input.page_size ||= '10'
   filters.value = input
   try {
     if (!metric.value) {
@@ -182,7 +199,7 @@ const ratio = (row: Report) => row.on_time === undefined ? '' :
     <CsvExport :workspace="workspace" :screen="metric" :filters="report.filters" :report="true" />
     <section v-if="report.items?.length" class="panel table-panel approval-section">
       <table><thead><tr><th v-for="key in tableColumns" :key="key">{{ t(columns[key]!) }}</th></tr></thead>
-        <tbody><tr v-for="(row, index) in report.items" :key="index">
+        <tbody><tr v-for="(row, index) in reportItemsFiltered" :key="index">
           <td v-for="key in tableColumns" :key="key">
             <RouterLink v-if="key === 'reference' && row.path" :to="String(row.path)">{{ row.reference }}</RouterLink>
             <span v-else>{{ cell(row,key) }}</span>
@@ -190,6 +207,6 @@ const ratio = (row: Report) => row.on_time === undefined ? '' :
         </tr></tbody></table>
     </section>
     <p v-else>{{ t('No report rows.') }}</p>
-    <TableToolbar v-if="report.page && report.page_size" :page="report.page" :count="report.count" :size="report.page_size" @page="router.replace({query:{...route.query,page:$event}})" @size="router.replace({query:{...route.query,page_size:$event,page:1}})"/>
+    <TableToolbar v-if="report.page && report.page_size" :page="report.page" :count="report.count" :size="report.page_size" :query="reportTerm" @search="reportTerm=$event" @page="router.replace({query:{...route.query,page:$event}})" @size="router.replace({query:{...route.query,page_size:$event,page:1}})"/>
   </template>
 </template>

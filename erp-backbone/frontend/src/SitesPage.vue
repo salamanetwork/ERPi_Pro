@@ -1,10 +1,25 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
 import {watch as watchPaging,ref as pagingRef} from 'vue'
-const pg=pagingRef(1),ps=pagingRef(25),term=pagingRef(''),total=pagingRef(0)
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const pg=pagingRef(1),ps=pagingRef(10),term=pagingRef(''),total=pagingRef(0)
 function queryPage(){return new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value}).toString()}
 
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { say as s } from './iam'
 import './iam.css'
 import { api } from './api'
@@ -23,6 +38,7 @@ const rows = ref<Site[]>([]),
   form = ref<Site>(),
   error = ref(''),
   busy = ref(false)
+const rowsFiltered = computed(() => rows.value.filter(r => fuzzyMatches(term.value, [r.name, r.description, t(r.active ? 'Active' : 'Inactive')])))
 const blockers: Record<string, string> = {
   assignments: 'Assignments',
   warehouses: 'Active warehouses',
@@ -152,7 +168,7 @@ async function save(active: boolean) {
           </thead>
           <tbody>
             <tr
-              v-for="row in rows"
+              v-for="row in rowsFiltered"
               :key="row.id"
             >
               <td>{{ row.name }}</td>

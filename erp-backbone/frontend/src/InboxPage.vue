@@ -1,7 +1,22 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
 import {watch} from 'vue'
-const pg=ref(1),ps=ref(25),total=ref(0),term=ref('')
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const pg=ref(1),ps=ref(10),total=ref(0),term=ref('')
 
 import SavedViews from './SavedViews.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
@@ -26,7 +41,7 @@ function applyView(filters: Record<string, string>) {
   action.value = filters.action ?? ''
 }
 const filtered = computed(() => items.value.filter(row => (!kind.value || kind.value === row.kind) &&
-  (!site.value || site.value === String(row.site_id)) && (!action.value || action.value === row.action)))
+  (!site.value || site.value === String(row.site_id)) && (!action.value || action.value === row.action) && fuzzyMatches(term.value, [row.number, row.title, workspace.sites.find(r => r.id === row.site_id)?.name, t(actionLabels[row.action] ?? row.action), row.role])))
 const facets=ref<{site_id:string[];kind:string[];action:string[]}>({site_id:[],kind:[],action:[]})
 const sites = computed(() => workspace.sites.filter(entry => facets.value.site_id.includes(String(entry.id)) || String(entry.id) === site.value))
 const actions = computed(() => Object.keys(actionLabels).filter(key => facets.value.action.includes(key) || key === action.value))

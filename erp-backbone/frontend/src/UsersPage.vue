@@ -28,7 +28,7 @@ const data = ref<Catalog>(),
 const q = ref(''),
   status = ref('all'),
   page = ref(1),
-  size = ref(25),
+  size = ref(10),
   total = ref(0),
   tab = ref('profile')
 const name = ref(''),
@@ -214,6 +214,22 @@ const statuses = computed(() => [
   ['inactive', s('Inactive', 'غير نشط')],
   ['admins', s('Admins', 'المسؤولون')],
 ])
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const peopleFiltered = computed(() => people.value.filter(u => fuzzyMatches(q.value, [u.id, u.display_name, u.username, distinctRoles(u).join(' '), u.active ? s('Active', 'نشط') : s('Inactive', 'غير نشط')])))
 function distinctRoles(row: Person) {
   return [...new Map(row.assignments.map((a) => [a.role_id, a.role])).values()]
 }
@@ -233,17 +249,19 @@ function distinctRoles(row: Person) {
       </button>
     </p>
     <p v-if="notice" class="success" role="status">{{ notice }}</p>
-    <nav v-if="!id" class="iam-nav">
+    <nav v-if="!id" class="section-tabs">
       <button
-        class="secondary"
-        :aria-pressed="directoryTab === 'directory'"
+        type="button"
+        class="tab-link"
+        :aria-current="directoryTab === 'directory' ? 'page' : undefined"
         @click="directoryTab = 'directory'; newPassword = ''"
       >
         {{ s('Users Directory', 'دليل المستخدمين') }}
       </button>
       <button
-        class="secondary"
-        :aria-pressed="directoryTab === 'create'"
+        type="button"
+        class="tab-link"
+        :aria-current="directoryTab === 'create' ? 'page' : undefined"
         @click="directoryTab !== 'create' && openCreate()"
       >
         {{ s('Create User', 'إنشاء مستخدم') }}
@@ -281,7 +299,7 @@ function distinctRoles(row: Person) {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="u in people" :key="u.id"><td><CopyId :value="u.id"/></td>
+            <tr v-for="u in peopleFiltered" :key="u.id"><td><CopyId :value="u.id"/></td>
               <td>
                 <span class="iam-identity"
                   ><span class="iam-avatar" aria-hidden="true">{{
@@ -341,32 +359,35 @@ function distinctRoles(row: Person) {
           {{ s('No matching users.', 'لا يوجد مستخدم مطابق.') }}
         </p>
       </div>
-      <TableToolbar :page="page" :size="size" :count="total" @page="page=$event" @size="size=$event"/></template
+      <TableToolbar :page="page" :size="size" :count="total" :query="q" @search="q=$event" @page="page=$event" @size="size=$event"/></template
     >
     <template v-else-if="id && person"
       ><h2>
         <CopyId :value="person.id"/> {{ person.display_name }} · <bdi>@{{ person.username }}</bdi>
       </h2>
-      <div class="iam-nav">
+      <nav class="section-tabs">
         <button
-          class="secondary"
-          :aria-pressed="tab === 'profile'"
+          type="button"
+          class="tab-link"
+          :aria-current="tab === 'profile' ? 'page' : undefined"
           @click="tab = 'profile'"
         >
           {{ s('Profile & Status', 'الملف والحالة') }}</button><button
-          class="secondary"
-          :aria-pressed="tab === 'security'"
+          type="button"
+          class="tab-link"
+          :aria-current="tab === 'security' ? 'page' : undefined"
           @click="tab = 'security'"
         >
           {{ s('Security & Password', 'الأمان وكلمة المرور') }}</button
         ><button
-          class="secondary"
-          :aria-pressed="tab === 'roles'"
+          type="button"
+          class="tab-link"
+          :aria-current="tab === 'roles' ? 'page' : undefined"
           @click="tab = 'roles'"
         >
           {{ s('Assigned Roles & Sites', 'الأدوار والمواقع المعينة') }}
         </button>
-      </div>
+      </nav>
       <form
         v-if="tab === 'profile'"
         class="panel iam-form"
