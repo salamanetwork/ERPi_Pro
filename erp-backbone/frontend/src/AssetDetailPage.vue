@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import HistoryTable from "./HistoryTable.vue"
+import TableToolbar from "./TableToolbar.vue"
 import {computed, ref, watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {allows,api,requestKey,type Workspace} from './api'
@@ -34,6 +35,22 @@ type History={source_site__name:string|null;destination_site__name:string;transf
 type RecordData={id:number;name:string;tag:string;site_id:number|null;revision:number;disposed?:boolean;disposal_date?:string|null;disposal_type?:string;financial?:Money;transfers:History[]}
 const {workspace}=defineProps<{workspace:Workspace}>()
 const route=useRoute(), row=ref<RecordData>(), error=ref(''), notice=ref(''), busy=ref(false)
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const historyPage=ref(1), historySize=ref(10), historyQuery=ref('')
 const target=ref<number>(), reason=ref(''), day=ref('')
 const disposalDate=ref(''), disposalType=ref<'sale'|'scrap'>('sale'), proceedsAmount=ref('0.00'), proceedsAccount=ref(''), assetCostAccount=ref('FIXED-ASSETS'), accumulatedAccount=ref('ACCUM-DEPR'), disposalNotes=ref('')
 const destination=computed(()=>workspace.sites.filter(s=>s.active && s.id!==row.value?.site_id && allows(workspace,'assets.view',s.id) && allows(workspace,'assets.transfer',s.id)))
@@ -167,8 +184,9 @@ import DateInput from './DateInput.vue'
     </form>
     <h2>{{t('Transfer history')}}</h2>
     <HistoryTable :url="'/assets/'+row.id+'/transfers'" :version="row.revision" v-slot="{rows}" class="panel table-panel">
+      <TableToolbar :page="historyPage" :size="historySize" :count="rows.filter(h => fuzzyMatches(historyQuery, [h.transferred_on, h.source_site__name, h.destination_site__name, h.reason, '#' + h.actor_id])).length" :query="historyQuery" @search="historyQuery=$event;historyPage=1" @page="historyPage=$event" @size="historySize=$event;historyPage=1" />
       <table><thead><tr><th>{{t('Transfer date')}}</th><th>{{t('Source site')}}</th><th>{{t('Destination site')}}</th><th>{{t('Reason')}}</th><th>{{t('Actor')}}</th></tr></thead>
-        <tbody><tr v-for="h in rows" :key="h.recorded_at"><td>{{h.transferred_on}}</td><td>{{h.source_site__name ?? '—'}}</td><td>{{h.destination_site__name}}</td><td>{{h.reason}}</td><td>#{{h.actor_id}}</td></tr></tbody>
+        <tbody><tr v-for="h in rows.filter(h => fuzzyMatches(historyQuery, [h.transferred_on, h.source_site__name, h.destination_site__name, h.reason, '#' + h.actor_id])).slice((historyPage-1)*historySize, historyPage*historySize)" :key="h.recorded_at"><td>{{h.transferred_on}}</td><td>{{h.source_site__name ?? '—'}}</td><td>{{h.destination_site__name}}</td><td>{{h.reason}}</td><td>#{{h.actor_id}}</td></tr></tbody>
       </table>
     </HistoryTable>
   </template>

@@ -17,9 +17,27 @@ const error=ref(''),notice=ref(''),busy=ref(false),selected=ref<Space>(),tab=ref
 const accounts=ref<{id:string;display_name:string;email:string;status:string;revision:number}[]>([])
 const media=ref<{id:string;name:string;visibility:string;size:number}[]>([])
 const spacePage=ref(1),accountPage=ref(1),mediaPage=ref(1),spaceMore=ref(false),accountMore=ref(false),mediaMore=ref(false)
-const spaceSize=ref(25),spaceCount=ref(0),spaceTerm=ref("")
-const accountSize=ref(25),accountCount=ref(0),accountTerm=ref("")
-const mediaSize=ref(25),mediaCount=ref(0),mediaTerm=ref("")
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const spaceSize=ref(10),spaceCount=ref(0),spaceTerm=ref("")
+const accountSize=ref(10),accountCount=ref(0),accountTerm=ref("")
+const mediaSize=ref(10),mediaCount=ref(0),mediaTerm=ref("")
+const spacesFiltered=computed(()=>rows.value.filter(r=>fuzzyMatches(spaceTerm.value,[r.code,r.name,t(r.active?'Active':'Inactive')])))
+const accountsFiltered=computed(()=>accounts.value.filter(r=>fuzzyMatches(accountTerm.value,[r.id,r.display_name,r.email,r.status])))
+const mediaFiltered=computed(()=>media.value.filter(r=>fuzzyMatches(mediaTerm.value,[r.name,r.visibility,r.size])))
 const can=(permission:string,scope?:number|null)=>allows(props.workspace,permission,scope===undefined?site.value??null:scope)
 async function run(fn:()=>Promise<unknown>){busy.value=true;error.value='';notice.value='';try{await fn()}catch(e){error.value=message(e)}finally{busy.value=false}}
 async function load(){const data=await api<{results:Space[];count:number;next:string|null}>('/platform/v1/spaces?page='+spacePage.value+"&page_size="+spaceSize.value+"&q="+encodeURIComponent(spaceTerm.value));rows.value=data.results;spaceCount.value=data.count}
@@ -41,7 +59,7 @@ onMounted(()=>run(load))
 <p v-if="error" class="alert" role="alert">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>
 <section v-if="tab==='spaces'" class="panel"><h2>{{t('Public Sites')}}</h2>
 <template v-if="!creating"><table><thead><tr><th>{{t('Code')}}</th><th>{{t('Name')}}</th><th>{{t('Status')}}</th><th>{{t('Actions')}}</th></tr></thead><tbody>
-<tr v-for="row in rows" :key="row.id"><td>{{row.code}}</td><td>{{row.name}}</td><td>{{t(row.active?'Active':'Inactive')}}</td><td class="actions">
+<tr v-for="row in spacesFiltered" :key="row.id"><td>{{row.code}}</td><td>{{row.name}}</td><td>{{t(row.active?'Active':'Inactive')}}</td><td class="actions">
 <button v-if="can('publication.view',row.site_id)" @click="details(row,'content')">{{say('Content & menus','المحتوى والقوائم')}}</button>
 <button v-if="can('publication.manage',row.site_id)" class="secondary" :disabled="busy" @click="toggle(row)">{{t(row.active?'Deactivate':'Activate')}}</button>
 <button v-if="can('public_identity.view',row.site_id)" class="secondary" @click="details(row,'accounts')">{{t('Customer Accounts')}}</button>
@@ -57,7 +75,7 @@ onMounted(()=>run(load))
 <div class="actions"><button class="primary" :disabled="busy">{{t('Save')}}</button><RouterLink to="/publication">{{t('Cancel')}}</RouterLink></div></form></template></section>
 <section v-else-if="tab==='content' && selected"><button @click="tab='spaces'">{{t('Back')}}</button><PublicationEditor :key="selected.id" :space="selected" :workspace="workspace"/></section>
 <section v-else class="panel"><button class="secondary" @click="tab='spaces'">{{t('Back')}}</button><h2>{{selected?.name}} · {{t(tab==='accounts'?'Customer Accounts':'Media Service')}}</h2>
-<table v-if="tab==='accounts'"><thead><tr><th>ID</th><th>{{t('Name')}}</th><th>{{t('Email')}}</th><th>{{t('Status')}}</th><th>{{t('Actions')}}</th></tr></thead><tbody><tr v-for="row in accounts" :key="row.id"><td><CopyId :value="row.id"/></td><td>{{row.display_name}}</td><td>{{row.email}}</td><td>{{row.status}}</td><td><button v-if="row.status!=='pending'&&can('public_identity.manage',null)" :disabled="busy" @click="status(row)">{{t(row.status==='disabled'?'Activate':'Deactivate')}}</button></td></tr></tbody></table>
-<table v-else><thead><tr><th>{{t('Name')}}</th><th>{{t('Visibility')}}</th><th>{{t('Size')}}</th></tr></thead><tbody><tr v-for="row in media" :key="row.id"><td><a :href="'/api/platform/v1/media/'+row.id+'/download'">{{row.name}}</a></td><td>{{row.visibility}}</td><td>{{row.size}}</td></tr></tbody></table>
+<table v-if="tab==='accounts'"><thead><tr><th>ID</th><th>{{t('Name')}}</th><th>{{t('Email')}}</th><th>{{t('Status')}}</th><th>{{t('Actions')}}</th></tr></thead><tbody><tr v-for="row in accountsFiltered" :key="row.id"><td><CopyId :value="row.id"/></td><td>{{row.display_name}}</td><td>{{row.email}}</td><td>{{row.status}}</td><td><button v-if="row.status!=='pending'&&can('public_identity.manage',null)" :disabled="busy" @click="status(row)">{{t(row.status==='disabled'?'Activate':'Deactivate')}}</button></td></tr></tbody></table>
+<table v-else><thead><tr><th>{{t('Name')}}</th><th>{{t('Visibility')}}</th><th>{{t('Size')}}</th></tr></thead><tbody><tr v-for="row in mediaFiltered" :key="row.id"><td><a :href="'/api/platform/v1/media/'+row.id+'/download'">{{row.name}}</a></td><td>{{row.visibility}}</td><td>{{row.size}}</td></tr></tbody></table>
 <TableToolbar v-if="tab==='accounts'" :page="accountPage" :size="accountSize" :count="accountCount" :query="accountTerm" @page="accountPage=$event;run(loadDetails)" @size="accountSize=$event;accountPage=1;run(loadDetails)" @search="accountTerm=$event;accountPage=1;run(loadDetails)"/><TableToolbar v-else :page="mediaPage" :size="mediaSize" :count="mediaCount" :query="mediaTerm" @page="mediaPage=$event;run(loadDetails)" @size="mediaSize=$event;mediaPage=1;run(loadDetails)" @search="mediaTerm=$event;mediaPage=1;run(loadDetails)"/>
 </section></main></template>

@@ -21,7 +21,23 @@ const today=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOff
 const line=():Line=>({category:'travel',date:today(),description:'',net:'',tax:'0.00',recoverable:false})
 const fields=['category','date','description','net','tax','recoverable']
 const root='/expenses/claims',sites=computed(()=>props.workspace.sites.filter(s=>s.active&&allows(props.workspace,'expenses.view',s.id)))
-const site=ref(sites.value[0]?.id||0),page=ref(1),size=ref(25),q=ref(''),count=ref(0),rows=ref<Claim[]>([]),row=ref<Claim>(),edit=ref(false),busy=ref(false),error=ref(''),note=ref('')
+function fuzzyMatches(query: string, fields: Array<unknown>): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  const hay = fields.filter(v => v !== null && v !== undefined).map(v => String(v).toLowerCase()).join(' ')
+  return q.split(/\s+/).every(tok => {
+    if (hay.includes(tok)) return true
+    let idx = 0
+    for (const ch of tok) {
+      idx = hay.indexOf(ch, idx)
+      if (idx === -1) return false
+      idx++
+    }
+    return true
+  })
+}
+const site=ref(sites.value[0]?.id||0),page=ref(1),size=ref(10),q=ref(''),count=ref(0),rows=ref<Claim[]>([])
+const rowsFiltered=computed(()=>rows.value.filter(r=>fuzzyMatches(q.value,['EC-'+r.id,r.employee,label(r.status),r.gross,r.currency,r.balance_due]))),row=ref<Claim>(),edit=ref(false),busy=ref(false),error=ref(''),note=ref('')
 const opts=ref<Options>({employees:[],centers:[],projects:[],currency:''})
 const posting=ref(today()),amount=ref(''),payoutRate=ref(''),reference=ref(''),reason=ref('')
 const can=(p:string)=>allows(props.workspace,'expenses.'+p,row.value?.site_id||site.value)
@@ -51,7 +67,7 @@ function upload(x:Line,e:Event){const file=(e.target as HTMLInputElement).files?
 <p v-if="error" class="alert" role="alert">{{error}}</p><p v-if="note" role="status">{{note}}</p>
 <template v-if="!row"><label>{{label('site')}} <FieldHint :label="label('site')" hint-key="expense.site"/><select v-model.number="site"><option v-for="s in sites" :value="s.id">{{s.name}}</option></select></label>
 <TableToolbar :page="page" :size="size" :count="count" :query="q" @page="page=$event" @size="size=$event;page=1" @search="q=$event;page=1"/>
-<div class="table-scroll"><table><thead><tr><th>{{t('Claim')}}</th><th>{{label('employee')}}</th><th>{{t('Status')}}</th><th>{{t('Gross')}}</th><th>{{t('Balance')}}</th></tr></thead><tbody><tr v-for="r in rows" :key="r.id"><td><button @click="open(r.id!)">EC-{{r.id}}</button></td><td>{{r.employee}}</td><td>{{label(r.status)}}</td><td>{{r.gross}} {{r.currency}}</td><td>{{r.balance_due}}</td></tr></tbody></table></div></template>
+<div class="table-scroll"><table><thead><tr><th>{{t('Claim')}}</th><th>{{label('employee')}}</th><th>{{t('Status')}}</th><th>{{t('Gross')}}</th><th>{{t('Balance')}}</th></tr></thead><tbody><tr v-for="r in rowsFiltered" :key="r.id"><td><button @click="open(r.id!)">EC-{{r.id}}</button></td><td>{{r.employee}}</td><td>{{label(r.status)}}</td><td>{{r.gross}} {{r.currency}}</td><td>{{r.balance_due}}</td></tr></tbody></table></div></template>
 <form v-else-if="edit" class="panel stack" v-validated-form @submit.prevent="save">
 <div class="exp-grid"><template v-for="f in ['employee','project','center','method','currency','exchange_rate']"><EntityAutocomplete v-if="f==='employee'" :key="f" :label="label(f)" lookup="employees" :choices="opts.employees" :disabled="!!row.id" :empty-value="undefined" required data-field="employee_id" v-model="row.employee_id" /><EntityAutocomplete v-else-if="f==='project'" :key="f+'-p'" :label="label(f)" lookup="projects" :choices="opts.projects" :placeholder="'—'" :empty-value="null" v-model="row.project_id" /><EntityAutocomplete v-else-if="f==='center'" :key="f+'-c'" :label="label(f)" lookup="cost_centers" :choices="opts.centers" :placeholder="'—'" :empty-value="null" v-model="row.cost_center_id" /><label v-else :key="f+'-rest'"><span>{{label(f)}} <FieldHint :label="label(f)" :hint-key="'expense.'+f" :required="['method','currency'].includes(f)"/></span>
 <select v-if="f==='method'" v-model="row.method"><option v-for="m in ['out_of_pocket','company_paid']" :value="m">{{label(m)}}</option></select><input v-else-if="f==='currency'" v-model="row.currency" maxlength="3" required><input v-else v-model="row.exchange_rate" inputmode="decimal" :placeholder="row.currency===opts.currency?'1.00000000':l('Required for foreign currency','مطلوب للعملات الأجنبية')"></label></template></div>
