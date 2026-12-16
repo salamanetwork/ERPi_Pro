@@ -1,3 +1,13 @@
+## v2.47.0 Official Release — Scheduled Automation, HMAC Webhooks, Unified Self-Service Portal & Custom Financial Report Builder (2026-12-16)
+- **Branch & Tag:** master | v2.47.0 | .erp-release: 2.47.0 | frontend/package.json: 2.47.0
+- **Automation Scheduler & BI Real-Time Alerts (automation & bi_analytics):** Outbox event dispatcher bridge (erp_dispatch_outbox), ScheduledAutomationJob (hourly/daily/weekly/monthly) via /api/automation/schedules, and live threshold evaluation via /api/bi/thresholds/evaluate.
+- **Signed Outbound Webhooks & Dead-Letter Queue (automation):** WebhookSubscription and WebhookDeliveryLog with HMAC-SHA256 X-ERPi-Signature headers, exponential retry backoff, dead-letter tracking, and manual retry via /api/automation/webhooks/deliveries/<pk>/retry.
+- **Unified Self-Service Portal (public_identity & hr):** Expanded public token portal for customer statements, purchase orders, supplier invoices, and supplier prepayments, plus Employee Self-Service overview and leave request submission in HrPage.vue.
+- **Custom Financial Report Builder & Multi-Format Export (accounting):** CustomReportTemplate (migration 0055_customreporttemplate) with live preview and native JSON, UTF-8-SIG CSV, OOXML XLSX, and PDF 1.4 exports in ReportsPage.vue.
+- **Build & Audit Verification:** manage.py check (0 issues), manage.py audit_modules (34 contracts PASS), npm run check:i18n (2,581 keys x 14 locales), vue-tsc --noEmit (0 errors), and vite build (902 modules) PASS.
+- **Canonical Docs:** docs/releases/RELEASE_NOTES_V2_47_0.md | docs/checkpoints/CHECKPOINT_V2_47_0.md | erp-backbone/ACCEPTANCE_V2_47_0_AR.md | docs/acceptance/ACCEPTANCE_V2_47_0_AR.md
+
+---
 ## v2.46.0 Official Release — Executive BI & Workflow Automation Modules (2026-12-16)
 - **Branch & Tag:** `master` | `v2.46.0` | `.erp-release`: `2.46.0` | `frontend/package.json`: `2.46.0`
 - **Executive BI & Forecasting (`bi_analytics`):** Site-scoped liquidity KPIs, 30/60/90-day cash flow forecasting (AR, AP, IFRS 16 leases), multi-site benchmarking, `OutboxEvent` threshold breach alerts, CSV export, and Vue 3 dashboard (`modules/bi_analytics/ui/ModulePage.vue`).

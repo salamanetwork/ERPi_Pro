@@ -9,7 +9,7 @@
     "en": "Executive KPI snapshots, 30/60/90-day cash flow forecasting, and site benchmarking.",
     "ar": "لوحات مؤشرات الأداء التنفيذية، التنبؤ بالتدفق النقدي لـ 30/60/90 يوماً، ومقارنة أداء الفروع."
   },
-  "version": "2.46.0",
+  "version": "2.47.0",
   "category": "shared_business",
   "group": "Reporting",
   "scope_mode": "site_scoped",

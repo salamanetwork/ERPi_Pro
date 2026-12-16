@@ -2,12 +2,12 @@
 
 **نظام تخطيط موارد المؤسسات المتكامل ومحرك المحاسبة المالية وفق المعايير الدولية (IFRS / IAS)**
 
-[![Release](https://img.shields.io/github/v/release/salamanetwork/ERPi_Pro?style=for-the-badge&color=0ea5e9&label=Release)](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.46.0)
+[![Release](https://img.shields.io/github/v/release/salamanetwork/ERPi_Pro?style=for-the-badge&color=0ea5e9&label=Release)](https://github.com/salamanetwork/ERPi_Pro/releases/tag/v2.47.0)
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Django](https://img.shields.io/badge/Django_&_DRF-Enterprise_Core-092E20?style=for-the-badge&logo=django&logoColor=white)](https://www.djangoproject.com/)
 [![Vue 3](https://img.shields.io/badge/Vue_3_+_TypeScript-Vite-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white)](https://vuejs.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-ACID_&_Row_Locks-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![i18n](https://img.shields.io/badge/Locales-14_Languages_(2,569_Keys)-f59e0b?style=for-the-badge)](#-global-localization--rtl-14-languages)
+[![i18n](https://img.shields.io/badge/Locales-14_Languages_(2,581_Keys)-f59e0b?style=for-the-badge)](#-global-localization--rtl-14-languages)
 [![Contracts](https://img.shields.io/badge/Enterprise_Modules-34_Verified-10b981?style=for-the-badge)](#-modular-architecture-34-verified-modules)
 
 [English Overview](#-executive-overview) • [النظرة العامة بالعربية](#-النظرة-العامة-بالعربية) • [IFRS/IAS Engine](#-ifrs--ias-accounting-compliance-matrix) • [Live UI Preview](#-live-bilingual-interface-english--العربية) • [Quick Start](#-quick-start-local-development) • [Architecture](#-system-architecture)
@@ -97,7 +97,7 @@ The platform backbone enforces strict module boundary contracts (`python3 manage
 
 ## 🌍 Global Localization & RTL (14 Languages)
 
-`ERPi_Pro` maintains **100% translation key parity (`2,569` paired keys)** verified in CI via `npm run check:i18n`:
+`ERPi_Pro` maintains **100% translation key parity (`2,581` paired keys)** verified in CI via `npm run check:i18n`:
 
 `ar` (العربية - RTL) • `en` (English) • `fa` (فارسی - RTL) • `ur` (اردو - RTL) • `fr` (Français) • `de` (Deutsch) • `es` (Español) • `tr` (Türkçe) • `ru` (Русский) • `pl` (Polski) • `hi` (हिन्दी) • `ja` (日本語) • `zh-Hans` (简体中文) • `zh-Hant` (繁體中文)
 

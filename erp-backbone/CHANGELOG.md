@@ -1,3 +1,14 @@
+## v2.47.0 Official Release — Scheduled Automation, HMAC Webhooks, Unified Self-Service Portal & Custom Financial Report Builder (2026-12-16)
+- **Branch, Tag & .erp-release:** master | v2.47.0 | .erp-release: 2.47.0
+- **Key Deliverables:**
+  - **Automation Scheduler & BI Real-Time Alerts (backbone, automation, bi_analytics):** Bridged erp_dispatch_outbox to the automation rule dispatcher, added ScheduledAutomationJob (hourly/daily/weekly/monthly) with /api/automation/schedules and /api/automation/schedules/run-due, and added live threshold evaluation at /api/bi/thresholds/evaluate.
+  - **Signed Outbound Webhooks & Dead-Letter Queue (modules/automation):** Added WebhookSubscription and WebhookDeliveryLog with HMAC-SHA256 X-ERPi-Signature signing, SSRF-safe destination resolution, exponential backoff retries, and dead-letter recovery (/api/automation/webhooks, /api/automation/webhooks/deliveries).
+  - **Unified Self-Service Portal (modules/public_identity, modules/hr, frontend/src/HrPage.vue):** Expanded external self-service records to cover customer statements, purchase orders, supplier invoices, and supplier prepayments, and introduced Employee Self-Service APIs and Vue UI for leave requests, balances, and payslips.
+  - **Custom Financial Report Builder & Multi-Format Export (modules/accounting, frontend/src/ReportsPage.vue):** Added CustomReportTemplate (migration 0055_customreporttemplate) with account kind/prefix filtering and native JSON, UTF-8-SIG CSV, OOXML XLSX, and PDF 1.4 exporters.
+  - **Verification & Build:** manage.py check clean, 34 module contracts verified, 2,581 paired i18n keys across 14 locales, vue-tsc --noEmit clean, and vite build (902 modules) passing.
+- **Canonical Docs:** docs/releases/RELEASE_NOTES_V2_47_0.md | docs/checkpoints/CHECKPOINT_V2_47_0.md | erp-backbone/ACCEPTANCE_V2_47_0_AR.md | docs/acceptance/ACCEPTANCE_V2_47_0_AR.md
+
+---
 ## v2.46.0 Official Release — Executive BI & Workflow Automation Modules (2026-12-16)
 - **Branch, Tag & `.erp-release`:** `master` | `v2.46.0` | `.erp-release`: `2.46.0`
 - **Key Deliverables:**
