@@ -4,7 +4,9 @@ from django.db.models import Q, Sum
 from django.utils import timezone
 
 from accounting.models import Account, LeaseScheduleLine, Line, SupplierInvoice
-from backbone.models import OutboxEvent, Site
+from backbone.models import Site
+from backbone.module_events import publish
+from django.db import transaction
 from sales.models import Document as SalesDocument
 from .models import ExecutiveSnapshot, KpiThreshold
 
@@ -184,17 +186,12 @@ def evaluate_thresholds(kpis: dict, site_id=None) -> list:
                 "site_id": site_id,
             }
             breaches.append(breach)
-            OutboxEvent.objects.get_or_create(
-                key=f"bi.threshold.breached:{t.pk}:{site_id or 0}:{kpis['as_of']}",
-                defaults={
-                    "module": "bi_analytics",
-                    "object_id": t.pk,
-                    "event": "bi.threshold.breached",
-                },
-            )
+            publish("bi_analytics", "bi.threshold.breached", t.pk,
+                    f"bi.threshold.breached:{t.pk}:{site_id or 0}:{kpis['as_of']}")
     return breaches
 
 
+@transaction.atomic
 def capture_snapshot(site_id=None, as_of: date | None = None, currency: str = "AED") -> ExecutiveSnapshot:
     as_of = as_of or timezone.localdate()
     kpis = compute_site_kpis(site_id=site_id, as_of=as_of, currency=currency)
@@ -216,10 +213,8 @@ def capture_snapshot(site_id=None, as_of: date | None = None, currency: str = "A
             "metrics_payload": kpis,
         },
     )
-    OutboxEvent.objects.get_or_create(
-        key=f"bi.snapshot.generated:{snap.pk}:{as_of.isoformat()}",
-        defaults={"module": "bi_analytics", "object_id": snap.pk, "event": "bi.snapshot.generated"},
-    )
+    publish("bi_analytics", "bi.snapshot.generated", snap.pk,
+            f"bi.snapshot.generated:{snap.pk}:{as_of.isoformat()}")
     return snap
 
 

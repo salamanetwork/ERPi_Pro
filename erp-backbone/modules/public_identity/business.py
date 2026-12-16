@@ -1,5 +1,5 @@
 from datetime import datetime, date, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 from zoneinfo import ZoneInfo
 from django.db import transaction
@@ -18,6 +18,36 @@ from billing_core.models import Invoice, Receipt
 from .views import CustomerView
 from .security import enforce_csrf
 from .models import ExternalIdentity
+
+
+LIVE_INVOICES = ("issued", "partially_paid", "paid")
+
+
+def party_name(party, language):
+    if language.lower().startswith("ar"):
+        return party.name_ar or party.name_en
+    return party.name_en or party.name_ar
+
+
+def transaction_value(original, base, rate):
+    if original or not base:
+        return original
+    if rate <= 0:
+        raise Problem("invalid_exchange_rate", 409)
+    return (base / rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def statement_row(currency, billed, settled):
+    return {"currency": currency, "invoiced_total": f"{billed:.2f}", "paid_total": f"{settled:.2f}",
+            "open_receivable_balance": f"{billed - settled:.2f}"}
+
+
+def currency_summary(rows, fields):
+    # Keep single-currency clients compatible without inventing an FX conversion.
+    summary = {field: None if rows else "0.00" for field in fields}
+    if len(rows) == 1:
+        summary.update(rows[0])
+    return {**summary, "by_currency": rows}
 
 
 def context(request, module, lock=False):
@@ -45,6 +75,8 @@ class Records(CustomerView):
         else:
             module = "billing_core"
 
+        if kind == "statement" and "billing_core" not in enabled_modules():
+            raise NotFound()
         scope, party = context(request, module)
         site_id = scope["site_id"]
 
@@ -62,7 +94,7 @@ class Records(CustomerView):
             return Response({"results": list(rows.order_by("-pk"))})
         if kind == "purchase_orders":
             from purchasing.models import PurchaseOrder, Supplier
-            supplier_ids = list(Supplier.objects.filter(party=party, active=True).values_list("pk", flat=True))
+            supplier_ids = list(Supplier.objects.filter(party=party, active=True, is_deleted=False).values_list("pk", flat=True))
             rows = PurchaseOrder.objects.filter(site_id=site_id, supplier_id__in=supplier_ids).exclude(status="draft").values(
                 "id", "number", "title", "currency", "total", "status", "issued_at"
             )
@@ -70,44 +102,50 @@ class Records(CustomerView):
         if kind == "supplier_invoices":
             from accounting.models import SupplierInvoice
             from purchasing.models import Supplier
-            supplier_ids = list(Supplier.objects.filter(party=party, active=True).values_list("pk", flat=True))
-            rows = SupplierInvoice.objects.filter(site_id=site_id, supplier_id__in=supplier_ids).exclude(status="draft").values(
-                "id", "document_number", "supplier_number", "invoice_date", "due_date", "currency", "total", "status"
-            )
-            return Response({"results": list(rows.order_by("-pk"))})
+            supplier_ids = list(Supplier.objects.filter(party=party, active=True, is_deleted=False).values_list("pk", flat=True))
+            rows = SupplierInvoice.objects.filter(
+                site_id=site_id, supplier_id__in=supplier_ids, status="posted", reversal_entry__isnull=True
+            ).order_by("-pk")
+            return Response({"results": [{
+                "id": row.pk, "document_number": row.document_number, "supplier_number": row.supplier_number,
+                "invoice_date": row.invoice_date, "due_date": row.due_date, "currency": row.currency,
+                "total": transaction_value(row.transaction_total, row.total, row.exchange_rate),
+                "status": row.status,
+            } for row in rows]})
         if kind == "supplier_prepayments":
             from accounting.models import SupplierPrepayment
-            from purchasing.models import Supplier
-            supplier_ids = list(Supplier.objects.filter(party=party, active=True).values_list("pk", flat=True))
-            rows = SupplierPrepayment.objects.filter(site_id=site_id, supplier_id__in=supplier_ids).values(
-                "id", "reference", "payment_date", "currency", "amount", "status"
-            )
-            return Response({"results": list(rows.order_by("-pk"))})
+            rows = SupplierPrepayment.objects.filter(
+                site_id=site_id, supplier__party=party, supplier__active=True, supplier__is_deleted=False
+            ).select_related("entry").order_by("-pk")
+            return Response({"results": [{
+                "id": row.pk, "reference": row.reference, "payment_date": row.entry.date,
+                "currency": row.currency,
+                "amount": transaction_value(row.transaction_amount, row.amount, row.exchange_rate),
+                "status": "reversed" if row.reversed_entry_id else "posted",
+            } for row in rows]})
         if kind == "statement":
-            ar_invoices = Invoice.objects.filter(**scope, party=party).exclude(status="draft")
-            ar_total = ar_invoices.aggregate(t=Sum("total"))["t"] or Decimal("0.00")
-            ar_paid = Receipt.objects.filter(**scope, invoice__party=party).aggregate(t=Sum("amount"))["t"] or Decimal("0.00")
-
-            ap_total = Decimal("0.00")
+            invoices = Invoice.objects.filter(**scope, party=party, status__in=LIVE_INVOICES)
+            customer = [statement_row(row["currency"], row["billed"], row["settled"])
+                        for row in invoices.values("currency").annotate(
+                            billed=Sum("total"), settled=Sum("paid")
+                        ).order_by("currency")]
+            supplier = {}
             if "purchasing" in enabled_modules():
                 from accounting.models import SupplierInvoice
-                from purchasing.models import Supplier
-                supplier_ids = list(Supplier.objects.filter(party=party, active=True).values_list("pk", flat=True))
-                ap_total = SupplierInvoice.objects.filter(
-                    site_id=site_id, supplier_id__in=supplier_ids, status="posted"
-                ).aggregate(t=Sum("total"))["t"] or Decimal("0.00")
-
+                posted = SupplierInvoice.objects.filter(
+                    site_id=site_id, supplier__party=party, supplier__active=True, supplier__is_deleted=False,
+                    status="posted", reversal_entry__isnull=True,
+                )
+                for row in posted.iterator():
+                    value = transaction_value(row.transaction_total, row.total, row.exchange_rate)
+                    supplier[row.currency] = supplier.get(row.currency, Decimal("0")) + value
+            supplier_rows = [{"currency": code, "posted_invoices_total": f"{amount:.2f}"}
+                             for code, amount in sorted(supplier.items())]
             return Response({
-                "party": {"id": party.pk, "name": party.name},
+                "party": {"id": party.pk, "name": party_name(party, request.headers.get("Accept-Language", ""))},
                 "site_id": site_id,
-                "customer_summary": {
-                    "invoiced_total": f"{ar_total:.2f}",
-                    "paid_total": f"{ar_paid:.2f}",
-                    "open_receivable_balance": f"{(ar_total - ar_paid):.2f}",
-                },
-                "supplier_summary": {
-                    "posted_invoices_total": f"{ap_total:.2f}",
-                },
+                "customer_summary": currency_summary(customer, ("invoiced_total", "paid_total", "open_receivable_balance")),
+                "supplier_summary": currency_summary(supplier_rows, ("posted_invoices_total",)),
             })
         raise NotFound()
 

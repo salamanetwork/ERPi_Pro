@@ -30,12 +30,19 @@ def header_check(k):
 
 def send(c,method,path,headers,body):
     u,port,ip=resolve(c.base_url)
-    conn=http.client.HTTPConnection(u.hostname,port,timeout=c.timeout_seconds)
+    return send_resolved(u, port, ip, method, u.path.rstrip('/') + path, headers, body, c.timeout_seconds)
+
+
+def send_resolved(u, port, ip, method, path, headers, body, timeout, *, discard=False):
+    """Connect to the validated address without a second DNS lookup or redirect."""
+    conn=http.client.HTTPConnection(u.hostname,port,timeout=timeout)
     try:
-        conn.sock=socket.create_connection((ip,port),timeout=c.timeout_seconds)
+        conn.sock=socket.create_connection((ip,port),timeout=timeout)
         if u.scheme=='https':conn.sock=ssl.create_default_context().wrap_socket(conn.sock,server_hostname=u.hostname)
-        conn.request(method,u.path.rstrip('/')+path,headers=headers,body=body)
+        conn.request(method,path,headers=headers,body=body)
         response=conn.getresponse()
+        if discard:
+            return response.status, b""
         data=response.read(2097153)
         if len(data)>2097152:raise Problem('response_too_large',502)
         return response.status,data
