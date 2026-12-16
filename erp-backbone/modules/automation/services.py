@@ -1,10 +1,10 @@
 import hashlib
 import hmac
-import http.client
+
 import json
 import operator
-import socket
-import ssl
+
+
 import time
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from backbone.access import has_permission, preload_scopes
 from backbone.models import ExperienceNotice, OutboxEvent
-from backbone.services.connector_client import resolve as resolve_destination
+from backbone.services.connector_client import resolve as resolve_destination, send_resolved
 from .models import (
     AutomationExecutionLog,
     AutomationRule,
@@ -59,45 +59,55 @@ def _send_webhook_http(target_url: str, raw_body: bytes, signature: str, event_t
         "X-ERPi-Delivery": delivery_key,
         "X-ERPi-Signature": signature,
     }
-    conn = http.client.HTTPConnection(u.hostname, port, timeout=8)
-    try:
-        conn.sock = socket.create_connection((ip, port), timeout=8)
-        if u.scheme == "https":
-            conn.sock = ssl.create_default_context().wrap_socket(conn.sock, server_hostname=u.hostname)
-        conn.request("POST", path, body=raw_body, headers=headers)
-        resp = conn.getresponse()
-        resp.read(4096)
-        return resp.status, ""
-    finally:
-        conn.close()
+    status, _ = send_resolved(u, port, ip, "POST", path, headers, raw_body, 8, discard=True)
+    return status, ""
 
 
-def attempt_webhook_delivery(delivery: WebhookDeliveryLog, *, transport=None) -> WebhookDeliveryLog:
-    sub = delivery.subscription
-    raw_body = json.dumps(delivery.payload, sort_keys=True, default=str).encode("utf-8")
-    sig = compute_hmac_signature(sub.secret_token, raw_body)
-    delivery.signature_header = sig
-    delivery.attempts += 1
-    sender = transport or _send_webhook_http
+def attempt_webhook_delivery(delivery, *, transport=None, manual=False):
+    # Durable retry rows are consumed after commit by the dispatcher.
+    if transaction.get_connection().in_atomic_block:
+        transaction.on_commit(lambda: attempt_webhook_delivery(delivery, transport=transport, manual=manual))
+        return delivery
+
+    now = timezone.now()
+    with transaction.atomic():
+        job = (WebhookDeliveryLog.objects.select_for_update(skip_locked=True, of=("self",))
+               .select_related("subscription").filter(pk=delivery.pk, subscription__is_active=True).first())
+        if not job or job.status == "delivered":
+            return delivery
+        if job.status == "dead_letter" and not manual:
+            return delivery
+        if job.next_retry_at and job.next_retry_at > now:
+            return delivery
+        sub = job.subscription
+        raw_body = json.dumps(job.payload, sort_keys=True, default=str).encode("utf-8")
+        signature = compute_hmac_signature(sub.secret_token, raw_body)
+        # attempts is a fencing token. A stale worker cannot overwrite its successor.
+        job.attempts += 1
+        job.status = "retrying"
+        job.next_retry_at = now + timedelta(minutes=2)
+        job.signature_header = signature
+        job.save(update_fields=["attempts", "status", "next_retry_at", "signature_header"])
+
+    status = None
     try:
-        status_code, err = sender(sub.target_url, raw_body, sig, delivery.event_topic, delivery.idempotency_key)
-        delivery.response_status = status_code
-        if 200 <= status_code < 300:
-            delivery.status = "delivered"
-            delivery.delivered_at = timezone.now()
-            delivery.next_retry_at = None
-            delivery.error_message = ""
-        else:
-            raise RuntimeError(err or f"HTTP {status_code}")
+        status, _ = (transport or _send_webhook_http)(
+            sub.target_url, raw_body, signature, job.event_topic, job.idempotency_key
+        )
+        error = "" if 200 <= status < 300 else f"HTTP {status}"
     except Exception as exc:
-        delivery.error_message = str(exc)[:500]
-        if delivery.attempts >= max(1, sub.max_retries):
-            delivery.status = "dead_letter"
-            delivery.next_retry_at = None
-        else:
-            delivery.status = "retrying"
-            delivery.next_retry_at = timezone.now() + timedelta(seconds=min(3600, 30 * (2 ** (delivery.attempts - 1))))
-    delivery.save()
+        error = type(exc).__name__
+
+    finished = timezone.now()
+    retry = bool(error) and job.attempts < max(1, sub.max_retries)
+    state = "retrying" if retry else ("dead_letter" if error else "delivered")
+    delay = min(3600, 30 * 2 ** min(job.attempts - 1, 7))
+    WebhookDeliveryLog.objects.filter(pk=job.pk, attempts=job.attempts, status="retrying").update(
+        status=state, response_status=status, error_message=error,
+        delivered_at=None if error else finished,
+        next_retry_at=finished + timedelta(seconds=delay) if retry else None,
+    )
+    delivery.refresh_from_db()
     return delivery
 
 
@@ -105,6 +115,8 @@ def enqueue_and_deliver_webhooks(event_topic: str, payload: dict, event_id: str,
     subs = WebhookSubscription.objects.filter(is_active=True, event_topic=event_topic)
     if site_id is not None:
         subs = subs.filter(Q(site_id=site_id) | Q(site__isnull=True))
+    else:
+        subs = subs.filter(site__isnull=True)
     results = []
     for sub in subs:
         idem = f"wh:{sub.pk}:{event_topic}:{event_id}"
@@ -118,7 +130,7 @@ def enqueue_and_deliver_webhooks(event_topic: str, payload: dict, event_id: str,
                 "status": "retrying",
             },
         )
-        if created:
+        if created and transport is not None:
             attempt_webhook_delivery(delivery, transport=transport)
         results.append(delivery)
     return results
@@ -129,7 +141,7 @@ def retry_pending_webhooks(limit: int = 25, *, transport=None) -> int:
     due = WebhookDeliveryLog.objects.select_related("subscription").filter(
         status="retrying",
         subscription__is_active=True,
-    ).filter(Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now))[:limit]
+    ).filter(Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now)).order_by("next_retry_at", "pk")[:limit]
     count = 0
     for item in due:
         attempt_webhook_delivery(item, transport=transport)
@@ -200,7 +212,7 @@ def _execute_single_action(action: dict, rule: AutomationRule, event_topic: str,
         recipients = []
         for u in User.objects.filter(is_active=True):
             preload_scopes(u)
-            if u.is_superuser or has_permission(u, target_perm, rule.site_id if rule.site_id is not None else ...):
+            if u.is_superuser or has_permission(u, target_perm, rule.site_id or payload.get("site_id")):
                 recipients.append(u)
         created = 0
         for u in recipients:
@@ -256,6 +268,7 @@ def _execute_single_action(action: dict, rule: AutomationRule, event_topic: str,
 
 def dispatch_event(event_topic: str, payload: dict, event_id: str, site_id=None, chain_depth: int = 1) -> list:
     """Evaluate and execute all matching active rules and webhooks for an incoming event."""
+    payload = {**payload, "site_id": site_id}
     enqueue_and_deliver_webhooks(event_topic=event_topic, payload=payload, event_id=event_id, site_id=site_id)
 
     rules = AutomationRule.objects.filter(is_active=True, event_topic=event_topic)

@@ -147,6 +147,8 @@ def simulate_or_trigger(request):
         qs = AutomationRule.objects.filter(is_active=True, event_topic=event_topic)
         if site_id is not None:
             qs = qs.filter(Q(site_id=site_id) | Q(site__isnull=True))
+        else:
+            qs = qs.filter(site__isnull=True)
         matches = [
             {"rule_id": r.pk, "name": r.name, "matched": evaluate_predicate(r.conditions, payload)}
             for r in qs
@@ -179,7 +181,7 @@ def execution_logs(request):
     qs = AutomationExecutionLog.objects.select_related("rule").all()[:100]
     if permitted is not None:
         qs = AutomationExecutionLog.objects.select_related("rule").filter(
-            Q(site_id__in=permitted) | Q(site__isnull=True)
+            Q(site_id__in=permitted)
         )[:100]
     return {
         "items": [
@@ -256,7 +258,6 @@ def schedules(request):
 
 @endpoint("POST")
 def run_schedules_now(request):
-    _require_perm(request.user, "automation.execute")
     _require_perm(request.user, "automation.execute", None)
     executed = run_due_schedules()
     return {"executed_count": len(executed), "results": executed}
@@ -350,7 +351,7 @@ def webhook_deliveries(request):
 def retry_webhook_delivery(request, pk: int):
     delivery = get_object_or_404(WebhookDeliveryLog.objects.select_related("subscription"), pk=pk)
     _require_perm(request.user, "automation.execute", delivery.subscription.site_id)
-    attempt_webhook_delivery(delivery)
+    attempt_webhook_delivery(delivery, manual=True)
     return {
         "id": delivery.pk,
         "status": delivery.status,
