@@ -34,6 +34,7 @@ const metricKey = ref('operating_margin_pct')
 const comparator = ref('lt')
 const thresholdValue = ref('15.00')
 const saving = ref(false)
+const alertMsg = ref('')
 
 async function loadAll() {
   loading.value = true
@@ -57,10 +58,21 @@ async function loadAll() {
   }
 }
 
+async function evaluateAndDispatchAlerts() {
+  saving.value = true
+  try {
+    const res = await api<{ breach_count: number; dispatched_events: number }>('/api/bi/thresholds/evaluate', 'POST', {})
+    alertMsg.value = `${t('Breaches detected')}: ${res.breach_count} | ${t('Dispatched events')}: ${res.dispatched_events}`
+    await loadAll()
+  } finally {
+    saving.value = false
+  }
+}
+
 async function createSnapshot() {
   saving.value = true
   try {
-    await api('/api/bi/snapshots', { method: 'POST', body: JSON.stringify({}) })
+    await api('/api/bi/snapshots', 'POST', {})
     await loadAll()
   } finally {
     saving.value = false
@@ -70,13 +82,10 @@ async function createSnapshot() {
 async function saveThreshold() {
   saving.value = true
   try {
-    await api('/api/bi/thresholds', {
-      method: 'POST',
-      body: JSON.stringify({
-        metric_key: metricKey.value,
-        comparator: comparator.value,
-        threshold_value: thresholdValue.value,
-      }),
+    await api('/api/bi/thresholds', 'POST', {
+      metric_key: metricKey.value,
+      comparator: comparator.value,
+      threshold_value: thresholdValue.value,
     })
     await loadAll()
   } finally {
@@ -101,6 +110,7 @@ onMounted(loadAll)
     </header>
 
     <p v-if="error" class="erp-alert erp-alert-danger">{{ error }}</p>
+    <p v-if="alertMsg" class="erp-alert erp-alert-info">{{ alertMsg }}</p>
     <p v-else-if="loading" class="erp-muted">{{ t('Loading...') }}</p>
 
     <div v-if="breaches.length" class="erp-alert erp-alert-warning">

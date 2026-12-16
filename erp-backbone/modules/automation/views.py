@@ -1,12 +1,30 @@
 import json
+import secrets
 import uuid
+from datetime import timedelta
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from backbone.access import audit, has_permission, preload_scopes, scopes
 from backbone.http import Problem, endpoint
-from .models import AutomationExecutionLog, AutomationRule
-from .services import ALLOWED_ACTION_TYPES, dispatch_event, evaluate_predicate
+from backbone.services.connector_client import resolve as resolve_destination
+from .models import (
+    AutomationExecutionLog,
+    AutomationRule,
+    ScheduledAutomationJob,
+    WebhookDeliveryLog,
+    WebhookSubscription,
+)
+from .services import (
+    ALLOWED_ACTION_TYPES,
+    FREQ_DELTAS,
+    attempt_webhook_delivery,
+    dispatch_event,
+    evaluate_predicate,
+    run_due_schedules,
+)
 
 
 def _body(request):
@@ -177,4 +195,160 @@ def execution_logs(request):
             }
             for l in qs
         ]
+    }
+
+
+@endpoint("GET", "POST")
+def schedules(request):
+    if request.method == "GET":
+        _require_perm(request.user, "automation.view")
+        permitted = _permitted_site_ids(request.user, "automation.view")
+        qs = ScheduledAutomationJob.objects.all()
+        if permitted is not None:
+            qs = qs.filter(Q(site_id__in=permitted) | Q(site__isnull=True))
+        return {
+            "items": [
+                {
+                    "id": j.pk,
+                    "site_id": j.site_id,
+                    "name": j.name,
+                    "job_type": j.job_type,
+                    "frequency": j.frequency,
+                    "event_topic": j.event_topic,
+                    "is_active": j.is_active,
+                    "last_run_at": j.last_run_at.isoformat() if j.last_run_at else None,
+                    "next_run_at": j.next_run_at.isoformat(),
+                }
+                for j in qs
+            ]
+        }
+
+    data = _body(request)
+    site_id = int(data["site_id"]) if data.get("site_id") is not None else None
+    _require_perm(request.user, "automation.manage", site_id)
+    name = (data.get("name") or "").strip()
+    job_type = data.get("job_type", "bi_snapshot_and_alerts")
+    frequency = data.get("frequency", "daily")
+    if not name or job_type not in dict(ScheduledAutomationJob.JOB_TYPE_CHOICES) or frequency not in FREQ_DELTAS:
+        raise Problem("invalid_schedule_spec", 400)
+    next_run = parse_datetime(data["next_run_at"]) if data.get("next_run_at") else timezone.now()
+    if next_run is None:
+        raise Problem("invalid_next_run_at", 400)
+    if timezone.is_naive(next_run):
+        next_run = timezone.make_aware(next_run, timezone.get_current_timezone())
+
+    job = ScheduledAutomationJob.objects.create(
+        site_id=site_id,
+        name=name,
+        job_type=job_type,
+        frequency=frequency,
+        event_topic=(data.get("event_topic") or "automation.schedule.tick").strip(),
+        payload=data.get("payload") or {},
+        is_active=bool(data.get("is_active", True)),
+        next_run_at=next_run,
+        created_by=request.user,
+    )
+    audit(request.user, "automation.schedule.created", f"ScheduledAutomationJob:{job.pk}")
+    return {"id": job.pk, "name": job.name, "next_run_at": job.next_run_at.isoformat()}, 201
+
+
+@endpoint("POST")
+def run_schedules_now(request):
+    _require_perm(request.user, "automation.execute")
+    executed = run_due_schedules()
+    return {"executed_count": len(executed), "results": executed}
+
+
+@endpoint("GET", "POST")
+def webhooks(request):
+    if request.method == "GET":
+        _require_perm(request.user, "automation.view")
+        permitted = _permitted_site_ids(request.user, "automation.view")
+        qs = WebhookSubscription.objects.all()
+        if permitted is not None:
+            qs = qs.filter(Q(site_id__in=permitted) | Q(site__isnull=True))
+        return {
+            "items": [
+                {
+                    "id": w.pk,
+                    "site_id": w.site_id,
+                    "name": w.name,
+                    "event_topic": w.event_topic,
+                    "target_url": w.target_url,
+                    "max_retries": w.max_retries,
+                    "is_active": w.is_active,
+                    "secret_preview": f"{w.secret_token[:6]}...",
+                }
+                for w in qs
+            ]
+        }
+
+    data = _body(request)
+    site_id = int(data["site_id"]) if data.get("site_id") is not None else None
+    _require_perm(request.user, "automation.manage", site_id)
+    name = (data.get("name") or "").strip()
+    event_topic = (data.get("event_topic") or "").strip()
+    target_url = (data.get("target_url") or "").strip()
+    if not name or not event_topic or not target_url:
+        raise Problem("invalid_webhook_spec", 400)
+    resolve_destination(target_url)
+
+    secret = (data.get("secret_token") or "").strip() or secrets.token_hex(24)
+    sub = WebhookSubscription.objects.create(
+        site_id=site_id,
+        name=name,
+        event_topic=event_topic,
+        target_url=target_url,
+        secret_token=secret,
+        max_retries=max(1, min(int(data.get("max_retries", 3)), 10)),
+        is_active=bool(data.get("is_active", True)),
+        created_by=request.user,
+    )
+    audit(request.user, "automation.webhook.created", f"WebhookSubscription:{sub.pk}")
+    return {
+        "id": sub.pk,
+        "name": sub.name,
+        "event_topic": sub.event_topic,
+        "target_url": sub.target_url,
+        "secret_token": sub.secret_token,
+    }, 201
+
+
+@endpoint("GET")
+def webhook_deliveries(request):
+    _require_perm(request.user, "automation.view")
+    status_filter = request.GET.get("status")
+    qs = WebhookDeliveryLog.objects.select_related("subscription").all()
+    if status_filter:
+        qs = qs.filter(status=status_filter)
+    return {
+        "items": [
+            {
+                "id": d.pk,
+                "subscription_id": d.subscription_id,
+                "subscription_name": d.subscription.name,
+                "event_topic": d.event_topic,
+                "status": d.status,
+                "attempts": d.attempts,
+                "response_status": d.response_status,
+                "signature_header": d.signature_header,
+                "error_message": d.error_message,
+                "created_at": d.created_at.isoformat(),
+            }
+            for d in qs[:100]
+        ]
+    }
+
+
+@endpoint("POST")
+def retry_webhook_delivery(request, pk: int):
+    delivery = get_object_or_404(WebhookDeliveryLog.objects.select_related("subscription"), pk=pk)
+    _require_perm(request.user, "automation.execute", delivery.subscription.site_id)
+    attempt_webhook_delivery(delivery)
+    return {
+        "id": delivery.pk,
+        "status": delivery.status,
+        "attempts": delivery.attempts,
+        "response_status": delivery.response_status,
+        "error_message": delivery.error_message,
     }

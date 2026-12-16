@@ -43,6 +43,10 @@ class Command(BaseCommand):
                     from marketing.services import dispatch
                     dispatch()
                 if monotonic() >= next_sla_check:
+                    if "automation" in active:
+                        from automation.services import retry_pending_webhooks, run_due_schedules
+                        run_due_schedules()
+                        retry_pending_webhooks()
                     if "subscriptions" in active:
                         from subscriptions.tasks import dispatch as dispatch_subscriptions
                         dispatch_subscriptions()

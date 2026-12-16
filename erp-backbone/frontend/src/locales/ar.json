@@ -2567,5 +2567,17 @@
   "Passed": "اجتاز",
   "Seasonality note": "ملاحظة الموسمية",
   "Accounting policy changes": "التغيرات في السياسات المحاسبية",
-  "Hierarchy level": "مستوى التسلسل الهرمي"
+  "Hierarchy level": "مستوى التسلسل الهرمي",
+  "Custom Financial Report Builder": "منشئ التقارير المالية المخصصة",
+  "Report Title (EN)": "عنوان التقرير (بالإنجليزية)",
+  "Report Title (AR)": "عنوان التقرير (بالعربية)",
+  "Account Prefixes (e.g. 4,5)": "بادئات الحسابات (مثل 4,5)",
+  "Save Report Template": "حفظ قالب التقرير",
+  "Net Balance": "صافي الرصيد",
+  "Employee Self-Service": "الخدمة الذاتية للموظف",
+  "Available Leave Days": "أيام الإجازة المتاحة",
+  "Basic Salary": "الراتب الأساسي",
+  "Leave Reason": "سبب الإجازة",
+  "Request Leave": "تقديم طلب إجازة",
+  "Leave request submitted.": "تم إرسال طلب الإجازة بنجاح."
 }

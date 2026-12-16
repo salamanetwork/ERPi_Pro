@@ -1,13 +1,28 @@
+import hashlib
+import hmac
+import http.client
+import json
 import operator
+import socket
+import ssl
 import time
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from backbone.access import has_permission, preload_scopes
 from backbone.models import ExperienceNotice, OutboxEvent
-from .models import AutomationExecutionLog, AutomationRule
+from backbone.services.connector_client import resolve as resolve_destination
+from .models import (
+    AutomationExecutionLog,
+    AutomationRule,
+    ScheduledAutomationJob,
+    WebhookDeliveryLog,
+    WebhookSubscription,
+)
 
 OPS = {
     "eq": operator.eq,
@@ -19,7 +34,107 @@ OPS = {
 }
 
 # Governance boundary: automation actions NEVER mutate GL entries directly.
-ALLOWED_ACTION_TYPES = frozenset({"notice", "task", "emit_event"})
+ALLOWED_ACTION_TYPES = frozenset({"notice", "task", "emit_event", "webhook"})
+
+FREQ_DELTAS = {
+    "hourly": timedelta(hours=1),
+    "daily": timedelta(days=1),
+    "weekly": timedelta(days=7),
+    "monthly": timedelta(days=30),
+}
+
+
+def compute_hmac_signature(secret_token: str, raw_body: bytes) -> str:
+    digest = hmac.new(secret_token.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return f"sha256={digest}"
+
+
+def _send_webhook_http(target_url: str, raw_body: bytes, signature: str, event_topic: str, delivery_key: str) -> tuple[int, str]:
+    u, port, ip = resolve_destination(target_url)
+    path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+    headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        "User-Agent": "ERPi-Pro-Webhook/2.47",
+        "X-ERPi-Event": event_topic,
+        "X-ERPi-Delivery": delivery_key,
+        "X-ERPi-Signature": signature,
+    }
+    conn = http.client.HTTPConnection(u.hostname, port, timeout=8)
+    try:
+        conn.sock = socket.create_connection((ip, port), timeout=8)
+        if u.scheme == "https":
+            conn.sock = ssl.create_default_context().wrap_socket(conn.sock, server_hostname=u.hostname)
+        conn.request("POST", path, body=raw_body, headers=headers)
+        resp = conn.getresponse()
+        resp.read(4096)
+        return resp.status, ""
+    finally:
+        conn.close()
+
+
+def attempt_webhook_delivery(delivery: WebhookDeliveryLog, *, transport=None) -> WebhookDeliveryLog:
+    sub = delivery.subscription
+    raw_body = json.dumps(delivery.payload, sort_keys=True, default=str).encode("utf-8")
+    sig = compute_hmac_signature(sub.secret_token, raw_body)
+    delivery.signature_header = sig
+    delivery.attempts += 1
+    sender = transport or _send_webhook_http
+    try:
+        status_code, err = sender(sub.target_url, raw_body, sig, delivery.event_topic, delivery.idempotency_key)
+        delivery.response_status = status_code
+        if 200 <= status_code < 300:
+            delivery.status = "delivered"
+            delivery.delivered_at = timezone.now()
+            delivery.next_retry_at = None
+            delivery.error_message = ""
+        else:
+            raise RuntimeError(err or f"HTTP {status_code}")
+    except Exception as exc:
+        delivery.error_message = str(exc)[:500]
+        if delivery.attempts >= max(1, sub.max_retries):
+            delivery.status = "dead_letter"
+            delivery.next_retry_at = None
+        else:
+            delivery.status = "retrying"
+            delivery.next_retry_at = timezone.now() + timedelta(seconds=min(3600, 30 * (2 ** (delivery.attempts - 1))))
+    delivery.save()
+    return delivery
+
+
+def enqueue_and_deliver_webhooks(event_topic: str, payload: dict, event_id: str, site_id=None, *, transport=None) -> list[WebhookDeliveryLog]:
+    subs = WebhookSubscription.objects.filter(is_active=True, event_topic=event_topic)
+    if site_id is not None:
+        subs = subs.filter(Q(site_id=site_id) | Q(site__isnull=True))
+    results = []
+    for sub in subs:
+        idem = f"wh:{sub.pk}:{event_topic}:{event_id}"
+        delivery, created = WebhookDeliveryLog.objects.get_or_create(
+            idempotency_key=idem,
+            defaults={
+                "subscription": sub,
+                "event_topic": event_topic,
+                "payload": payload,
+                "signature_header": "",
+                "status": "retrying",
+            },
+        )
+        if created:
+            attempt_webhook_delivery(delivery, transport=transport)
+        results.append(delivery)
+    return results
+
+
+def retry_pending_webhooks(limit: int = 25, *, transport=None) -> int:
+    now = timezone.now()
+    due = WebhookDeliveryLog.objects.select_related("subscription").filter(
+        status="retrying",
+        subscription__is_active=True,
+    ).filter(Q(next_retry_at__isnull=True) | Q(next_retry_at__lte=now))[:limit]
+    count = 0
+    for item in due:
+        attempt_webhook_delivery(item, transport=transport)
+        count += 1
+    return count
 
 
 def _resolve_path(payload: dict, path: str):
@@ -124,11 +239,25 @@ def _execute_single_action(action: dict, rule: AutomationRule, event_topic: str,
         )
         return {"type": "emit_event", "outbox_id": ev.pk, "event": target_event}
 
+    if a_type == "webhook":
+        deliveries = enqueue_and_deliver_webhooks(
+            event_topic=event_topic,
+            payload={"rule_id": rule.pk, "rule_name": rule.name, "event": event_topic, "data": payload},
+            event_id=idempotency_key,
+            site_id=rule.site_id or payload.get("site_id"),
+        )
+        return {
+            "type": "webhook",
+            "deliveries": [{"id": d.pk, "status": d.status, "response_status": d.response_status} for d in deliveries],
+        }
+
     return {"type": a_type}
 
 
 def dispatch_event(event_topic: str, payload: dict, event_id: str, site_id=None, chain_depth: int = 1) -> list:
-    """Evaluate and execute all matching active rules for an incoming event with loop & idempotency guards."""
+    """Evaluate and execute all matching active rules and webhooks for an incoming event."""
+    enqueue_and_deliver_webhooks(event_topic=event_topic, payload=payload, event_id=event_id, site_id=site_id)
+
     rules = AutomationRule.objects.filter(is_active=True, event_topic=event_topic)
     if site_id is not None:
         rules = rules.filter(Q(site_id=site_id) | Q(site__isnull=True))
@@ -211,3 +340,38 @@ def dispatch_event(event_topic: str, payload: dict, event_id: str, site_id=None,
             )
         logs.append(log)
     return logs
+
+
+def run_due_schedules(now=None) -> list[dict]:
+    now = now or timezone.now()
+    due_jobs = ScheduledAutomationJob.objects.filter(is_active=True, next_run_at__lte=now).order_by("next_run_at", "id")
+    executed = []
+    for job in due_jobs:
+        with transaction.atomic():
+            locked = ScheduledAutomationJob.objects.select_for_update().filter(pk=job.pk, is_active=True, next_run_at__lte=now).first()
+            if not locked:
+                continue
+            outcome = {"job_id": locked.pk, "name": locked.name, "job_type": locked.job_type}
+            if locked.job_type == "bi_snapshot_and_alerts":
+                from bi_analytics.services import capture_snapshot, compute_site_kpis, evaluate_thresholds
+                snap = capture_snapshot(site_id=locked.site_id, as_of=now.date())
+                kpis = compute_site_kpis(site_id=locked.site_id, as_of=now.date())
+                breaches = evaluate_thresholds(kpis, site_id=locked.site_id)
+                outcome["snapshot_id"] = snap.pk
+                outcome["breaches_count"] = len(breaches)
+            else:
+                logs = dispatch_event(
+                    event_topic=locked.event_topic or "automation.schedule.tick",
+                    payload={**(locked.payload or {}), "schedule_id": locked.pk, "site_id": locked.site_id},
+                    event_id=f"sched-{locked.pk}-{int(now.timestamp())}",
+                    site_id=locked.site_id,
+                    chain_depth=1,
+                )
+                outcome["rules_evaluated"] = len(logs)
+
+            delta = FREQ_DELTAS.get(locked.frequency, timedelta(days=1))
+            locked.last_run_at = now
+            locked.next_run_at = now + delta
+            locked.save(update_fields=["last_run_at", "next_run_at"])
+            executed.append(outcome)
+    return executed

@@ -9,7 +9,8 @@ from sales import views as sales
 from hr import directory, attendance, attendance_review, people, personal, payroll
 from . import company_profile, profile_picture
 from accounting import budgeting
-from accounting import views as finance, payable_views as ap
+from accounting import views as finance, payable_views as ap, custom_reports
+from hr import self_service as hr_self_service
 from inventory import setup as inventory_setup, views as inventory
 from purchasing import orders as purchase_orders, views as purchasing
 from workorders.approvals import templates
@@ -363,6 +364,11 @@ urlpatterns = [
     path("api/accounting/ifrs7-disclosures", finance.ifrs7_disclosures),
     path("api/accounting/ifrs13-fair-value", finance.ifrs13_fair_value),
     path("api/accounting/reports/<slug:kind>", finance.reports),
+    path("api/accounting/reports/custom-templates", custom_reports.custom_templates),
+    path("api/accounting/reports/custom-templates/<int:pk>", custom_reports.custom_template_detail),
+    path("api/accounting/reports/custom-templates/<int:pk>/run", custom_reports.run_custom_report),
+    path("api/employee/v1/self-service/overview", hr_self_service.self_service_overview),
+    path("api/employee/v1/self-service/leave-request", hr_self_service.self_service_leave_request),
     path("api/sales/catalog", sales.catalog),
     path("api/sales/customers", sales.customers),
     path("api/sales/customers/<int:pk>", sales.customer),

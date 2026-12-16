@@ -1,6 +1,43 @@
 <script setup lang="ts">
 import TableToolbar from './TableToolbar.vue'
 const pg=ref(1),ps=ref(10),term=ref(''),total=ref(0)
+const selfServiceOverview = ref<any | null>(null)
+const ssStart = ref('')
+const ssEnd = ref('')
+const ssReason = ref('')
+const ssSubmitting = ref(false)
+const ssNotice = ref('')
+
+async function loadSelfService() {
+  try {
+    selfServiceOverview.value = await api('/api/employee/v1/self-service/overview')
+  } catch {
+    selfServiceOverview.value = null
+  }
+}
+
+async function submitSelfServiceLeave() {
+  if (!ssStart.value || !ssEnd.value || !ssReason.value.trim()) return
+  ssSubmitting.value = true
+  ssNotice.value = ''
+  try {
+    await api('/api/employee/v1/self-service/leave-request', 'POST', {
+      start: ssStart.value,
+      end: ssEnd.value,
+      reason: ssReason.value.trim(),
+      paid: true,
+    })
+    ssStart.value = ''
+    ssEnd.value = ''
+    ssReason.value = ''
+    ssNotice.value = t('Leave request submitted.')
+    await loadSelfService()
+  } finally {
+    ssSubmitting.value = false
+  }
+}
+
+void loadSelfService()
 function pagedQuery(){return '?'+new URLSearchParams({page:String(pg.value),page_size:String(ps.value),q:term.value})}
 
 import { computed, ref, watch } from 'vue'
@@ -463,6 +500,21 @@ import DateInput from './DateInput.vue'
     </table></div>
     <p v-else-if="!loading">{{ t('No payslips available.') }}</p>
   </template>
+  <section v-if="selfServiceOverview" class="hr-card panel">
+    <h2>{{ t('Employee Self-Service') }}</h2>
+    <p>
+      <strong>{{ selfServiceOverview.employee?.name }}</strong> ({{ selfServiceOverview.employee?.number }}) —
+      {{ t('Available Leave Days') }}: <strong>{{ selfServiceOverview.leave_balance?.available_days }}</strong> |
+      {{ t('Basic Salary') }}: <strong>{{ selfServiceOverview.compensation?.basic }} {{ selfServiceOverview.compensation?.currency }}</strong>
+    </p>
+    <p v-if="ssNotice" role="status">{{ ssNotice }}</p>
+    <form style="display:flex;gap:.65rem;flex-wrap:wrap;align-items:center;" @submit.prevent="submitSelfServiceLeave">
+      <input v-model="ssStart" type="date" required />
+      <input v-model="ssEnd" type="date" required />
+      <input v-model="ssReason" :placeholder="t('Leave Reason')" required />
+      <button type="submit" :disabled="ssSubmitting">{{ t('Request Leave') }}</button>
+    </form>
+  </section>
   <p v-if="loading" role="status">{{ t('Loading…') }}</p>
   <p v-if="!loading && selectedId && !worker && !leave && !run">{{ t('Record not found.') }}</p>
 </template>

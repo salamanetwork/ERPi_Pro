@@ -9,7 +9,7 @@
     "en": "Event-driven smart business rules, safe predicate evaluation, automated tasks, notifications, and webhooks.",
     "ar": "قواعد أعمال ذكية مستجيبة للأحداث، تقييم شروط آمن، إشعارات ومهام تلقائية، وربط خارجي."
   },
-  "version": "2.46.0",
+  "version": "2.47.0",
   "category": "platform_core",
   "group": "Administration",
   "scope_mode": "site_scoped",
@@ -86,7 +86,9 @@
     "sales.document.posted",
     "purchasing.order.approved",
     "inventory.stock.low",
-    "bi.threshold.breached"
+    "bi_analytics.bi.threshold.breached",
+    "bi_analytics.bi.snapshot.generated",
+    "accounting.period.closed"
   ],
   "offline_requirements": [],
   "requested_service_permissions": [],

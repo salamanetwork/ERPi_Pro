@@ -2567,5 +2567,17 @@
   "Passed": "Passed",
   "Seasonality note": "Seasonality note",
   "Accounting policy changes": "Accounting policy changes",
-  "Hierarchy level": "Hierarchy level"
+  "Hierarchy level": "Hierarchy level",
+  "Custom Financial Report Builder": "Custom Financial Report Builder",
+  "Report Title (EN)": "Report Title (EN)",
+  "Report Title (AR)": "Report Title (AR)",
+  "Account Prefixes (e.g. 4,5)": "Account Prefixes (e.g. 4,5)",
+  "Save Report Template": "Save Report Template",
+  "Net Balance": "Net Balance",
+  "Employee Self-Service": "Employee Self-Service",
+  "Available Leave Days": "Available Leave Days",
+  "Basic Salary": "Basic Salary",
+  "Leave Reason": "Leave Reason",
+  "Request Leave": "Request Leave",
+  "Leave request submitted.": "Leave request submitted."
 }

@@ -2355,3 +2355,31 @@ class FairValueMeasurement(models.Model):
 
 
 from . import signals as _accounting_signals  # noqa: E402,F401
+
+
+class CustomReportTemplate(models.Model):
+    FORMAT_CHOICES = [
+        ("json", "JSON"),
+        ("csv", "CSV"),
+        ("xlsx", "Excel XLSX"),
+        ("pdf", "PDF"),
+    ]
+
+    name_en = models.CharField(max_length=160)
+    name_ar = models.CharField(max_length=160, blank=True, default="")
+    description = models.TextField(blank=True, default="")
+    currency = models.CharField(max_length=3, default="AED")
+    account_kinds = models.JSONField(default=list, blank=True)
+    account_code_prefixes = models.JSONField(default=list, blank=True)
+    cost_center_code = models.CharField(max_length=24, blank=True, default="")
+    default_format = models.CharField(max_length=8, choices=FORMAT_CHOICES, default="xlsx")
+    is_active = models.BooleanField(default=True)
+    created_by = models.CharField(max_length=150, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-id"]
+
+    def __str__(self):
+        return self.name_en

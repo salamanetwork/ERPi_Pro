@@ -72,6 +72,49 @@ const reportTerm = ref('')
 const filters = ref<Filters>({})
 const cards = ref<Report[]>([])
 const report = ref<Report>()
+const customTemplates = ref<any[]>([])
+const customNameEn = ref('')
+const customNameAr = ref('')
+const customKinds = ref<string[]>(['revenue', 'expense'])
+const customPrefixes = ref('')
+const customFrom = ref(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().slice(0, 10))
+const customTo = ref(new Date().toISOString().slice(0, 10))
+const customResult = ref<any | null>(null)
+const customSaving = ref(false)
+
+async function loadCustomTemplates() {
+  try {
+    const res = await api<{ items: any[] }>('/api/accounting/reports/custom-templates')
+    customTemplates.value = res.items || []
+  } catch {
+    customTemplates.value = []
+  }
+}
+
+async function createCustomTemplate() {
+  if (!customNameEn.value.trim()) return
+  customSaving.value = true
+  try {
+    await api('/api/accounting/reports/custom-templates', 'POST', {
+      name_en: customNameEn.value.trim(),
+      name_ar: customNameAr.value.trim(),
+      account_kinds: customKinds.value,
+      account_code_prefixes: customPrefixes.value.split(',').map(s => s.trim()).filter(Boolean),
+    })
+    customNameEn.value = ''
+    customNameAr.value = ''
+    customPrefixes.value = ''
+    await loadCustomTemplates()
+  } finally {
+    customSaving.value = false
+  }
+}
+
+async function previewCustomTemplate(id: number) {
+  customResult.value = await api(`/api/accounting/reports/custom-templates/${id}/run?format=json&from=${customFrom.value}&to=${customTo.value}`)
+}
+
+void loadCustomTemplates()
 const choices = ref<Record<string, {id:number;name:string}[]>>({})
 const busy = ref(false)
 const error = ref('')
@@ -181,7 +224,64 @@ const ratio = (row: Report) => row.on_time === undefined ? '' :
       </section>
     </div>
     <RouterLink v-if="board === 'finance' && available('sales.view','sales')" to="/sales/aging">{{ t('Operational AR aging') }}</RouterLink>
-  </template>
+  
+  <section class="panel approval-section" style="margin-top:1.5rem;">
+    <h2>{{ t('Custom Financial Report Builder') }}</h2>
+    <form style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.65rem;margin-block:.75rem;" @submit.prevent="createCustomTemplate">
+      <input v-model="customNameEn" :placeholder="t('Report Title (EN)')" required />
+      <input v-model="customNameAr" :placeholder="t('Report Title (AR)')" />
+      <input v-model="customPrefixes" :placeholder="t('Account Prefixes (e.g. 4,5)')" />
+      <select v-model="customKinds" multiple style="min-height:3.2rem;">
+        <option value="asset">asset</option>
+        <option value="liability">liability</option>
+        <option value="equity">equity</option>
+        <option value="revenue">revenue</option>
+        <option value="expense">expense</option>
+      </select>
+      <button type="submit" :disabled="customSaving">{{ t('Save Report Template') }}</button>
+    </form>
+    <div style="display:flex;gap:.65rem;flex-wrap:wrap;align-items:center;margin-bottom:.75rem;">
+      <label>{{ t('From') }} <input v-model="customFrom" type="date" /></label>
+      <label>{{ t('To') }} <input v-model="customTo" type="date" /></label>
+    </div>
+    <table v-if="customTemplates.length">
+      <thead>
+        <tr>
+          <th>{{ t('Report Title (EN)') }}</th>
+          <th>{{ t('Account Prefixes (e.g. 4,5)') }}</th>
+          <th>{{ t('Actions') }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="tpl in customTemplates" :key="tpl.id">
+          <td><strong>{{ tpl.name_en }}</strong> <span v-if="tpl.name_ar">({{ tpl.name_ar }})</span></td>
+          <td><code>{{ (tpl.account_code_prefixes || []).join(', ') || '*' }}</code></td>
+          <td style="display:flex;gap:.45rem;flex-wrap:wrap;">
+            <button type="button" @click="previewCustomTemplate(tpl.id)">{{ t('Preview') }}</button>
+            <a :href="`/api/accounting/reports/custom-templates/${tpl.id}/run?format=xlsx&from=${customFrom}&to=${customTo}`">XLSX</a>
+            <a :href="`/api/accounting/reports/custom-templates/${tpl.id}/run?format=pdf&from=${customFrom}&to=${customTo}`">PDF</a>
+            <a :href="`/api/accounting/reports/custom-templates/${tpl.id}/run?format=csv&from=${customFrom}&to=${customTo}`">CSV</a>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <div v-if="customResult" style="margin-top:1rem;">
+      <p><strong>{{ customResult.template?.name_en }}</strong> — {{ t('Net Balance') }}: {{ customResult.totals?.net_balance }} {{ customResult.template?.currency }}</p>
+      <table v-if="customResult.rows?.length">
+        <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Debit') }}</th><th>{{ t('Credit') }}</th><th>{{ t('Balance') }}</th></tr></thead>
+        <tbody>
+          <tr v-for="r in customResult.rows" :key="r.account_id">
+            <td><code>{{ r.code }}</code></td>
+            <td>{{ r.name }}</td>
+            <td>{{ r.debit }}</td>
+            <td>{{ r.credit }}</td>
+            <td>{{ r.balance }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</template>
   <template v-else-if="report">
     <p>{{ basisText(report.basis) }}</p>
     <dl v-if="Object.keys(report.filters).length">
