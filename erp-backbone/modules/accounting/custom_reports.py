@@ -259,6 +259,8 @@ def render_pdf_bytes(report: dict) -> bytes:
     from PIL import Image, ImageDraw, ImageFont, features
 
     font_path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    if not font_path.exists():
+        font_path = Path(__file__).resolve().parents[1] / "subscriptions" / "fonts" / "DejaVuSans.ttf"
     if not font_path.exists() or not features.check("raqm"):
         raise Problem("report_requires_dejavu_and_raqm", 503)
     font = ImageFont.truetype(str(font_path), 21)

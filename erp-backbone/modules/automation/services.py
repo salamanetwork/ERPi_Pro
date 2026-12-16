@@ -111,7 +111,7 @@ def attempt_webhook_delivery(delivery, *, transport=None, manual=False):
     return delivery
 
 
-def enqueue_and_deliver_webhooks(event_topic: str, payload: dict, event_id: str, site_id=None, *, transport=None) -> list[WebhookDeliveryLog]:
+def enqueue_and_deliver_webhooks(event_topic: str, payload: dict, event_id: str, site_id=None, *, transport=None, legacy_id=None) -> list[WebhookDeliveryLog]:
     subs = WebhookSubscription.objects.filter(is_active=True, event_topic=event_topic)
     if site_id is not None:
         subs = subs.filter(Q(site_id=site_id) | Q(site__isnull=True))
@@ -120,6 +120,15 @@ def enqueue_and_deliver_webhooks(event_topic: str, payload: dict, event_id: str,
     results = []
     for sub in subs:
         idem = f"wh:{sub.pk}:{event_topic}:{event_id}"
+        if len(idem) > 180:
+            idem = "wh:" + hashlib.sha256(idem.encode()).hexdigest()
+        if legacy_id is not None:
+            old = WebhookDeliveryLog.objects.filter(
+                idempotency_key=f"wh:{sub.pk}:{event_topic}:{legacy_id}", subscription=sub
+            ).first()
+            if old and old.payload.get("site_id", site_id) == site_id:
+                results.append(old)
+                continue
         delivery, created = WebhookDeliveryLog.objects.get_or_create(
             idempotency_key=idem,
             defaults={
@@ -268,8 +277,13 @@ def _execute_single_action(action: dict, rule: AutomationRule, event_topic: str,
 
 def dispatch_event(event_topic: str, payload: dict, event_id: str, site_id=None, chain_depth: int = 1) -> list:
     """Evaluate and execute all matching active rules and webhooks for an incoming event."""
+    original_id = event_id
+    if site_id is not None:
+        # External event IDs need only be unique within their site.
+        event_id = hashlib.sha256(f"{site_id}:{event_topic}:{event_id}".encode()).hexdigest()[:32]
     payload = {**payload, "site_id": site_id}
-    enqueue_and_deliver_webhooks(event_topic=event_topic, payload=payload, event_id=event_id, site_id=site_id)
+    enqueue_and_deliver_webhooks(event_topic=event_topic, payload=payload, event_id=event_id, site_id=site_id,
+                                  legacy_id=original_id if site_id is not None else None)
 
     rules = AutomationRule.objects.filter(is_active=True, event_topic=event_topic)
     if site_id is not None:
@@ -280,7 +294,13 @@ def dispatch_event(event_topic: str, payload: dict, event_id: str, site_id=None,
     logs = []
     for rule in rules:
         idem_key = f"{event_topic}:{event_id}:rule-{rule.pk}"
+        if len(idem_key) > 80:
+            idem_key = hashlib.sha256(idem_key.encode()).hexdigest()
         existing = AutomationExecutionLog.objects.filter(idempotency_key=idem_key).first()
+        if not existing:
+            existing = AutomationExecutionLog.objects.filter(
+                idempotency_key=f"{event_topic}:{original_id}:rule-{rule.pk}", site_id=site_id
+            ).first()
         if existing:
             logs.append(existing)
             continue
