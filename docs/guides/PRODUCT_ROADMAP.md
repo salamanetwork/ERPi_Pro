@@ -1,3 +1,8 @@
+## Latest Certified Release — `v2.46.0` (2026-12-16)
+- **Executive BI & Workflow Automation Delivered:** Added `bi_analytics` (liquidity KPIs, 30/60/90-day cash flow forecasting across AR/AP/IFRS 16 leases, site benchmarking, threshold alerts, CSV export) and `automation` (safe JSON predicate rule engine, idempotent event dispatcher with loop guard, dry-run/live simulator, execution audit logs) with full Vue 3 UI pages (`902` Vite modules, `2,569` synchronized keys across `14` locales, `6/6` module unit tests passing).
+
+---
+
 ## Latest Certified Release — `v2.45.0` (2026-12-15)
 - **100% Unified Frontend UI Standardization & Verified IFRS/IAS Closure Completed:** Completed `.section-tabs`, default page size `10`, `TableToolbar`, and instant `fuzzyMatches` search across all modules and detail views (`v2.39.0`–`v2.45.0`, `896` Vite modules, `2,569` synchronized keys across `14` locales), building on the `v2.38.1` accounting closure (`261 / 261` tests passing, `18 / 18 CLEAN` subledger reconciliation invariants, `IAS 34` / `IFRS 7` / `IFRS 13`).
 

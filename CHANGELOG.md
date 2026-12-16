@@ -1,3 +1,12 @@
+## v2.46.0 Official Release — Executive BI & Workflow Automation Modules (2026-12-16)
+- **Branch, Tag & `.erp-release`:** `master` | `v2.46.0` | `.erp-release`: `2.46.0`
+- **Key Deliverables:**
+  - **Executive BI & Cash Flow Forecasting (`modules/bi_analytics`):** Real-time liquidity & MTD profitability KPIs, 30/60/90-day cash flow forecast across open AR invoices, AP supplier invoices, and IFRS 16 lease schedules, site-to-site benchmarking, threshold breach alerts (`OutboxEvent`), snapshot capture, CSV export, and Vue 3 dashboard (`modules/bi_analytics/ui/ModulePage.vue`).
+  - **Workflow Automation & Smart Rules (`modules/automation`):** Safe JSON predicate evaluator (`evaluate_predicate`), idempotent event dispatcher (`dispatch_event`) with chain-depth loop prevention, permitted actions (`notice`, `task`, `emit_event`), dry-run/live rule trigger simulator, execution audit logs, and Vue 3 studio (`modules/automation/ui/ModulePage.vue`).
+  - **Verification & Build:** `6/6` module tests passing (`bi_analytics` + `automation`), `2,569` paired i18n keys across `14` locales (`en.json` & `ar.json` updated), `vue-tsc --noEmit` clean, and `vite build` (`902` modules) passing.
+
+---
+
 ## v2.45.0 Official Release — Complete 100% Frontend UI Standardization (`v2.39.0` – `v2.45.0`) (2026-12-15)
 - **Branch, Tag & `.erp-release`:** `master` (`460f4c0`) | `v2.45.0` | `.erp-release`: `2.45.0`
 - **Key Deliverables (`v2.39.0` → `v2.45.0`):**
