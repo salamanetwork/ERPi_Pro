@@ -21,12 +21,14 @@ def _require_perm(user, perm, site_id=None):
     preload_scopes(user)
     if user.is_superuser:
         return
-    if not has_permission(user, perm, site_id if site_id is not None else ...):
+    if not has_permission(user, perm, site_id if site_id is not None or perm == "bi.configure" else ...):
         raise Problem("forbidden", 403)
 
 
 def _permitted_site_ids(user, perm):
     preload_scopes(user)
+    if user.is_superuser:
+        return None
     allowed = scopes(user, perm)
     if None in allowed:
         return None

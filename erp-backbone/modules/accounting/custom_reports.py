@@ -13,11 +13,10 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 
 from backbone.access import audit, has_permission, preload_scopes, scopes
-from backbone.company_profile import branding
 from backbone.http import Problem, endpoint
-from .models import Account, CustomReportTemplate, Line
+from .models import Account, CustomReportTemplate, Ledger, Line
 
-VALID_KINDS = frozenset({"asset", "liability", "equity", "revenue", "expense"})
+VALID_KINDS = frozenset({"asset", "liability", "equity", "revenue", "income", "expense"})
 
 
 def _q2(val) -> Decimal:
@@ -36,13 +35,40 @@ def _require_accounting(user, perm="accounting.view"):
     preload_scopes(user)
     if user.is_superuser:
         return
-    if not has_permission(user, perm, ...):
+    if not has_permission(user, perm, None if perm == "accounting.setup" else ...):
         raise Problem("forbidden", 403)
 
 
+def report_scope(user, site_id):
+    if user is None:
+        raise Problem("forbidden", 403)
+    allowed = {None} if user.is_superuser else scopes(user, "accounting.view")
+    if not allowed or (site_id is not None and None not in allowed and site_id not in allowed):
+        raise Problem("forbidden", 403)
+    if site_id is not None:
+        return [site_id]
+    return None if None in allowed else list(allowed)
+
+
+def resolve_ledger(currency):
+    # accounting.services activates the canonical ledger at pk=1.
+    ledger = Ledger.objects.filter(pk=1, activated_at__isnull=False).first()
+    if not ledger or (currency and ledger.currency != currency):
+        raise Problem("report_ledger_currency_mismatch", 409)
+    return ledger
+
+
 def evaluate_custom_report(template: CustomReportTemplate, *, date_from: date, date_to: date, site_id: int | None = None, user=None) -> dict:
-    accounts = Account.objects.filter(detail=True, active=True).order_by("code")
-    kinds = [k for k in (template.account_kinds or []) if k in VALID_KINDS]
+    permitted = report_scope(user, site_id)
+    if date_from > date_to:
+        raise Problem("invalid_date_range", 400)
+    ledger = resolve_ledger(template.currency)
+    accounts = Account.objects.filter(detail=True, ledger=ledger).order_by("code")
+    kinds = list(template.account_kinds or [])
+    if any(k not in VALID_KINDS for k in kinds):
+        raise Problem("invalid_account_kind", 400)
+    if "revenue" in kinds and "income" not in kinds:
+        kinds.append("income")
     if kinds:
         accounts = accounts.filter(kind__in=kinds)
 
@@ -55,39 +81,49 @@ def evaluate_custom_report(template: CustomReportTemplate, *, date_from: date, d
 
     lines = Line.objects.filter(
         entry__posted_at__isnull=False,
-        entry__date__gte=date_from,
+        entry__ledger=ledger,
         entry__date__lte=date_to,
         account__in=accounts,
     )
-    if site_id is not None:
-        lines = lines.filter(site_id=site_id)
-    elif user is not None and not user.is_superuser:
-        allowed = scopes(user, "accounting.view")
-        if None not in allowed:
-            lines = lines.filter(site_id__in=[s for s in allowed if s is not None])
-
+    if permitted is not None:
+        lines = lines.filter(site_id__in=permitted)
     if template.cost_center_code:
-        lines = lines.filter(reference__code=template.cost_center_code)
+        lines = lines.filter(cost_center__code=template.cost_center_code, cost_center__ledger=ledger)
 
+    period = Q(entry__date__gte=date_from)
     totals_by_acc = {
-        row["account_id"]: _q2(row["net"])
-        for row in lines.values("account_id").annotate(net=Sum("amount"))
+        row["account_id"]: row
+        for row in lines.order_by().values("account_id").annotate(
+            opening=Sum("amount", filter=Q(entry__date__lt=date_from)),
+            debits=Sum("amount", filter=period & Q(amount__gt=0)),
+            credits=Sum("amount", filter=period & Q(amount__lt=0)),
+        )
     }
-
     rows = []
     grand_debit = Decimal("0.00")
     grand_credit = Decimal("0.00")
     net_total = Decimal("0.00")
 
-    for acc in accounts:
-        raw = totals_by_acc.get(acc.pk, Decimal("0.00"))
-        debit = raw if raw > Decimal("0.00") else Decimal("0.00")
-        credit = -raw if raw < Decimal("0.00") else Decimal("0.00")
-        natural = -raw if acc.kind in ("liability", "equity", "revenue") else raw
+    pnl = bool(kinds) and set(kinds) <= {"income", "revenue", "expense"}
+    opening_total = Decimal("0.00")
+    for acc in accounts.filter(pk__in=totals_by_acc):
+        values = totals_by_acc[acc.pk]
+        if pnl and values["debits"] is None and values["credits"] is None:
+            continue
+        opening = Decimal("0.00") if pnl else _q2(values["opening"])
+        debit = _q2(values["debits"])
+        credit = _q2(values["credits"]).copy_abs()
+        # P&L templates measure activity only. Ledger balances are debit-positive.
+        raw = debit - credit
+        natural = raw + opening
+        if pnl:
+            natural = -raw
         grand_debit += debit
         grand_credit += credit
+        opening_total += opening
         net_total += natural
         rows.append({
+            "opening": f"{opening:.2f}",
             "account_id": acc.pk,
             "code": acc.code,
             "name": acc.name,
@@ -103,12 +139,15 @@ def evaluate_custom_report(template: CustomReportTemplate, *, date_from: date, d
             "id": template.pk,
             "name_en": template.name_en,
             "name_ar": template.name_ar,
-            "currency": template.currency,
+            "currency": ledger.currency,
+            "ledger_id": ledger.pk,
+            "basis": "period_result" if pnl else "signed_closing",
             "cost_center_code": template.cost_center_code,
         },
         "period": {"from": date_from.isoformat(), "to": date_to.isoformat(), "site_id": site_id},
         "rows": rows,
         "totals": {
+            "opening": f"{opening_total:.2f}",
             "debit": f"{grand_debit:.2f}",
             "credit": f"{grand_credit:.2f}",
             "net_balance": f"{net_total:.2f}",
@@ -134,7 +173,7 @@ def render_xlsx_bytes(report: dict) -> bytes:
         [title],
         [period_str],
         [],
-        ["Account Code", "Account Name", "Kind", "IFRS 18", "Debit", "Credit", "Balance"],
+        ["Account Code", "Account Name", "Kind", "IFRS 18", "Opening (Dr+)", "Debit", "Credit", "Balance"],
     ]
     for r in report["rows"]:
         sheet_rows.append([
@@ -142,18 +181,20 @@ def render_xlsx_bytes(report: dict) -> bytes:
             r["name"],
             r["kind"],
             r["ifrs18_category"],
-            float(r["debit"]),
-            float(r["credit"]),
-            float(r["balance"]),
+            Decimal(r["opening"]),
+            Decimal(r["debit"]),
+            Decimal(r["credit"]),
+            Decimal(r["balance"]),
         ])
     sheet_rows.append([
         "TOTAL",
         "",
         "",
         "",
-        float(report["totals"]["debit"]),
-        float(report["totals"]["credit"]),
-        float(report["totals"]["net_balance"]),
+        Decimal(report["totals"]["opening"]),
+        Decimal(report["totals"]["debit"]),
+        Decimal(report["totals"]["credit"]),
+        Decimal(report["totals"]["net_balance"]),
     ])
 
     xml_rows = []
@@ -161,7 +202,7 @@ def render_xlsx_bytes(report: dict) -> bytes:
         cells = []
         for c_idx, val in enumerate(row):
             ref = f"{_col_letter(c_idx)}{r_idx}"
-            if isinstance(val, (int, float)):
+            if isinstance(val, (int, Decimal)):
                 cells.append(f'<c r="{ref}" t="n"><v>{val}</v></c>')
             else:
                 cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{escape(str(val))}</t></is></c>')
@@ -212,61 +253,56 @@ def render_xlsx_bytes(report: dict) -> bytes:
     return buf.getvalue()
 
 
-def _pdf_escape(text: str) -> str:
-    ascii_safe = "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in str(text))
-    return ascii_safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-
-
 def render_pdf_bytes(report: dict) -> bytes:
-    """Generate a valid standard PDF 1.4 financial report document in memory."""
-    comp = branding().get("company_name") or "ERPi Pro Enterprise"
-    lines = [
-        f"{comp} - Custom Financial Report",
-        f"Report: {report['template']['name_en']}",
-        f"Period: {report['period']['from']} to {report['period']['to']} | Currency: {report['template']['currency']}",
-        "-" * 78,
-        f"{'Code':<12} {'Account Name':<32} {'Kind':<10} {'Debit':>10} {'Credit':>10} {'Balance':>12}",
-        "-" * 78,
-    ]
-    for r in report["rows"][:45]:
-        lines.append(
-            f"{r['code'][:11]:<12} {r['name'][:31]:<32} {r['kind'][:9]:<10} {r['debit']:>10} {r['credit']:>10} {r['balance']:>12}"
-        )
-    lines.append("-" * 78)
-    lines.append(
-        f"{'TOTAL':<56} {report['totals']['debit']:>10} {report['totals']['credit']:>10} {report['totals']['net_balance']:>12}"
-    )
+    """Rasterize shaped Arabic and Latin text one page at a time using Pillow."""
+    from pathlib import Path
+    from PIL import Image, ImageDraw, ImageFont, features
 
-    content_ops = ["BT", "/F1 9 Tf", "40 790 Td", "13 TL"]
-    for idx, line in enumerate(lines):
-        esc = _pdf_escape(line)
-        if idx == 0:
-            content_ops.append(f"({esc}) Tj")
-        else:
-            content_ops.append(f"T* ({esc}) Tj")
-    content_ops.append("ET")
-    stream_bytes = "\n".join(content_ops).encode("latin-1", errors="replace")
+    font_path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    if not font_path.exists() or not features.check("raqm"):
+        raise Problem("report_requires_dejavu_and_raqm", 503)
+    font = ImageFont.truetype(str(font_path), 21)
+    template = report["template"]
+    period = report["period"]
+    rows = report["rows"]
+    output = io.BytesIO()
+    limit = 30
+    pages = max(1, (len(rows) + limit - 1) // limit)
+    for page in range(pages):
+        image = Image.new("RGB", (1800, 1320), "white")
+        draw = ImageDraw.Draw(image)
 
-    objects = [
-        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
-        f"4 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("ascii") + stream_bytes + b"\nendstream\nendobj\n",
-        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
-    ]
+        def cell(x, y, width, value, right=False):
+            label = str(value)
+            length = font.getlength(label)
+            face = font
+            if length > width:
+                face = font.font_variant(size=max(6, int(21 * width / length)))
+            draw.text((x + width if right else x, y), label, font=face, fill="#142536",
+                      anchor="rt" if right else "lt")
 
-    pdf = bytearray(b"%PDF-1.4\n")
-    offsets = [0]
-    for obj in objects:
-        offsets.append(len(pdf))
-        pdf.extend(obj)
-    xref_start = len(pdf)
-    pdf.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
-    pdf.extend(b"0000000000 65535 f \n")
-    for off in offsets[1:]:
-        pdf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
-    pdf.extend(f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_start}\n%%EOF\n".encode("ascii"))
-    return bytes(pdf)
+        cell(40, 30, 1700, f"{template['name_en']}  {template['name_ar']}")
+        cell(40, 70, 1700, f"{period['from']} - {period['to']}   {template['currency']}   "
+             f"{template['basis']}   |   {page + 1}/{pages}")
+        columns = [("code", "Code", 180), ("name", "Account", 480),
+                   ("opening", "Opening (Dr+)", 260), ("debit", "Debit", 260),
+                   ("credit", "Credit", 260), ("balance", "Balance", 260)]
+
+        def line(y, row=None):
+            x = 40
+            for key, title, width in columns:
+                cell(x, y, width - 12, title if row is None else row[key], x >= 700)
+                x += width
+
+        line(120)
+        for index, row in enumerate(rows[page * limit:(page + 1) * limit]):
+            line(164 + index * 36, row)
+        if page == pages - 1:
+            line(1260, {**report["totals"], "code": "TOTAL", "name": "",
+                        "balance": report["totals"]["net_balance"]})
+        image.save(output, format="PDF", resolution=150, quality=92, append=page > 0)
+        image.close()
+    return output.getvalue()
 
 
 def _serialize_template(t: CustomReportTemplate) -> dict:
@@ -302,11 +338,12 @@ def custom_templates(request):
     if fmt not in {"json", "csv", "xlsx", "pdf"}:
         fmt = "xlsx"
 
+    ledger = resolve_ledger((data.get("currency") or "").strip().upper())
     tpl = CustomReportTemplate.objects.create(
         name_en=name_en,
         name_ar=(data.get("name_ar") or "").strip(),
         description=(data.get("description") or "").strip(),
-        currency=(data.get("currency") or "AED").strip().upper()[:3] or "AED",
+        currency=ledger.currency,
         account_kinds=kinds,
         account_code_prefixes=prefixes,
         cost_center_code=(data.get("cost_center_code") or "").strip()[:24],
@@ -356,7 +393,10 @@ def run_custom_report(request, pk: int):
     except ValueError:
         raise Problem("invalid_date_range", 400)
     site_param = request.GET.get("site_id")
-    site_id = int(site_param) if site_param else None
+    try:
+        site_id = int(site_param) if site_param else None
+    except ValueError:
+        raise Problem("invalid_site", 400)
     fmt = (request.GET.get("format") or "json").lower()
 
     report = evaluate_custom_report(tpl, date_from=date_from, date_to=date_to, site_id=site_id, user=request.user)
@@ -367,10 +407,10 @@ def run_custom_report(request, pk: int):
         resp["Content-Disposition"] = f'attachment; filename="{filename_base}.csv"'
         resp.write("\ufeff")
         writer = csv.writer(resp)
-        writer.writerow(["Account Code", "Account Name", "Kind", "IFRS 18", "Debit", "Credit", "Balance"])
+        writer.writerow(["Account Code", "Account Name", "Kind", "IFRS 18", "Opening (Dr+)", "Debit", "Credit", "Balance"])
         for r in report["rows"]:
-            writer.writerow([r["code"], r["name"], r["kind"], r["ifrs18_category"], r["debit"], r["credit"], r["balance"]])
-        writer.writerow(["TOTAL", "", "", "", report["totals"]["debit"], report["totals"]["credit"], report["totals"]["net_balance"]])
+            writer.writerow([r["code"], r["name"], r["kind"], r["ifrs18_category"], r["opening"], r["debit"], r["credit"], r["balance"]])
+        writer.writerow(["TOTAL", "", "", "", report["totals"]["opening"], report["totals"]["debit"], report["totals"]["credit"], report["totals"]["net_balance"]])
         return resp
 
     if fmt == "xlsx":

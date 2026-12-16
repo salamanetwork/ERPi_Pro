@@ -268,11 +268,12 @@ const ratio = (row: Report) => row.on_time === undefined ? '' :
     <div v-if="customResult" style="margin-top:1rem;">
       <p><strong>{{ customResult.template?.name_en }}</strong> — {{ t('Net Balance') }}: {{ customResult.totals?.net_balance }} {{ customResult.template?.currency }}</p>
       <table v-if="customResult.rows?.length">
-        <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Debit') }}</th><th>{{ t('Credit') }}</th><th>{{ t('Balance') }}</th></tr></thead>
+        <thead><tr><th>{{ t('Code') }}</th><th>{{ t('Name') }}</th><th>{{ t('Opening balance') }}</th><th>{{ t('Debit') }}</th><th>{{ t('Credit') }}</th><th>{{ t('Balance') }}</th></tr></thead>
         <tbody>
           <tr v-for="r in customResult.rows" :key="r.account_id">
             <td><code>{{ r.code }}</code></td>
             <td>{{ r.name }}</td>
+            <td>{{ r.opening }}</td>
             <td>{{ r.debit }}</td>
             <td>{{ r.credit }}</td>
             <td>{{ r.balance }}</td>
