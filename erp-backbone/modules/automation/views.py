@@ -33,16 +33,18 @@ def _body(request):
     return json.loads(request.body.decode("utf-8"))
 
 
-def _require_perm(user, perm, site_id=None):
+def _require_perm(user, perm, site_id=...):
     preload_scopes(user)
     if user.is_superuser:
         return
-    if not has_permission(user, perm, site_id if site_id is not None else ...):
+    if not has_permission(user, perm, site_id):
         raise Problem("forbidden", 403)
 
 
 def _permitted_site_ids(user, perm):
     preload_scopes(user)
+    if user.is_superuser:
+        return None
     allowed = scopes(user, perm)
     if None in allowed:
         return None
@@ -255,6 +257,7 @@ def schedules(request):
 @endpoint("POST")
 def run_schedules_now(request):
     _require_perm(request.user, "automation.execute")
+    _require_perm(request.user, "automation.execute", None)
     executed = run_due_schedules()
     return {"executed_count": len(executed), "results": executed}
 
@@ -319,6 +322,9 @@ def webhook_deliveries(request):
     _require_perm(request.user, "automation.view")
     status_filter = request.GET.get("status")
     qs = WebhookDeliveryLog.objects.select_related("subscription").all()
+    permitted = _permitted_site_ids(request.user, "automation.view")
+    if permitted is not None:
+        qs = qs.filter(subscription__site_id__in=permitted)
     if status_filter:
         qs = qs.filter(status=status_filter)
     return {
