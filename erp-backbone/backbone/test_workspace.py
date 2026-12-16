@@ -143,3 +143,39 @@ class WorkspaceTests(TestCase):
         self.assertIsNone(self.client.get("/api/profile").json()["employee_number"])
         self.permit("hr.self", site=self.site)
         self.assertEqual(self.client.get("/api/profile").json()["employee_number"], "E1")
+
+    def test_site_scoped_user_counters_and_notifications_with_siteless_notice(self):
+        from backbone.access import visible
+        from backbone.services.experience import definition
+        from planner.models import InternalMessage
+
+        ModuleState.objects.get_or_create(module_id="planner", defaults={"enabled": True})
+        self.permit("planner.view", site=self.site)
+
+        sender = get_user_model().objects.create_user("sender_u")
+        msg = InternalMessage.objects.create(sender=sender, recipient=self.user, body="Scoped notice test")
+
+        # Verify visible() does not raise FieldError on siteless models for site-scoped users
+        qs = visible(InternalMessage.objects.all(), self.user, "planner.view")
+        self.assertEqual(qs.count(), 1)
+
+        # Find the registered notice kind for InternalMessage (if registered) and verify endpoints
+        for kind in ("internal_message", "message", "planner_message", "dm"):
+            try:
+                spec = definition(kind)
+            except Exception:
+                continue
+            if spec.model is InternalMessage:
+                ExperienceNotice.objects.create(
+                    user=self.user,
+                    kind=kind,
+                    object_id=msg.pk,
+                    event="created",
+                    key=f"{kind}:{msg.pk}",
+                )
+                break
+
+        r_counters = self.client.get("/api/workspace/counters")
+        self.assertEqual(r_counters.status_code, 200)
+        r_notices = self.client.get("/api/notifications?limit=5")
+        self.assertEqual(r_notices.status_code, 200)

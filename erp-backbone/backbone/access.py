@@ -62,7 +62,12 @@ def has_permission(user, permission, site_id=...):
 
 def visible(queryset, user, permission):
     allowed = scopes(user, permission)
-    return queryset if None in allowed else queryset.filter(site_id__in=allowed)
+    if None in allowed:
+        return queryset
+    if not allowed:
+        return queryset.none()
+    has_site = any(f.name in ("site", "site_id") for f in queryset.model._meta.get_fields())
+    return queryset.filter(site_id__in=allowed) if has_site else queryset
 
 
 def audit(user, action, target):
