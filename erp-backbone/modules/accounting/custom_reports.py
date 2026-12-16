@@ -270,6 +270,7 @@ def render_pdf_bytes(report: dict) -> bytes:
     output = io.BytesIO()
     limit = 30
     pages = max(1, (len(rows) + limit - 1) // limit)
+    rendered_pages = []
     for page in range(pages):
         image = Image.new("RGB", (1800, 1320), "white")
         draw = ImageDraw.Draw(image)
@@ -302,8 +303,19 @@ def render_pdf_bytes(report: dict) -> bytes:
         if page == pages - 1:
             line(1260, {**report["totals"], "code": "TOTAL", "name": "",
                         "balance": report["totals"]["net_balance"]})
-        image.save(output, format="PDF", resolution=150, quality=92, append=page > 0)
-        image.close()
+        rendered_pages.append(image)
+    try:
+        rendered_pages[0].save(
+            output,
+            format="PDF",
+            save_all=True,
+            append_images=rendered_pages[1:],
+            resolution=150,
+            quality=92,
+        )
+    finally:
+        for img in rendered_pages:
+            img.close()
     return output.getvalue()
 
 

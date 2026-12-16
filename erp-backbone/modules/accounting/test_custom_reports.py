@@ -133,3 +133,27 @@ class FinancialReports(TestCase):
             xml = ElementTree.fromstring(book.read("xl/worksheets/sheet1.xml"))
         self.assertEqual(len(xml.findall(".//{*}row")), 8)
         self.assertIn("حساب R400", "".join(xml.itertext()))
+
+    def test_multipage_arabic_pdf_renders_without_trailer_loop(self):
+        import re
+        from accounting.custom_reports import render_pdf_bytes
+
+        report = self.run_report()
+        base_row = dict(report["rows"][0])
+        report["title_ar"] = "تقرير ١٠٠ حساب عربي متعدد الصفحات"
+        report["rows"] = [
+            {
+                **base_row,
+                "code": f"6{idx:04d}",
+                "name": f"مصروف تشغيلي عربي رقم {idx}",
+                "debit": "10.00",
+                "credit": "0.00",
+                "balance": "10.00",
+            }
+            for idx in range(1, 101)
+        ]
+
+        pdf_bytes = render_pdf_bytes(report)
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+        self.assertTrue(pdf_bytes.rstrip().endswith(b"%%EOF"))
+        self.assertEqual(len(re.findall(rb"/Type\s*/Page\b", pdf_bytes)), 4)
