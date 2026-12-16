@@ -5,6 +5,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { api, ApiError, allows, type CompanyBrand, type Module, type ModuleView, type Workspace } from './api'
 import { SUPPORTED_LOCALES, currentLocaleMeta, getLocaleDir, isRtl, locale, localizedText, message, t } from './i18n'
 import { setSystemNoticeMode, syncNoticeUser, systemNoticeMode } from './notificationPreferences'
+import { useAppearance } from './appearance'
+import ApplicationsPage from './ApplicationsPage.vue'
+import './appearance.css'
 import WorkspacePage from './WorkspacePage.vue'
 import SidebarNavigation from './SidebarNavigation.vue'
 import AppFooter from './AppFooter.vue'
@@ -207,6 +210,7 @@ onBeforeUnmount(() => {
 })
 const preferredDark = matchMedia('(prefers-color-scheme: dark)')
 const systemDark = ref(preferredDark.matches)
+const studio = useAppearance(workspace, systemDark)
 const syncTheme = () => { systemDark.value = preferredDark.matches }
 const page = computed(() => route.name ?? 'home')
 const extension = computed(() => workspaceExtensions.find(item => item.id === page.value))
@@ -303,10 +307,9 @@ onBeforeUnmount(() => {
 })
 
 
-watch([locale, systemDark, () => workspace.value?.theme], ([language, dark, theme]) => {
+watch(locale, language => {
   document.documentElement.lang = language
   document.documentElement.dir = getLocaleDir(language)
-  document.documentElement.dataset.theme = theme === 'dark' || (!theme || theme === 'system') && dark ? 'dark' : 'light'
 }, { immediate: true })
 
 watch(() => route.fullPath, () => {
@@ -314,6 +317,7 @@ watch(() => route.fullPath, () => {
   notice.value = ''
   if (mobileNav.value) setMenu(false)
   if (modalHelp.value) setHelp(false)
+  studio.visited(route.path, route.query.tab === 'plans')
   if (workspace.value) void refreshWorkspace()
 })
 
@@ -334,6 +338,9 @@ async function load() {
     if (session.user) {
       workspace.value = await api<Workspace>('/workspace')
       locale.value = workspace.value.language; syncNoticeUser(workspace.value.username)
+      if (route.fullPath === '/' && studio.saved.value.start === 'applications' && visibleScreen(workspace.value, 'applications')) {
+        await router.replace('/applications')
+      } else studio.visited(route.path, route.query.tab === 'plans')
     }
   } catch (reason) { error.value = message(reason) }
   finally { pending.value = false }
@@ -469,6 +476,8 @@ function updateProfile(name: string, picture: string | null) {
 function updateNavigation(hidden: string[]) {
   if (workspace.value) workspace.value = {...workspace.value, hidden_screens: hidden}
 }
+const themeChanged = ref(false)
+watch(() => workspace.value?.username, () => { themeChanged.value = false })
 function savePreferences() {
   if (!workspace.value) return
   const { language, theme, admin: isAdmin } = workspace.value
@@ -476,6 +485,10 @@ function savePreferences() {
     const payload: Record<string, unknown> = { language, theme }
     if (isAdmin) payload.system_notice_mode = systemNoticeMode.value
     await api('/preferences', 'PATCH', payload)
+    if (themeChanged.value) {
+      studio.save({ ...studio.saved.value, palette: 'Default' })
+      themeChanged.value = false
+    }
     notice.value = 'Changes saved.'
     notify('saved', 'Preferences Saved', 'Changes saved.')
   })
@@ -573,11 +586,13 @@ function savePreferences() {
             <bdi>{{ workspace.display_name }}</bdi>
           </RouterLink><button class="secondary" type="button" :disabled="busy" @click="signOut">{{ t('Sign out') }}</button></div>
       </header>
-      <main class="main-content"><PageGuidance/>
+      <main class="main-content"><PageGuidance v-if="page !== 'applications'"/>
         <RouterLink v-if="inboxBack && visibleScreen(workspace, 'inbox')" class="button secondary inbox-back" :to="inboxBack">‹ {{ t('Back to Inbox') }}</RouterLink>
         <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>
         <p v-if="notice" class="success" role="status">{{ t(notice) }}</p>
-        <WorkspacePage v-if="page === 'home'" :workspace="workspace" :refresh-key="workspaceRefresh" />
+        <ApplicationsPage v-if="page === 'applications' && visibleScreen(workspace, 'applications')"
+          :key="workspace.username" :workspace="workspace" :reports="reportNavigation" :studio="studio" />
+        <WorkspacePage v-else-if="page === 'home'" :workspace="workspace" :refresh-key="workspaceRefresh" />
         <component v-else-if="extension && visibleScreen(workspace, extension.id)" :is="extension.component" :workspace="workspace" />
         <SupplyPage v-else-if="page === 'supply' && visibleScreen(workspace, 'supply')" :workspace="workspace" />
         <CrmPage v-else-if="page === 'crm' && visibleScreen(workspace, 'crm')" :workspace="workspace" />
@@ -648,13 +663,14 @@ function savePreferences() {
           <div class="page-heading">
             <h1>{{ t('Settings') }}</h1>
             <div v-if="workspace.admin" style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+              <RouterLink v-if="visibleScreen(workspace, 'applications')" to="/applications?appearance=1" class="button secondary">{{ t('Appearance') }}</RouterLink>
               <RouterLink to="/settings/company" class="button secondary">{{ t('Company Profile') }}</RouterLink>
               <RouterLink to="/settings/trash" class="button secondary">{{ t('Trash & Restore') }}</RouterLink>
             </div>
           </div>
           <form v-validated-form class="panel settings-form" @submit.prevent="savePreferences">
             <div class="field-wrap"><label>{{ t('Language') }}<select data-field="language" v-model="workspace.language" @change="locale = workspace.language"><option v-for="lang in SUPPORTED_LOCALES" :key="lang.code" :value="lang.code">{{ lang.name }}</option></select></label><FieldHint :label="t('Language')" /></div>
-            <div class="field-wrap"><label>{{ t('Theme') }}<select data-field="theme" v-model="workspace.theme"><option value="system">{{ t('System') }}</option><option value="light">{{ t('Light') }}</option><option value="dark">{{ t('Dark') }}</option></select></label><FieldHint :label="t('Theme')" /></div>
+            <div class="field-wrap"><label>{{ t('Theme') }}<select data-field="theme" v-model="workspace.theme" @change="themeChanged = true"><option value="system">{{ t('System') }}</option><option value="light">{{ t('Light') }}</option><option value="dark">{{ t('Dark') }}</option></select></label><FieldHint :label="t('Theme')" /></div>
             <div class="field-wrap"><label>{{ t('Interface zoom') }}<select data-field="uiZoom" :value="uiZoom" @change="setUiZoom(Number(($event.target as HTMLSelectElement).value))"><option v-for="lvl in UI_ZOOM_LEVELS" :key="lvl" :value="lvl">{{ isRtl ? Math.round(lvl * 100).toLocaleString(currentLocaleMeta.numberLocale) + '٪' : Math.round(lvl * 100) + '%' }}</option></select></label><FieldHint :label="t('Interface zoom')" /></div>
             <div v-if="workspace.admin" class="field-wrap"><label>{{ t('System default notification display') }}<select data-field="systemNoticeMode" :value="systemNoticeMode" @change="setSystemNoticeMode(($event.target as HTMLSelectElement).value as 'popup' | 'toast')"><option value="popup">{{ t('Pop-up modal dialog') }}</option><option value="toast">{{ t('Toast notification') }}</option></select></label><FieldHint :label="t('System default notification display')" /></div>
             <button class="primary" :disabled="busy">{{ t('Save') }}</button>

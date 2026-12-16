@@ -1,0 +1,58 @@
+/* Extend the shared theme tokens. Default follows the user's existing Settings theme. */
+[data-palette=Graphite] { --canvas:#18191c; --surface:#27282e; --subtle:#303238; --sidebar:#111217; --border:#464952; --current:#393c48; --primary:#c6cdde }
+[data-palette=Ocean] { --canvas:#071e31; --surface:#103148; --subtle:#143c56; --sidebar:#051729; --border:#31556c; --current:#12506a; --primary:#7cddff }
+[data-palette=Emerald] { --canvas:#09241f; --surface:#103831; --subtle:#19443b; --sidebar:#071d19; --border:#346155; --current:#155447; --primary:#94ebc4 }
+[data-palette=Executive] { --canvas:#101830; --surface:#1c2643; --subtle:#222f50; --sidebar:#0b1226; --border:#404c6f; --current:#38456c; --primary:#f3cf86 }
+:root[data-theme=dark][data-palette]:not([data-palette=Default]):not([data-palette=System]) { --primary:var(--palette-primary, #96ead6) }
+[data-palette=Ocean] { --palette-primary:#7cddff }
+[data-palette=Graphite] { --palette-primary:#c6cdde }
+[data-palette=Emerald] { --palette-primary:#94ebc4 }
+[data-palette=Executive] { --palette-primary:#f3cf86 }
+[data-accent=Blue] { --day:#185ba8; --night:#89c4ff }
+[data-accent=Teal] { --day:#006769; --night:#62d5db }
+[data-accent=Mint] { --day:#086249; --night:#91edcb }
+[data-accent=Purple] { --day:#6b3dab; --night:#c7adff }
+[data-accent=Rose] { --day:#a72561; --night:#ff9ccc }
+[data-accent=Amber] { --day:#8c4800; --night:#ffcb79 }
+:root[data-theme=dark][data-accent]:not([data-accent=Default]) { --primary:var(--night); --palette-primary:var(--night) }
+:root[data-theme=light][data-accent]:not([data-accent=Default]) { --primary:var(--day) }
+:root[data-accent]:not([data-accent=Default]), :root[data-palette=Executive], :root[data-palette=Emerald], :root[data-palette=Ocean], :root[data-palette=Graphite] {
+  --primary-hover:color-mix(in srgb,var(--primary),var(--ink) 15%);
+  --focus:var(--primary);
+}
+:root[data-density=Compact] { --row-space:7px; --content-gap:12px }
+:root[data-density=Spacious] { --row-space:17px; --content-gap:26px }
+:root[data-density]:not([data-density=Comfortable]) .main-content :is(th,td) {padding-block:var(--row-space)}
+:root[data-density]:not([data-density=Comfortable]) .main-content form:not(.erp-toolbar) {gap:var(--content-gap)}
+.launch-line, .accent-list {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.launch h1,.launch h2 {margin:0}
+.app-filters {margin-block:22px; border-bottom:1px solid var(--border);padding-bottom:10px}
+.app-filters input {width:min(100%, 280px)}
+.app-filters button,.app-star {background:transparent;color:var(--muted);border:none;border-radius:0;padding:8px}
+.app-filters button[aria-pressed=true] {box-shadow:inset 0 -3px var(--primary);color:var(--primary)}
+.app-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,183px),1fr));gap:var(--content-gap,18px)}
+.app-tile {position:relative;min-width:0}
+.app-tile:hover,.app-tile:focus-within {border-color:var(--primary);box-shadow:0 6px 16px #07132512}
+.app-tile a {display:flex;flex-direction:column;align-items:center;gap:12px;text-decoration:none;color:var(--ink);text-align:center;padding:var(--content-gap,18px);padding-top:34px;font-weight:600;overflow-wrap:anywhere}
+.app-tile svg {width:64px;height:64px;padding:13px;border-radius:18px;background:hsl(var(--hue) 65% 50% / .12);color:hsl(var(--hue) 63% 34%)}
+[data-theme=dark] .app-tile svg {color:hsl(var(--hue) 70% 73%)}
+.app-tile .app-star {position:absolute;inset-block-start:2px;inset-inline-end:3px;font-size:22px;line-height:1}
+.app-star[aria-pressed=true] {color:var(--primary)}
+.appearance-drawer {position:fixed;inset-block:0;inset-inline:auto 0;margin:0;width:min(100%,410px);max-width:100%;height:100dvh;max-height:100dvh;padding:24px;background:var(--surface);color:var(--ink);border:1px solid var(--border);overflow:auto}
+.appearance-drawer::backdrop {background:#07112455}
+.appearance-drawer fieldset,.appearance-drawer label {display:block;border:none;margin:22px 0;padding:0;min-width:0}
+.appearance-drawer legend {padding:0;margin-bottom:10px;font-weight:600}
+.appearance-drawer select {display:block;width:100%;margin-top:8px}
+.palette-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.palette-grid button {display:block;color:var(--ink);background:transparent;overflow-wrap:anywhere;border:1px solid var(--border);padding:8px}
+.appearance-drawer button[aria-pressed=true] {outline:2px solid var(--focus);outline-offset:2px}
+.sample {display:block;height:38px;background:linear-gradient(90deg,var(--sidebar) 24%,var(--canvas) 24%);border:1px solid var(--border);border-radius:5px;margin-bottom:6px}
+[data-palette=Snow] .sample {--canvas:#f3f6fa;--sidebar:#142237}
+[data-palette=Midnight] .sample {--canvas:#192638;--sidebar:#0c1523}
+[data-palette=System] .sample {--canvas:#edf2fa;--sidebar:#192638}
+.accent-list button {width:34px;height:34px;min-height:0;padding:0;border-radius:50%;background:var(--day,var(--primary));color:white}
+[data-theme=dark] .accent-list button {background:var(--night,var(--primary));color:#102030}
+
+.app-order {position:absolute;inset-inline-start:6px;top:4px;display:flex;align-items:center}
+.app-order span {cursor:grab;padding:0 6px}
+.app-order button {background:transparent;color:var(--ink);border:none;padding:0 6px;min-height:30px}

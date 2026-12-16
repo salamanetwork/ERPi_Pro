@@ -24,6 +24,7 @@ function extensionScreens(group:string): Screen[] {
 
 export const groups: Group[] = [
   { id: 'general', label: t('General'), screens: [
+    { id: 'applications', label: 'Applications', path: '/applications' },
     { id: 'workspace', label: t('Workspace'), path: '/' },
     { id: 'reports', label: t('Reports and dashboards'), path: '/reports' },
     ...extensionScreens('general'),
