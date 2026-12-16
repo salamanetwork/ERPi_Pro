@@ -1,0 +1,120 @@
+{
+  "id": "bi_analytics",
+  "contract_version": "1.0",
+  "name": {
+    "en": "Executive BI & Forecasting",
+    "ar": "مركز التحليلات التنفيذية والتنبؤ"
+  },
+  "description": {
+    "en": "Executive KPI snapshots, 30/60/90-day cash flow forecasting, and site benchmarking.",
+    "ar": "لوحات مؤشرات الأداء التنفيذية، التنبؤ بالتدفق النقدي لـ 30/60/90 يوماً، ومقارنة أداء الفروع."
+  },
+  "version": "2.46.0",
+  "category": "shared_business",
+  "group": "Reporting",
+  "scope_mode": "site_scoped",
+  "platform_compatibility": "0.1",
+  "core_version_range": ">=2.9,<3.0",
+  "dependencies": [
+    "accounting",
+    "sales",
+    "purchasing"
+  ],
+  "required_dependencies": [
+    "accounting",
+    "sales",
+    "purchasing"
+  ],
+  "optional_dependencies": [
+    "inventory",
+    "hr"
+  ],
+  "runtime": "internal",
+  "permissions": [
+    "bi.view",
+    "bi.configure",
+    "bi.export"
+  ],
+  "permission_definitions": {
+    "bi.view": {
+      "name_en": "View Executive BI Dashboards",
+      "name_ar": "عرض لوحات التحليلات التنفيذية",
+      "description_en": "View executive KPIs, cash flow projections, and site benchmarks within assigned sites.",
+      "description_ar": "عرض مؤشرات الأداء التنفيذية والتدفق النقدي ومقارنة الفروع ضمن المواقع المصرح بها.",
+      "action_type": "read"
+    },
+    "bi.configure": {
+      "name_en": "Configure BI KPI Thresholds",
+      "name_ar": "إعداد حدود ومستهدفات مؤشرات الأداء",
+      "description_en": "Create and update KPI targets and alert thresholds within assigned sites.",
+      "description_ar": "إنشاء وتحديث مستهدفات وحدود التنبيه لمؤشرات الأداء ضمن المواقع المصرح بها.",
+      "action_type": "write"
+    },
+    "bi.export": {
+      "name_en": "Export Executive BI Reports",
+      "name_ar": "تصدير تقارير التحليلات التنفيذية",
+      "description_en": "Export executive BI summaries and cash flow forecasts.",
+      "description_ar": "تصدير ملخصات التحليلات التنفيذية وتوقعات التدفق النقدي.",
+      "action_type": "read"
+    }
+  },
+  "commands": [
+    {
+      "code": "BI_D",
+      "name_en": "Executive BI Dashboard",
+      "name_ar": "لوحة التحليلات التنفيذية",
+      "route": "/executive-bi",
+      "permission": "bi.view"
+    }
+  ],
+  "ui_entries": [
+    "/executive-bi"
+  ],
+  "navigation": [
+    {
+      "route": "/executive-bi",
+      "label": {
+        "en": "Executive BI",
+        "ar": "التحليلات التنفيذية"
+      },
+      "required_permission": "bi.view"
+    }
+  ],
+  "events_published": [
+    "bi.snapshot.generated",
+    "bi.threshold.breached"
+  ],
+  "events_subscribed": [],
+  "offline_requirements": [],
+  "requested_service_permissions": [],
+  "sop_guides": [
+    {
+      "id": "bi-cashflow-review",
+      "title_en": "Review 90-Day Cash Flow & Site Benchmarks",
+      "title_ar": "مراجعة التدفق النقدي لـ 90 يوماً ومقارنة الفروع",
+      "required_permission": "bi.view",
+      "route": "/executive-bi",
+      "keywords_en": [
+        "bi",
+        "forecast",
+        "cashflow",
+        "kpi",
+        "benchmark"
+      ],
+      "keywords_ar": [
+        "تحليلات",
+        "تنبؤ",
+        "تدفق نقدي",
+        "مؤشرات",
+        "مقارنة"
+      ],
+      "steps": [
+        {
+          "id": "1",
+          "text_en": "Select horizon (30, 60, or 90 days) and review projected AR inflows vs AP outflows.",
+          "text_ar": "اختر الأفق الزمني (30 أو 60 أو 90 يوماً) وراجع التدفقات الداخلة والخارجة المتوقعة."
+        }
+      ]
+    }
+  ]
+}
