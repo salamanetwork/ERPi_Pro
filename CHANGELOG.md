@@ -1,3 +1,7 @@
+## v2.48.0 · التطبيقات والمظهر | Review candidate
+
+الفرع `feature/v2.48.0-visual-experience` قيد المراجعة. المرجع المستقر `v2.47.1`. راجع [نقطة التسليم](docs/checkpoints/CHECKPOINT_V2_48_0.md) و[اختبارات القبول](docs/acceptance/ACCEPTANCE_V2_48_0_AR.md) قبل الدمج.
+
 ## v2.47.1 — Financial integrity and automation hardening (review candidate)
 
 Base master 9d2146dbe. Branch fix/v2.47.1-financial-hardening. Pending WSL acceptance.

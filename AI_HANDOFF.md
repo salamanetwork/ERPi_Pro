@@ -1,3 +1,7 @@
+## v2.48.0 · التطبيقات والمظهر | Review candidate
+
+الفرع `feature/v2.48.0-visual-experience` قيد المراجعة. المرجع المستقر `v2.47.1`. راجع [نقطة التسليم](docs/checkpoints/CHECKPOINT_V2_48_0.md) و[اختبارات القبول](docs/acceptance/ACCEPTANCE_V2_48_0_AR.md) قبل الدمج.
+
 ## v2.47.1 Official Release — Financial integrity and automation hardening
 
 Use tag `v2.47.1` at `9e79e4f` as the verified baseline. PR #1 merged into `master` after WSL2 acceptance.
