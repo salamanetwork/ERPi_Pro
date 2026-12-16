@@ -1,10 +1,12 @@
-## v2.47.1 — Financial integrity and automation hardening (review candidate)
+## v2.47.1 Official Release — Financial integrity and automation hardening
 
-Base master 9d2146dbe. Branch fix/v2.47.1-financial-hardening. Pending WSL acceptance.
+Use tag `v2.47.1` at `9e79e4f` as the verified baseline. PR #1 merged into `master` after WSL2 acceptance.
+
 - Custom reports enforce site grants, active ledger currency, historical activity and cost center filtering. Movement columns, P&L result and paginated Arabic-capable PDF.
 - Portal statements separate currencies, omit voids, resolve translated names and use supplier document properties.
 - Automation scopes BI events and delivery history, reuses validated transport and leases webhook retries.
-- 43 additional tests authored. See docs/checkpoints/CHECKPOINT_V2_47_1.md for evidence and outstanding checks.
+- Fix `41f6496` resolves the multi-page Arabic PDF trailer loop. The WSL2 team reported 326/326 PostgreSQL tests passing across accounting, automation and public_identity, plus a successful frontend build.
+- [Release checkpoint](docs/checkpoints/CHECKPOINT_V2_47_1.md)
 
 ## v2.47.0 Official Release — Scheduled Automation, HMAC Webhooks, Unified Self-Service Portal & Custom Financial Report Builder (2026-12-16)
 - **Branch & Tag:** master | v2.47.0 | .erp-release: 2.47.0 | frontend/package.json: 2.47.0

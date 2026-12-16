@@ -1,15 +1,22 @@
-# Review checkpoint · v2.47.1
+# v2.47.1 Official Release — Financial integrity and automation hardening
 
-## v2.47.1 — Financial integrity and automation hardening (review candidate)
+Use tag `v2.47.1` at `9e79e4f` as the verified baseline. PR #1 merged into `master` after WSL2 acceptance.
 
-Base master 9d2146dbe. Branch fix/v2.47.1-financial-hardening. Pending WSL acceptance.
 - Custom reports enforce site grants, active ledger currency, historical activity and cost center filtering. Movement columns, P&L result and paginated Arabic-capable PDF.
 - Portal statements separate currencies, omit voids, resolve translated names and use supplier document properties.
 - Automation scopes BI events and delivery history, reuses validated transport and leases webhook retries.
-- 43 additional tests authored. See docs/checkpoints/CHECKPOINT_V2_47_1.md for evidence and outstanding checks.
+- Fix `41f6496` resolves the multi-page Arabic PDF trailer loop. The WSL2 team reported 326/326 PostgreSQL tests passing across accounting, automation and public_identity, plus a successful frontend build.
 
+## WSL2 acceptance evidence reported by the release team
 
-No schema change planned. Runtime metadata remains at accepted version 2.47.0 until sign-off.
-Python syntax checked for changed Python sources. Isolated execution of ten portal helper tests passed without Django. Extracted PDF/XLSX functions tested on 250 Arabic-named rows (9 PDF pages per pdfinfo, 255 XLSX rows including headings and total). No live Postgres, Redis or browser acceptance here. No full Django suite or frontend build here. Never interpret authored tests as passing tests.
-Review changed accounting/custom_reports.py, public_identity/business.py, automation/{events,services,views}.py, bi_analytics/{services,views}.py, backbone/services/connector_client.py and ReportsPage.vue. See ARCHITECTURE_DECISIONS.md for contract changes.
-Acceptance entry point: docs/acceptance/ACCEPTANCE_V2_47_1_AR.md. Check that local settings load the worktree code, not the deployed WSL copy. Avoid replaying prior queued deliveries until site ownership is verified. Rollback by returning to the original checkout and rebuilding its bundle, with workers stopped and outbound traffic isolated.
+- `python manage.py test accounting automation public_identity --verbosity=1` passed 326 tests in 438.564 seconds on an isolated PostgreSQL test database.
+- All 18 subledgers reconciled with 0.00 variance. The orphan posted GL record count was zero.
+- `manage.py check` reported zero issues. `makemigrations --check --dry-run` found no changes. The team verified 195 applied migrations on `erp_backbone` and zero residual test databases.
+- `npm run check:i18n` covered 2,581 keys across 14 locales. Type checking and Vite build passed with 902 modules. `collectstatic --noinput --clear` collected 396 files.
+- `render_pdf_bytes` now saves all pages in one operation using `save_all=True` and `append_images`, closing images in `finally`. Preserve `test_multipage_arabic_pdf_renders_without_trailer_loop` in `accounting/test_custom_reports.py`.
+
+## Handoff
+
+The team deleted the merged fix branch. For reproduction, check out tag `v2.47.1` in an isolated worktree. Use the [Arabic acceptance scenarios](../acceptance/ACCEPTANCE_V2_47_1_AR.md) with that tag in place of the retired branch. Confirm the test process imports the worktree code. Verify site ownership before replaying legacy deliveries and isolate outbound traffic during rollback.
+
+Review [architecture decisions](../../ARCHITECTURE_DECISIONS.md) alongside accounting/custom_reports.py, public_identity/business.py, automation/{events,services,views}.py, bi_analytics/{services,views}.py, backbone/services/connector_client.py and ReportsPage.vue.
