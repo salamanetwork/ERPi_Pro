@@ -8,7 +8,7 @@
 [![Vue 3](https://img.shields.io/badge/Vue_3_+_TypeScript-Vite-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white)](https://vuejs.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-ACID_&_Row_Locks-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![i18n](https://img.shields.io/badge/Locales-14_Languages_(2,569_Keys)-f59e0b?style=for-the-badge)](#-global-localization--rtl-14-languages)
-[![Contracts](https://img.shields.io/badge/Module_Contracts-32%2F32_Verified-10b981?style=for-the-badge)](#-modular-architecture-32-verified-contracts)
+[![Contracts](https://img.shields.io/badge/Enterprise_Modules-34_Verified-10b981?style=for-the-badge)](#-modular-architecture-34-verified-modules)
 
 [English Overview](#-executive-overview) • [النظرة العامة بالعربية](#-النظرة-العامة-بالعربية) • [IFRS/IAS Engine](#-ifrs--ias-accounting-compliance-matrix) • [Live UI Preview](#-live-bilingual-interface-english--العربية) • [Quick Start](#-quick-start-local-development) • [Architecture](#-system-architecture)
 
@@ -59,7 +59,7 @@ Every financial engine in `erp-backbone/modules/accounting/` is built against ex
 | **IAS 12** | **Deferred Tax Assets & Liabilities** | Deductible & taxable temporary difference tracking (9% UAE Corporate Tax default) with automated `DTA` / `DTL` movement postings (`POST /api/accounting/deferred-tax/run`). |
 | **IAS 19** | **Employee End-of-Service Benefits (EOSB)** | UAE Labor Law gratuity tiers (`21` days/yr first 5 yrs, `30` days/yr thereafter), monthly accrual runs, and offboarding settlement reconciliation. |
 
-### 🛡️ 14 Automated Period-Close Readiness Gates
+### 🛡️ 32 Automated Period-Close Readiness Gates & 18/18 Subledger Parity
 
 Before any accounting period can be locked (`evaluate_period_close_readiness`), **ERPi_Pro** executes **14 automated governance checks** with Segregation of Duties (SoD), override audit trails, and async `OutboxEvent` alerts:
 
@@ -80,12 +80,13 @@ Before any accounting period can be locked (`evaluate_period_close_readiness`), 
 
 ---
 
-## 🧩 Modular Architecture (32 Verified Contracts)
+## 🧩 Modular Architecture (34 Verified Modules)
 
 The platform backbone enforces strict module boundary contracts (`python3 manage.py audit_modules` -> **32/32 contracts passed**):
 
 | Domain | Modules | Core Capabilities |
 | :--- | :--- | :--- |
+| **Executive BI & Automation** | `bi_analytics`, `automation` | Real-time liquidity/profitability KPIs, 30/60/90-day cash flow forecasting, site benchmarking, threshold alerts, CSV export, and event-driven JSON workflow automation. |
 | **Core Finance** | `accounting`, `bank_reconciliation`, `billing_core`, `expenses` | Double-entry GL, multi-currency FX, IFRS/IAS reports, budgeting, bank statement import & FX matching, recurring billing, employee expense claims. |
 | **Revenue & CRM** | `sales`, `crm`, `pos`, `subscriptions`, `marketing` | Quotes -> Orders -> Deliveries -> Invoices -> Credit Notes, IFRIC 22 customer prepayments, multi-terminal POS with shift/refunds, subscription billing cycles, CRM pipeline & campaign governance. |
 | **Supply Chain & Ops** | `purchasing`, `inventory`, `supply`, `manufacturing`, `assets`, `workorders` | Requisitions -> POs -> GRNs -> 3-way invoice match, multi-warehouse stock & transfers, inter-site transit, BOM & production orders, fixed asset lifecycle & preventive maintenance. |
@@ -96,7 +97,7 @@ The platform backbone enforces strict module boundary contracts (`python3 manage
 
 ## 🌍 Global Localization & RTL (14 Languages)
 
-`ERPi_Pro` maintains **100% translation key parity (`2,409` paired keys)** verified in CI via `npm run check:i18n`:
+`ERPi_Pro` maintains **100% translation key parity (`2,569` paired keys)** verified in CI via `npm run check:i18n`:
 
 `ar` (العربية - RTL) • `en` (English) • `fa` (فارسی - RTL) • `ur` (اردو - RTL) • `fr` (Français) • `de` (Deutsch) • `es` (Español) • `tr` (Türkçe) • `ru` (Русский) • `pl` (Polski) • `hi` (हिन्दी) • `ja` (日本語) • `zh-Hans` (简体中文) • `zh-Hant` (繁體中文)
 
@@ -108,13 +109,13 @@ The platform backbone enforces strict module boundary contracts (`python3 manage
 ERPi_Pro/
 ├── erp-backbone/
 │   ├── backbone/                  # Core kernel: RBAC, AuditEvent, OutboxEvent, Sites, SOP Docs
-│   ├── modules/                   # 26+ pluggable domain apps with enforced module contracts
+│   ├── modules/                   # 34 pluggable domain apps with enforced module contracts
 │   ├── frontend/                  # Vue 3 + TypeScript + Vite SPA (14 locales, RTL/LTR)
 │   └── deploy/                    # Production Docker Compose, Nginx, Gunicorn & Postgres configs
 ├── docs/
-│   ├── checkpoints/               # Verified milestone checkpoints (through CHECKPOINT_V2_26_0.md)
+│   ├── checkpoints/               # Verified milestone checkpoints (through CHECKPOINT_V2_46_0.md)
 │   ├── acceptance/                # Arabic technical & accounting acceptance reports
-│   ├── releases/                  # Bilingual release notes (through RELEASE_NOTES_V2_26_0.md)
+│   ├── releases/                  # Bilingual release notes (through RELEASE_NOTES_V2_46_0.md)
 │   └── guides/                    # Architecture, Deployment, FX/IAS 21, Manufacturing & Roadmap guides
 ├── AI_HANDOFF.md                  # Canonical single-source-of-truth engineering handoff
 ├── SESSION_HANDOFF.md             # Active session baseline & next milestone state
@@ -191,12 +192,14 @@ Production-ready orchestration templates are located under `erp-backbone/deploy/
 
 ## 📚 Documentation & Release History
 
-- **Current Release (`v2.35.2`):** [`docs/releases/RELEASE_NOTES_V2_34_0.md`](docs/releases/RELEASE_NOTES_V2_34_0.md)
-- **Previous Release (`v2.33.4`):** [`docs/releases/RELEASE_NOTES_V2_33_4.md`](docs/releases/RELEASE_NOTES_V2_33_4.md)
-- **Latest Technical Checkpoint:** [`docs/checkpoints/CHECKPOINT_V2_35_2.md`](docs/checkpoints/CHECKPOINT_V2_35_2.md)
-- **Arabic Acceptance Report:** [`docs/acceptance/ACCEPTANCE_V2_35_2_AR.md`](docs/acceptance/ACCEPTANCE_V2_35_2_AR.md)
+- **Current Release (`v2.46.0`):** [`docs/releases/RELEASE_NOTES_V2_46_0.md`](docs/releases/RELEASE_NOTES_V2_46_0.md)
+- **Previous Release (`v2.45.0`):** [`docs/releases/RELEASE_NOTES_V2_45_0.md`](docs/releases/RELEASE_NOTES_V2_45_0.md)
+- **Latest Technical Checkpoint:** [`docs/checkpoints/CHECKPOINT_V2_46_0.md`](docs/checkpoints/CHECKPOINT_V2_46_0.md)
+- **Arabic Acceptance Report:** [`docs/acceptance/ACCEPTANCE_V2_46_0_AR.md`](docs/acceptance/ACCEPTANCE_V2_46_0_AR.md)
+- **AI Engineering Handoff:** [`AI_HANDOFF.md`](AI_HANDOFF.md)
 - **Master Feature Roadmap:** [`docs/guides/erpi_pro_master_handoff_roadmap.md`](docs/guides/erpi_pro_master_handoff_roadmap.md)
 - **Full Changelog:** [`CHANGELOG.md`](CHANGELOG.md)
+
 ---
 
 Engineered & Maintained by **Ahmed Salama** ([@salamanetwork](https://github.com/salamanetwork))
