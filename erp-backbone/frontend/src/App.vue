@@ -662,10 +662,10 @@ function savePreferences() {
         <template v-else-if="page === 'settings'">
           <div class="page-heading">
             <h1>{{ t('Settings') }}</h1>
-            <div v-if="workspace.admin" style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <div v-if="workspace.admin || visibleScreen(workspace, 'applications')" style="display:flex;gap:0.5rem;flex-wrap:wrap;">
               <RouterLink v-if="visibleScreen(workspace, 'applications')" to="/applications?appearance=1" class="button secondary">{{ t('Appearance') }}</RouterLink>
-              <RouterLink to="/settings/company" class="button secondary">{{ t('Company Profile') }}</RouterLink>
-              <RouterLink to="/settings/trash" class="button secondary">{{ t('Trash & Restore') }}</RouterLink>
+              <RouterLink v-if="workspace.admin" to="/settings/company" class="button secondary">{{ t('Company Profile') }}</RouterLink>
+              <RouterLink v-if="workspace.admin" to="/settings/trash" class="button secondary">{{ t('Trash & Restore') }}</RouterLink>
             </div>
           </div>
           <form v-validated-form class="panel settings-form" @submit.prevent="savePreferences">
