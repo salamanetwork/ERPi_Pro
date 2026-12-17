@@ -27,7 +27,7 @@ class Command(BaseCommand):
         target=modules_root/module_slug
         if not re.fullmatch(r"[a-z][a-z0-9_]{1,29}",module_slug) or keyword.iskeyword(module_slug):
             raise CommandError("Use a Python module name with 2–30 lowercase letters, digits or underscores.")
-        if target.exists() or module_slug in MANIFESTS or find_spec(module_slug) is not None:
+        if module_slug == "applications" or target.exists() or module_slug in MANIFESTS or find_spec(module_slug) is not None:
             raise CommandError("This module name is already in use.")
         name={"en":name_en.strip(),"ar":name_ar.strip()}
         if not all(0<len(n)<=120 for n in name.values()):raise CommandError("Provide both module names (1–120 characters).")

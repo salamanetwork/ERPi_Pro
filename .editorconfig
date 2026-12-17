@@ -1,0 +1,27 @@
+root = true
+
+[*.{py,sh,vue,ts,tsx,js,jsx,mjs,cjs,css,scss,html,json,md,yml,yaml,toml,tpl}]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.{py,sh}]
+indent_style = space
+indent_size = 4
+
+[*.{vue,ts,tsx,js,jsx,mjs,cjs,css,scss,html,json,yml,yaml}]
+indent_style = space
+indent_size = 2
+
+[*.{bat,cmd}]
+end_of_line = crlf
+insert_final_newline = true
+
+[{.erp-release,.editorconfig,.gitattributes}]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true

@@ -341,16 +341,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   width: 100%;
   padding: 0;
   margin-top: 0.5rem;
-  border: 1px solid rgba(128, 128, 128, 0.35);
+  border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
-  background: #0f172a;
+  background: var(--surface-nested);
   cursor: zoom-in;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .sop-thumb:hover {
-  border-color: #3b82f6;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  border-color: var(--focus);
+  box-shadow: var(--shadow-md);
 }
 .sop-thumb img {
   display: block;
@@ -363,8 +363,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   inset-inline-end: 8px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.85);
-  color: #f8fafc;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-text);
   font-size: 0.75rem;
   pointer-events: none;
 }
@@ -374,8 +374,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   z-index: 9999;
   display: flex;
   flex-direction: column;
-  background: rgba(10, 15, 28, 0.94);
-  color: #f8fafc;
+  background: var(--overlay);
+  color: var(--ink);
 }
 .sop-lb-bar {
   display: flex;
@@ -383,8 +383,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   justify-content: space-between;
   gap: 1rem;
   padding: 0.65rem 1rem;
-  background: rgba(15, 23, 42, 0.95);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  background: var(--dialog-bg);
+  border-bottom: 1px solid var(--separator);
 }
 .sop-lb-title {
   font-size: 0.95rem;
@@ -408,10 +408,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   align-items: center;
   padding: 0.3rem 0.65rem;
   min-height: 31px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
+  border: 1px solid var(--input-border);
   border-radius: 6px;
-  background: #1e293b;
-  color: #f8fafc;
+  background: var(--surface-elevated);
+  color: var(--ink);
   text-decoration: none;
   cursor: pointer;
   font-size: 0.85rem;
@@ -423,7 +423,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 }
 .sop-lb-controls button:hover:not(:disabled),
 .sop-lb-link:hover {
-  background: #334155;
+  background: var(--hover);
 }
 .sop-lb-close {
   font-size: 1.15rem !important;
@@ -457,7 +457,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   max-width: 92vw;
   max-height: calc(100vh - 135px);
   border-radius: 6px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--shadow-lg);
   transform-origin: center center;
   transition: transform 0.08s ease-out;
 }
@@ -473,14 +473,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   height: 2.5rem;
   border-radius: 999px;
   border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(15, 23, 42, 0.85);
-  color: #f8fafc;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-text);
   font-size: 1.5rem;
   line-height: 1;
   cursor: pointer;
 }
 .sop-lb-nav:hover {
-  background: #334155;
+  background: var(--hover);
 }
 .sop-lb-nav.prev {
   inset-inline-start: 1rem;
@@ -491,8 +491,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .sop-lb-caption {
   padding: 0.65rem 1rem;
   text-align: center;
-  background: rgba(15, 23, 42, 0.95);
-  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  background: var(--dialog-bg);
+  border-top: 1px solid var(--separator);
 }
 .sop-lb-caption p {
   margin: 0 0 0.2rem;

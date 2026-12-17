@@ -967,9 +967,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .im-shell {
+  --line: var(--border);
+  --panel: var(--surface-elevated);
+  --accent: var(--primary);
   width: 100%;
   padding: 1.25rem 1.5rem;
-  color: var(--ink, #e2e8f0);
+  color: var(--ink);
 }
 .im-head {
   display: flex;
@@ -985,18 +988,18 @@ onBeforeUnmount(() => {
 .im-head h1 {
   margin: 0 0 0.25rem;
   font-size: 1.65rem;
-  color: var(--ink, #f8fafc);
+  color: var(--ink);
 }
 .im-sub {
   margin: 0;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   font-size: 0.9rem;
 }
 .im-tabs {
   display: flex;
   gap: 0.5rem;
   margin-bottom: 1rem;
-  border-bottom: 1px solid var(--line, rgba(148, 163, 184, 0.2));
+  border-bottom: 1px solid var(--border);
   padding-bottom: 0.6rem;
 }
 .im-tab {
@@ -1005,17 +1008,17 @@ onBeforeUnmount(() => {
   gap: 0.45rem;
   padding: 0.55rem 1rem;
   border-radius: 9px;
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.22));
-  background: var(--panel, #0f172a);
-  color: var(--ink, #cbd5e1);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--ink);
   font-weight: 600;
   cursor: pointer;
 }
 
 .im-tab.active {
-  background: var(--accent, #7dd3fc);
-  color: #0b1120;
-  border-color: var(--accent, #7dd3fc);
+  background: var(--primary);
+  color: var(--button-text);
+  border-color: var(--primary);
 }
 .tab-badge {
   background: rgba(148, 163, 184, 0.22);
@@ -1025,8 +1028,8 @@ onBeforeUnmount(() => {
   font-size: 0.75rem;
 }
 .tab-badge.unread {
-  background: #f59e0b;
-  color: #0b1120;
+  background: var(--warning);
+  color: var(--button-text);
   font-weight: 700;
 }
 .im-banner {
@@ -1036,14 +1039,14 @@ onBeforeUnmount(() => {
   font-size: 0.9rem;
 }
 .im-banner.ok {
-  background: rgba(16, 185, 129, 0.14);
-  border: 1px solid rgba(16, 185, 129, 0.35);
-  color: #34d399;
+  background: var(--positive-bg);
+  border: 1px solid var(--positive);
+  color: var(--positive);
 }
 .im-banner.err {
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  color: #f87171;
+  background: var(--error-bg);
+  border: 1px solid var(--error);
+  color: var(--error);
 }
 .im-layout-with-bulk {
   display: flex;
@@ -1057,8 +1060,8 @@ onBeforeUnmount(() => {
 }
 .im-card {
   flex: 1;
-  background: var(--surface, #131b2e);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.18));
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 1.25rem;
 }
@@ -1067,11 +1070,11 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   position: sticky;
   top: 1rem;
-  background: var(--surface, #131b2e);
-  border: 1px solid var(--accent, #7dd3fc);
+  background: var(--surface);
+  border: 1px solid var(--primary);
   border-radius: 14px;
   padding: 1rem;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-md);
 }
 @media (max-width: 960px) {
   .bulk-side-menu {
@@ -1086,12 +1089,12 @@ onBeforeUnmount(() => {
   align-items: center;
   margin-bottom: 0.75rem;
   font-size: 0.88rem;
-  color: var(--accent, #7dd3fc);
+  color: var(--primary);
 }
 .bulk-close {
   background: none;
   border: none;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   font-size: 1.15rem;
   cursor: pointer;
 }
@@ -1105,24 +1108,24 @@ onBeforeUnmount(() => {
   text-align: start;
   padding: 0.5rem 0.7rem;
   border-radius: 8px;
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
-  background: var(--panel, #0f172a);
-  color: var(--ink, #f8fafc);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--ink);
   font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
 }
 .bulk-btn.read:hover {
-  border-color: #34d399;
-  color: #34d399;
+  border-color: var(--positive);
+  color: var(--positive);
 }
 .bulk-btn.unread:hover {
-  border-color: #fbbf24;
-  color: #fbbf24;
+  border-color: var(--warning);
+  color: var(--warning);
 }
 .bulk-btn.delete:hover {
-  border-color: #f87171;
-  color: #f87171;
+  border-color: var(--error);
+  color: var(--error);
 }
 .compose-card {
   width: 100%; max-width: 100%; box-sizing: border-box;
@@ -1148,21 +1151,21 @@ onBeforeUnmount(() => {
 .mode-btn {
   padding: 0.55rem 0.75rem;
   border-radius: 8px;
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
-  background: var(--panel, #0f172a);
-  color: var(--ink, #cbd5e1);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--ink);
   font-weight: 600;
   cursor: pointer;
 }
 .mode-btn.active {
-  background: var(--accent, #7dd3fc);
-  color: #0b1120;
-  border-color: var(--accent, #7dd3fc);
+  background: var(--primary);
+  color: var(--button-text);
+  border-color: var(--primary);
 }
 .field-lbl {
   display: block;
   font-size: 0.82rem;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   margin-bottom: 0.35rem;
 }
 .picker-box {
@@ -1177,9 +1180,9 @@ onBeforeUnmount(() => {
 .im-select-sm {
   width: 100%;
   box-sizing: border-box;
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
-  color: var(--ink, #f8fafc);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--ink);
   border-radius: 8px;
   padding: 0.58rem 0.75rem;
   font-size: 0.9rem;
@@ -1191,7 +1194,7 @@ onBeforeUnmount(() => {
   transform: translateY(-50%);
   background: transparent;
   border: none;
-  color: var(--accent, #7dd3fc);
+  color: var(--primary);
   font-size: 1rem;
   font-weight: 700;
   cursor: pointer;
@@ -1203,7 +1206,7 @@ onBeforeUnmount(() => {
   transform: translateY(-50%);
   background: transparent;
   border: none;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   font-size: 1.1rem;
   cursor: pointer;
 }
@@ -1220,9 +1223,9 @@ onBeforeUnmount(() => {
   gap: 0.45rem;
   padding: 0.25rem 0.6rem;
   border-radius: 999px;
-  background: rgba(125, 211, 252, 0.16);
-  border: 1px solid rgba(125, 211, 252, 0.35);
-  color: var(--accent, #7dd3fc);
+  background: var(--selected);
+  border: 1px solid var(--primary);
+  color: var(--primary);
   font-size: 0.82rem;
 }
 .selected-pill button {
@@ -1241,10 +1244,10 @@ onBeforeUnmount(() => {
   margin: 0.3rem 0 0;
   padding: 0.3rem;
   list-style: none;
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.3));
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-lg);
 }
 .fuzzy-dropdown li {
   display: flex;
@@ -1253,19 +1256,19 @@ onBeforeUnmount(() => {
   padding: 0.5rem 0.65rem;
   border-radius: 7px;
   cursor: pointer;
-  color: var(--ink, #f1f5f9);
+  color: var(--ink);
   font-size: 0.88rem;
 }
 .fuzzy-dropdown li:hover,
 .fuzzy-dropdown li.selected {
-  background: rgba(125, 211, 252, 0.16);
+  background: var(--selected);
 }
 .item-handle {
-  color: var(--accent, #7dd3fc);
+  color: var(--primary);
   font-size: 0.82rem;
 }
 .empty-opt {
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   cursor: default !important;
 }
 .editor-wrap {
@@ -1274,7 +1277,7 @@ onBeforeUnmount(() => {
 .upload-limit-note {
   margin-top: 0.35rem;
   font-size: 0.76rem;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 .compose-footer {
   display: flex;
@@ -1282,8 +1285,8 @@ onBeforeUnmount(() => {
 }
 .btn-primary,
 .btn-primary-sm {
-  background: var(--accent, #7dd3fc);
-  color: #0b1120;
+  background: var(--primary);
+  color: var(--button-text);
   border: none;
   border-radius: 8px;
   padding: 0.65rem 1.25rem;
@@ -1301,8 +1304,8 @@ onBeforeUnmount(() => {
 }
 .btn-outline {
   background: transparent;
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.3));
-  color: var(--ink, #f8fafc);
+  border: 1px solid var(--border);
+  color: var(--ink);
   border-radius: 8px;
   padding: 0.5rem 0.9rem;
   cursor: pointer;
@@ -1327,8 +1330,8 @@ onBeforeUnmount(() => {
   gap: 0.35rem;
   padding: 0.32rem 0.65rem;
   border-radius: 8px;
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
   font-size: 0.8rem;
   cursor: pointer;
 }
@@ -1336,18 +1339,18 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.22));
-  color: var(--ink, #cbd5e1);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--ink);
   border-radius: 999px;
   padding: 0.35rem 0.75rem;
   font-size: 0.82rem;
   cursor: pointer;
 }
 .filter-pill.active {
-  border-color: var(--accent, #7dd3fc);
-  background: rgba(125, 211, 252, 0.16);
-  color: var(--accent, #7dd3fc);
+  border-color: var(--primary);
+  background: var(--selected);
+  color: var(--primary);
   font-weight: 700;
 }
 .pill-cnt {
@@ -1371,18 +1374,18 @@ onBeforeUnmount(() => {
   gap: 0.75rem;
 }
 .msg-bubble {
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.22));
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 0.9rem 1.05rem;
 }
 
 .msg-bubble.is-selected {
-  border-color: var(--accent, #7dd3fc);
-  background: rgba(125, 211, 252, 0.06);
+  border-color: var(--primary);
+  background: var(--selected);
 }
 .msg-bubble.is-unread {
-  border-inline-start: 4px solid #f59e0b;
+  border-inline-start: 4px solid var(--warning);
 }
 .msg-bubble.is-important {
   border-color: rgba(251, 191, 36, 0.45);
@@ -1410,13 +1413,13 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .sender-name {
-  color: var(--ink, #f8fafc);
+  color: var(--ink);
   font-size: 0.92rem;
 }
 .handle-muted,
 .edited-tag,
 .msg-time {
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   font-size: 0.78rem;
 }
 .target-badge,
@@ -1428,9 +1431,9 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 .target-badge.direct {
-  background: rgba(56, 189, 248, 0.16);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: var(--info-bg);
+  color: var(--info);
+  border: 1px solid var(--info);
 }
 .target-badge.group {
   background: rgba(167, 139, 250, 0.16);
@@ -1438,27 +1441,27 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(167, 139, 250, 0.35);
 }
 .prio-badge.important {
-  background: rgba(245, 158, 11, 0.18);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: var(--warning-bg);
+  color: var(--warning);
+  border: 1px solid var(--warning);
 }
 .prio-badge.urgent {
-  background: rgba(239, 68, 68, 0.2);
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: var(--error-bg);
+  color: var(--error);
+  border: 1px solid var(--error);
 }
 .read-chip.read {
-  background: rgba(16, 185, 129, 0.15);
-  color: #34d399;
+  background: var(--positive-bg);
+  color: var(--positive);
 }
 .read-chip.unread {
-  background: rgba(245, 158, 11, 0.16);
-  color: #fbbf24;
+  background: var(--warning-bg);
+  color: var(--warning);
 }
 
 .msg-body {
   margin: 0;
-  color: var(--ink, #e2e8f0);
+  color: var(--ink);
   line-height: 1.58;
   white-space: pre-wrap;
 }
@@ -1469,8 +1472,8 @@ onBeforeUnmount(() => {
   display: inline-block;
   padding: 0.05rem 0.4rem;
   border-radius: 6px;
-  background: rgba(125, 211, 252, 0.16);
-  color: var(--accent, #7dd3fc);
+  background: var(--selected);
+  color: var(--primary);
   font-weight: 600;
 }
 .msg-att-grid {
@@ -1483,8 +1486,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  background: var(--surface, #131b2e);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.22));
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.45rem 0.65rem;
 }
@@ -1499,7 +1502,7 @@ onBeforeUnmount(() => {
 .att-doc-btn {
   background: transparent;
   border: none;
-  color: var(--accent, #7dd3fc);
+  color: var(--primary);
   font-size: 0.8rem;
   cursor: pointer;
   padding: 0.1rem 0;
@@ -1512,13 +1515,13 @@ onBeforeUnmount(() => {
 .receipts-line {
   margin-top: 0.5rem;
   font-size: 0.76rem;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
 }
 .receipt-user {
-  color: #34d399;
+  color: var(--positive);
 }
 .msg-actions {
   display: flex;
@@ -1528,21 +1531,21 @@ onBeforeUnmount(() => {
 }
 
 .btn-action {
-  background: var(--surface, #131b2e);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
-  color: var(--ink, #e2e8f0);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink);
   border-radius: 6px;
   padding: 0.25rem 0.6rem;
   font-size: 0.78rem;
   cursor: pointer;
 }
 .btn-action:hover {
-  border-color: var(--accent, #7dd3fc);
-  color: var(--accent, #7dd3fc);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 .btn-action.danger:hover {
-  border-color: #f87171;
-  color: #f87171;
+  border-color: var(--error);
+  color: var(--error);
 }
 .edit-box {
   margin-top: 0.5rem;
@@ -1555,7 +1558,7 @@ onBeforeUnmount(() => {
 }
 .field-lbl-inline {
   font-size: 0.8rem;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 .edit-actions {
   display: flex;
@@ -1565,7 +1568,7 @@ onBeforeUnmount(() => {
 .empty-state {
   padding: 2rem 1rem;
   text-align: center;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 .pagination-bar {
   display: flex;
@@ -1573,20 +1576,20 @@ onBeforeUnmount(() => {
   align-items: center;
   margin-top: 1rem;
   padding-top: 0.75rem;
-  border-top: 1px solid var(--line, rgba(148, 163, 184, 0.18));
+  border-top: 1px solid var(--border);
 }
 .page-info {
   font-size: 0.84rem;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 .page-btns {
   display: flex;
   gap: 0.5rem;
 }
 .btn-page {
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
-  color: var(--ink, #f8fafc);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--ink);
   border-radius: 6px;
   padding: 0.35rem 0.75rem;
   cursor: pointer;
@@ -1619,7 +1622,7 @@ onBeforeUnmount(() => {
 .im-confirm-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(6, 11, 22, 0.72);
+  background: var(--overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1629,11 +1632,11 @@ onBeforeUnmount(() => {
 .im-confirm-card {
   width: 100%;
   max-width: 480px;
-  background: #131c31;
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: var(--dialog-bg);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 1.25rem 1.5rem;
-  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-lg);
 }
 .im-confirm-card h3 {
   margin: 0 0 0.75rem;

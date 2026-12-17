@@ -3,7 +3,7 @@ from .models import Assignment, NavigationSettings
 
 # IDs are stable across languages and kept in sync with the frontend menu config.
 SCREEN_IDS = (
-    "workspace", "reports", "purchase_requests", "purchase_orders", "suppliers", "supplier_invoices",
+    "applications", "workspace", "reports", "purchase_requests", "purchase_orders", "suppliers", "supplier_invoices",
     "inventory_items", "goods_receipts", "stock_balances", "stock_movements", "inventory_setup", "opening_balances",
     "assets_list", "work_orders", "maintenance", "preventive_maintenance",
     "general_accounting", "cost_centers_budgets", "sales_documents", "customers", "ar_aging",

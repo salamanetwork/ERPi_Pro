@@ -1,3 +1,7 @@
+# v2.48.0 · قرار واجهة التطبيقات
+
+يقرأ المشغّل سجل التنقل الحالي لمنع اختلاف الصلاحيات والأسماء بين القائمة والتطبيقات. تستخدم المفضلة معرفات الشاشات حتى يستمر ترتيبها عند تغيير اللغة. تُحفظ تفضيلات الجهاز محليًا على غرار تكبير الواجهة، وتبقى صلاحيات الخادم مرجع الوصول. [تفاصيل النطاق](docs/checkpoints/CHECKPOINT_V2_48_0.md)
+
 # Architecture decisions · v2.47.1
 
 - Report site selection narrows grants. Global accounting templates require global setup grants. Resolve the existing canonical active ledger (pk=1), reject mismatched labels. No reporting FX conversion.

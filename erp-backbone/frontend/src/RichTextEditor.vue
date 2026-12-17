@@ -625,8 +625,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .rte-box {
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
+  --line: var(--border);
+  --panel: var(--field-bg);
+  --accent: var(--primary);
+  background: var(--field-bg);
+  border: 1px solid var(--border);
   border-radius: 10px;
   overflow: visible;
 }
@@ -637,8 +640,8 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 0.4rem;
   padding: 0.45rem 0.6rem;
-  background: rgba(15, 23, 42, 0.65);
-  border-bottom: 1px solid var(--line, rgba(148, 163, 184, 0.18));
+  background: var(--surface-nested);
+  border-bottom: 1px solid var(--border);
   border-radius: 10px 10px 0 0;
 }
 .rte-group {
@@ -648,9 +651,9 @@ onBeforeUnmount(() => {
   gap: 0.3rem;
 }
 .rte-btn {
-  background: var(--surface, #131b2e);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.22));
-  color: var(--ink, #e2e8f0);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--ink);
   border-radius: 6px;
   padding: 0.25rem 0.5rem;
   font-size: 0.8rem;
@@ -658,11 +661,11 @@ onBeforeUnmount(() => {
 }
 .rte-btn:hover,
 .rte-btn.active {
-  border-color: var(--accent, #7dd3fc);
-  color: var(--accent, #7dd3fc);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 .rte-redmark .mark-pill {
-  color: #f87171;
+  color: var(--error);
   font-weight: 600;
 }
 .rte-pop-wrap {
@@ -673,11 +676,11 @@ onBeforeUnmount(() => {
   z-index: 40;
   inset-inline-end: 0;
   top: calc(100% + 0.35rem);
-  background: var(--surface, #131b2e);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.3));
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 0.6rem;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-md);
 }
 .emoji-pop {
   display: grid;
@@ -695,14 +698,14 @@ onBeforeUnmount(() => {
 }
 
 .emoji-item:hover {
-  background: rgba(125, 211, 252, 0.15);
+  background: var(--selected);
 }
 .settings-pop {
   width: 240px;
 }
 .pop-title {
   font-size: 0.78rem;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   margin-bottom: 0.4rem;
 }
 .preset-grid {
@@ -712,17 +715,17 @@ onBeforeUnmount(() => {
   margin-bottom: 0.55rem;
 }
 .preset-opt {
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.22));
-  color: var(--ink, #e2e8f0);
+  background: var(--field-bg);
+  border: 1px solid var(--border);
+  color: var(--ink);
   border-radius: 6px;
   padding: 0.3rem 0.4rem;
   font-size: 0.78rem;
   cursor: pointer;
 }
 .preset-opt.active {
-  background: var(--accent, #7dd3fc);
-  color: #0b1120;
+  background: var(--primary);
+  color: var(--button-text);
   font-weight: 700;
 }
 .pop-chk {
@@ -730,7 +733,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 0.4rem;
   font-size: 0.8rem;
-  color: var(--ink, #e2e8f0);
+  color: var(--ink);
   margin-top: 0.35rem;
   cursor: pointer;
 }
@@ -740,7 +743,7 @@ onBeforeUnmount(() => {
 }
 .rte-editor {
   padding: 0.7rem 0.8rem;
-  color: var(--ink, #f8fafc);
+  color: var(--ink);
   font-size: 0.92rem;
   line-height: 1.55;
   outline: none;
@@ -748,7 +751,7 @@ onBeforeUnmount(() => {
 }
 .rte-editor:empty::before {
   content: attr(data-placeholder);
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   pointer-events: none;
 }
 .rte-mentions {
@@ -757,16 +760,16 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 0.35rem;
   padding: 0.45rem 0.65rem;
-  border-top: 1px dashed var(--line, rgba(148, 163, 184, 0.18));
+  border-top: 1px dashed var(--border);
 }
 .rte-mentions-lbl {
   font-size: 0.75rem;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 .rte-mention-chip {
-  background: var(--surface, #131b2e);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.22));
-  color: var(--accent, #7dd3fc);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--primary);
   border-radius: 999px;
   padding: 0.15rem 0.55rem;
   font-size: 0.76rem;
@@ -777,15 +780,15 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 0.5rem;
   padding: 0.55rem 0.65rem;
-  border-top: 1px solid var(--line, rgba(148, 163, 184, 0.18));
+  border-top: 1px solid var(--border);
 }
 
 .rte-att-item {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  background: var(--surface, #131b2e);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.3rem 0.55rem;
   font-size: 0.8rem;
@@ -799,7 +802,7 @@ onBeforeUnmount(() => {
 .rte-att-remove {
   background: none;
   border: none;
-  color: #f87171;
+  color: var(--error);
   cursor: pointer;
   font-size: 1rem;
 }
@@ -825,9 +828,9 @@ onBeforeUnmount(() => {
   padding: 0.38rem 0.55rem;
   margin-bottom: 0.45rem;
   border-radius: 7px;
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.28));
-  background: var(--surface, #131b2e);
-  color: var(--ink, #f8fafc);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--ink);
   font-size: 0.8rem;
 }
 .emoji-grid {
@@ -852,14 +855,14 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 .emoji-item:hover {
-  background: rgba(125, 211, 252, 0.18);
+  background: var(--selected);
 }
 .emoji-empty {
   grid-column: 1 / -1;
   text-align: center;
   padding: 0.65rem;
   font-size: 0.78rem;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 
 
@@ -878,9 +881,9 @@ onBeforeUnmount(() => {
   padding: 0.4rem 0.6rem;
   margin-bottom: 0.45rem;
   border-radius: 7px;
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.28));
-  background: var(--surface, #131b2e);
-  color: var(--ink, #f8fafc);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--ink);
   font-size: 0.82rem;
 }
 .emoji-grid {
@@ -905,14 +908,14 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 .emoji-item:hover {
-  background: rgba(125, 211, 252, 0.18);
+  background: var(--selected);
 }
 .emoji-empty {
   grid-column: 1 / -1;
   text-align: center;
   padding: 0.65rem;
   font-size: 0.78rem;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 
 </style>

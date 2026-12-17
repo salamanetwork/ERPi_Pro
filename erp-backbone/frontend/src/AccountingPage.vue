@@ -2676,7 +2676,7 @@ import DateInput from './DateInput.vue'
           <div
             v-for="chk in periodReadiness.checks"
             :key="chk.key"
-            style="border: 1px solid var(--border, #d1d5db); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px;"
+            style="border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px;"
           >
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
               <strong>{{ readinessCheckTitle(chk.key) }}</strong>
@@ -2724,7 +2724,7 @@ import DateInput from './DateInput.vue'
 
         <div
           v-if="showInlineDepreciationWizard"
-          style="margin-block-start: 14px; border: 1px solid var(--border, #cbd5e1); border-radius: 10px; padding: 14px; background: var(--surface-alt, #f8fafc);"
+          style="margin-block-start: 14px; border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: var(--surface-alt, #f8fafc);"
         >
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-block-end: 10px;">
             <h4 style="margin: 0;">{{ t('Period-end asset depreciation wizard') }}</h4>
@@ -2796,7 +2796,7 @@ import DateInput from './DateInput.vue'
 
         <div
           v-if="showInlineFxWizard"
-          style="margin-block-start: 14px; border: 1px solid var(--border, #cbd5e1); border-radius: 10px; padding: 14px; background: var(--surface-alt, #f8fafc);"
+          style="margin-block-start: 14px; border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: var(--surface-alt, #f8fafc);"
         >
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-block-end: 10px;">
             <h4 style="margin: 0;">{{ t('Period-end FX revaluation wizard') }}</h4>

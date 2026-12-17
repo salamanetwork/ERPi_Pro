@@ -16,7 +16,7 @@ const screen = defineComponent({ render: () => null })
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    ['/', 'home'], ['/profile', 'profile'], ['/modules', 'modules'], ['/assets', 'assets'], ['/assets/:id(\\d+)', 'assetDetail'], ['/admin/sites', 'sites'], ['/module-visibility', 'moduleVisibility'], ['/work-orders', 'orders'],
+    ['/', 'home'], ['/applications', 'applications'], ['/profile', 'profile'], ['/modules', 'modules'], ['/assets', 'assets'], ['/assets/:id(\\d+)', 'assetDetail'], ['/admin/sites', 'sites'], ['/module-visibility', 'moduleVisibility'], ['/work-orders', 'orders'],
     ['/purchase-requests', 'purchases'], ['/purchase-requests/:id(\\d+)', 'purchase'],
     ['/purchase-orders', 'purchaseOrders'], ['/purchase-orders/:id(\\d+)', 'purchaseOrder'], ['/suppliers/:entry(new|\\d+)?/:edit(edit)?', 'suppliers'],
     ['/sales/customers/:entry(new|\\d+)?/:edit(edit)?', 'customers'],

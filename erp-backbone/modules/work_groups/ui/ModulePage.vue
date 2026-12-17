@@ -556,9 +556,12 @@ onMounted(loadGroups)
 
 <style scoped>
 .wg-shell {
+  --line: var(--border);
+  --panel: var(--surface-elevated);
+  --accent: var(--primary);
   width: 100%;
   padding: 1.25rem 1.5rem;
-  color: var(--ink, #e2e8f0);
+  color: var(--ink);
 }
 .wg-head {
   display: flex;
@@ -570,11 +573,11 @@ onMounted(loadGroups)
 .wg-head h1 {
   margin: 0 0 0.25rem;
   font-size: 1.65rem;
-  color: var(--ink, #f8fafc);
+  color: var(--ink);
 }
 .wg-sub {
   margin: 0;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   font-size: 0.9rem;
 }
 .wg-banner {
@@ -584,19 +587,19 @@ onMounted(loadGroups)
   font-size: 0.9rem;
 }
 .wg-banner.ok {
-  background: rgba(16, 185, 129, 0.14);
-  border: 1px solid rgba(16, 185, 129, 0.35);
-  color: #34d399;
+  background: var(--positive-bg);
+  border: 1px solid var(--positive);
+  color: var(--positive);
 }
 .wg-banner.err {
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  color: #f87171;
+  background: var(--error-bg);
+  border: 1px solid var(--error);
+  color: var(--error);
 }
 .wg-tabs {
   display: flex;
   gap: 0.5rem;
-  border-bottom: 1px solid var(--line, rgba(148, 163, 184, 0.2));
+  border-bottom: 1px solid var(--border);
   margin-bottom: 1rem;
 }
 .tab-btn {
@@ -604,27 +607,27 @@ onMounted(loadGroups)
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   font-weight: 600;
   font-size: 0.95rem;
   cursor: pointer;
 }
 .tab-btn.active {
-  color: var(--accent, #7dd3fc);
-  border-bottom-color: var(--accent, #7dd3fc);
+  color: var(--primary);
+  border-bottom-color: var(--primary);
 }
 .wg-full-card {
   width: 100%;
   box-sizing: border-box;
-  background: var(--surface, #131b2e);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.18));
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 1.25rem;
 }
 .wg-full-card h2 {
   margin: 0 0 1rem;
   font-size: 1.15rem;
-  color: var(--ink, #f8fafc);
+  color: var(--ink);
 }
 .toolbar-row {
   display: flex;
@@ -638,9 +641,9 @@ onMounted(loadGroups)
 .wg-textarea {
   width: 100%;
   box-sizing: border-box;
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
-  color: var(--ink, #f8fafc);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--ink);
   border-radius: 8px;
   padding: 0.6rem 0.75rem;
   font-size: 0.9rem;
@@ -664,26 +667,26 @@ onMounted(loadGroups)
 .wg-table th,
 .wg-table td {
   padding: 0.75rem 0.85rem;
-  border-bottom: 1px solid var(--line, rgba(148, 163, 184, 0.15));
+  border-bottom: 1px solid var(--border);
   font-size: 0.9rem;
 }
 .wg-table th {
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   font-weight: 600;
 }
 .row-selected {
-  background: rgba(125, 211, 252, 0.06);
+  background: var(--selected);
 }
 .handle-pill {
   padding: 0.18rem 0.55rem;
   border-radius: 999px;
-  background: rgba(125, 211, 252, 0.15);
-  color: var(--accent, #7dd3fc);
+  background: var(--selected);
+  color: var(--primary);
   font-size: 0.82rem;
 }
 .desc-cell {
   max-width: 320px;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 .status-badge {
   padding: 0.2rem 0.6rem;
@@ -692,12 +695,12 @@ onMounted(loadGroups)
   font-weight: 600;
 }
 .status-badge.active {
-  background: rgba(16, 185, 129, 0.16);
-  color: #34d399;
+  background: var(--positive-bg);
+  color: var(--positive);
 }
 .status-badge.inactive {
-  background: rgba(248, 113, 113, 0.16);
-  color: #f87171;
+  background: var(--error-bg);
+  color: var(--error);
 }
 .action-group {
   display: flex;
@@ -707,24 +710,24 @@ onMounted(loadGroups)
 .act-btn {
   padding: 0.35rem 0.65rem;
   border-radius: 6px;
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
-  background: var(--panel, #0f172a);
-  color: var(--ink, #e2e8f0);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--ink);
   font-size: 0.8rem;
   cursor: pointer;
 }
 
 .act-btn.edit:hover {
-  border-color: var(--accent, #7dd3fc);
-  color: var(--accent, #7dd3fc);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 .act-btn.toggle:hover {
-  border-color: #fbbf24;
-  color: #fbbf24;
+  border-color: var(--warning);
+  color: var(--warning);
 }
 .act-btn.danger:hover {
-  border-color: #f87171;
-  color: #f87171;
+  border-color: var(--error);
+  color: var(--error);
 }
 .form-grid {
   display: grid;
@@ -745,7 +748,7 @@ onMounted(loadGroups)
 }
 .field-group label {
   font-size: 0.85rem;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 .checkbox-row {
   margin-bottom: 1.25rem;
@@ -755,7 +758,7 @@ onMounted(loadGroups)
   align-items: center;
   gap: 0.55rem;
   cursor: pointer;
-  color: var(--ink, #f8fafc);
+  color: var(--ink);
   font-weight: 500;
 }
 .form-actions {
@@ -764,8 +767,8 @@ onMounted(loadGroups)
   flex-wrap: wrap;
 }
 .btn-primary {
-  background: var(--accent, #7dd3fc);
-  color: #0b1120;
+  background: var(--primary);
+  color: var(--button-text);
   border: none;
   border-radius: 8px;
   padding: 0.65rem 1.25rem;
@@ -778,8 +781,8 @@ onMounted(loadGroups)
 }
 .btn-outline {
   background: transparent;
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.3));
-  color: var(--ink, #f8fafc);
+  border: 1px solid var(--border);
+  color: var(--ink);
   border-radius: 8px;
   padding: 0.6rem 1.1rem;
   cursor: pointer;
@@ -787,7 +790,7 @@ onMounted(loadGroups)
 .members-drawer {
   margin-top: 1.25rem;
   padding-top: 1.25rem;
-  border-top: 1px solid var(--line, rgba(148, 163, 184, 0.2));
+  border-top: 1px solid var(--border);
 }
 .drawer-head {
   display: flex;
@@ -818,7 +821,7 @@ onMounted(loadGroups)
   transform: translateY(-50%);
   background: transparent;
   border: none;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   font-size: 1.1rem;
   cursor: pointer;
 }
@@ -832,10 +835,10 @@ onMounted(loadGroups)
   margin: 0.3rem 0 0;
   padding: 0.3rem;
   list-style: none;
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.3));
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-lg);
 }
 .fuzzy-dropdown li {
   display: flex;
@@ -844,19 +847,19 @@ onMounted(loadGroups)
   padding: 0.5rem 0.65rem;
   border-radius: 7px;
   cursor: pointer;
-  color: var(--ink, #f1f5f9);
+  color: var(--ink);
   font-size: 0.88rem;
 }
 .fuzzy-dropdown li:hover,
 .fuzzy-dropdown li.selected {
-  background: rgba(125, 211, 252, 0.16);
+  background: var(--selected);
 }
 .item-handle {
-  color: var(--accent, #7dd3fc);
+  color: var(--primary);
   font-size: 0.82rem;
 }
 .empty-opt {
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
   cursor: default !important;
 }
 .add-member-row .role-sel {
@@ -886,8 +889,8 @@ onMounted(loadGroups)
   justify-content: space-between;
   align-items: center;
   padding: 0.55rem 0.75rem;
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.18));
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
   border-radius: 8px;
 }
 .member-actions {
@@ -900,16 +903,16 @@ onMounted(loadGroups)
   font-size: 0.78rem;
   padding: 0.15rem 0.55rem;
   border-radius: 999px;
-  background: rgba(125, 211, 252, 0.15);
-  color: var(--accent, #7dd3fc);
+  background: var(--selected);
+  color: var(--primary);
 }
 .muted {
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 .empty-state {
   padding: 2rem 1rem;
   text-align: center;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 .pagination-bar {
   display: flex;
@@ -917,20 +920,20 @@ onMounted(loadGroups)
   align-items: center;
   margin-top: 1rem;
   padding-top: 0.75rem;
-  border-top: 1px solid var(--line, rgba(148, 163, 184, 0.18));
+  border-top: 1px solid var(--border);
 }
 .page-info {
   font-size: 0.84rem;
-  color: var(--muted, #94a3b8);
+  color: var(--muted);
 }
 .page-btns {
   display: flex;
   gap: 0.5rem;
 }
 .btn-page {
-  background: var(--panel, #0f172a);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
-  color: var(--ink, #f8fafc);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--ink);
   border-radius: 6px;
   padding: 0.35rem 0.75rem;
   cursor: pointer;

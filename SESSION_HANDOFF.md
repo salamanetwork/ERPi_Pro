@@ -1,3 +1,13 @@
+<!-- erpi-version --> **Working version | إصدار العمل**: `v2.48.1`
+
+## v2.48.1 · مرشح الدمج | Review candidate
+
+اعتمد أحمد المظهر بصرياً على WSL2. تظل تعديلات المظهر المحلية بانتظار التحقق من إدراجها في فرع الدمج. يشمل النطاق توحيد تحميل العقود وبيئة التطوير و[تنسيق الملفات ومزامنة الإصدار](Documentation/Guidance/FILE_FORMATTING.md).
+
+### v2.48.0 · مراجعة التطبيقات والمظهر
+
+الفرع `feature/v2.48.0-visual-experience` قيد المراجعة. المرجع المستقر `v2.47.1`. راجع [نقطة التسليم](docs/checkpoints/CHECKPOINT_V2_48_0.md) و[اختبارات القبول](docs/acceptance/ACCEPTANCE_V2_48_0_AR.md) قبل الدمج.
+
 ## v2.47.0 Official Release — Scheduled Automation, HMAC Webhooks, Unified Self-Service Portal & Custom Financial Report Builder (2026-12-16)
 - **Branch & Tag:** master | v2.47.0 | .erp-release: 2.47.0 | frontend/package.json: 2.47.0
 - **Automation Scheduler & BI Real-Time Alerts (automation & bi_analytics):** Outbox event dispatcher bridge (erp_dispatch_outbox), ScheduledAutomationJob (hourly/daily/weekly/monthly) via /api/automation/schedules, and live threshold evaluation via /api/bi/thresholds/evaluate.

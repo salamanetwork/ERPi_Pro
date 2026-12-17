@@ -1,4 +1,16 @@
+<!-- erpi-version --> **Working version | إصدار العمل**: `v2.48.1`
+
 # ERPi Pro — AI engineering log
+
+## v2.48.1 · مرشح الدمج | Review candidate
+
+اعتمد أحمد المظهر بصرياً على WSL2. تظل تعديلات المظهر المحلية بانتظار التحقق من إدراجها في فرع الدمج. يشمل النطاق توحيد تحميل العقود وبيئة التطوير و[تنسيق الملفات ومزامنة الإصدار](Documentation/Guidance/FILE_FORMATTING.md).
+
+### v2.48.0 · مراجعة التطبيقات والمظهر
+
+الفرع `feature/v2.48.0-visual-experience` قيد المراجعة. المرجع المستقر `v2.47.1`. راجع [نقطة التسليم](docs/checkpoints/CHECKPOINT_V2_48_0.md) و[اختبارات القبول](docs/acceptance/ACCEPTANCE_V2_48_0_AR.md) قبل الدمج.
+
+ChatGPT · 549c6496 (translations), 8a3778e8 (launcher and appearance). Gemini: verify in a separate WSL worktree and report results before owner approval.
 
 ## 2026-12-16 · ChatGPT · v2.47.1 candidate
 Base 9d2146dbe. Technical commits cce6ce30d, 26a224340, 07f335efb, 329a95bad.

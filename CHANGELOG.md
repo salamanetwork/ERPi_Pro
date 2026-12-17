@@ -1,3 +1,13 @@
+<!-- erpi-version --> **Working version | إصدار العمل**: `v2.48.1`
+
+## v2.48.1 · مرشح الدمج | Review candidate
+
+اعتمد أحمد المظهر بصرياً على WSL2. تظل تعديلات المظهر المحلية بانتظار التحقق من إدراجها في فرع الدمج. يشمل النطاق توحيد تحميل العقود وبيئة التطوير و[تنسيق الملفات ومزامنة الإصدار](Documentation/Guidance/FILE_FORMATTING.md).
+
+### v2.48.0 · مراجعة التطبيقات والمظهر
+
+الفرع `feature/v2.48.0-visual-experience` قيد المراجعة. المرجع المستقر `v2.47.1`. راجع [نقطة التسليم](docs/checkpoints/CHECKPOINT_V2_48_0.md) و[اختبارات القبول](docs/acceptance/ACCEPTANCE_V2_48_0_AR.md) قبل الدمج.
+
 ## v2.47.1 — Financial integrity and automation hardening (review candidate)
 
 Base master 9d2146dbe. Branch fix/v2.47.1-financial-hardening. Pending WSL acceptance.

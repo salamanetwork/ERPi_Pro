@@ -44,8 +44,14 @@ class BackboneTests(TestCase):
         self.assertEqual(self.client.get("/api/workspace").json()["module_view"], "grid")
 
     def test_fresh_workspace_and_independent_modules(self):
+        from .registry import MANIFESTS
+
+        expected_core = {key for key, manifest in MANIFESTS.items() if manifest.get("category") == "platform_core"}
+        self.assertTrue({"platform", "automation"} <= expected_core)
         modules = self.client.get("/api/workspace").json()["modules"]
-        self.assertEqual({m["id"] for m in modules if m["enabled"]}, {"platform"})
+        enabled = {m["id"] for m in modules if m["enabled"]}
+        self.assertEqual(enabled, expected_core)
+        self.assertTrue(all(not m["enabled"] for m in modules if m["id"] not in expected_core))
         self.assertEqual(self.client.get("/api/assets").status_code, 404)
         self.assertEqual(self.client.get("/api/work-orders").status_code, 404)
         self.assertEqual(self.toggle("assets").status_code, 200)

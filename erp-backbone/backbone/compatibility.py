@@ -48,8 +48,10 @@ def compatibility_issue(manifest, release=RELEASE_VERSION):
 def compatible_modules(manifests):
     compatible = {key for key,value in manifests.items() if not compatibility_issue(value)}
     while True:
-        available = {key for key in compatible if not (
-            set(manifests[key].get("required_dependencies", [])) & (manifests.keys() - compatible))}
+        available = {
+            key for key in compatible
+            if set(manifests[key].get("required_dependencies", [])) <= compatible
+        }
         if available == compatible:
             return available
         compatible = available
