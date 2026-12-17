@@ -1,6 +1,6 @@
 <!-- erpi-version --> **Working version | إصدار العمل**: `v2.48.1`
 
-> **Latest verified release:** v2.47.1 (9e79e4f). **In review:** v2.48.1 — development tooling, module integrity and [v2.48.0 Applications & Appearance](../checkpoints/CHECKPOINT_V2_48_0.md).
+> **Latest verified release:** [v2.48.1](../checkpoints/CHECKPOINT_V2_48_1.md) — master, PR #2, 11776ed.
 
 > **Release history:** v2.47.0 (2026-12-16) — Scheduled Automation, Signed HMAC-SHA256 Webhooks, Unified Customer/Supplier/Employee Self-Service Portal, and Multi-Format Custom Financial Report Builder (JSON/CSV/XLSX/PDF). See AI_HANDOFF.md and docs/releases/RELEASE_NOTES_V2_47_0.md.
 ## Certified Release — `v2.46.0` (2026-12-16)

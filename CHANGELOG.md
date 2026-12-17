@@ -1,12 +1,10 @@
 <!-- erpi-version --> **Working version | إصدار العمل**: `v2.48.1`
 
-## v2.48.1 · مرشح الدمج | Review candidate
+## v2.48.1 · إصدار رسمي | Official Release
 
-اعتمد أحمد المظهر بصرياً على WSL2. تظل تعديلات المظهر المحلية بانتظار التحقق من إدراجها في فرع الدمج. يشمل النطاق توحيد تحميل العقود وبيئة التطوير و[تنسيق الملفات ومزامنة الإصدار](Documentation/Guidance/FILE_FORMATTING.md).
+اعتمد أحمد المظهر على WSL2 ودمج الفريق [PR #2](https://github.com/salamanetwork/ERPi_Pro/pull/2) في `master` عند `11776ed`. يشمل الإصدار شاشة التطبيقات وتفضيلات المستخدم وتوحيد المظهر وتحميل العقود وبيئة التطوير و[مزامنة الإصدار وتنسيق الملفات](Documentation/Guidance/FILE_FORMATTING.md).
 
-### v2.48.0 · مراجعة التطبيقات والمظهر
-
-الفرع `feature/v2.48.0-visual-experience` قيد المراجعة. المرجع المستقر `v2.47.1`. راجع [نقطة التسليم](docs/checkpoints/CHECKPOINT_V2_48_0.md) و[اختبارات القبول](docs/acceptance/ACCEPTANCE_V2_48_0_AR.md) قبل الدمج.
+راجع [نقطة الاستعادة ونتائج القبول](docs/checkpoints/CHECKPOINT_V2_48_1.md) قبل بدء أي عمل جديد. الأقسام التالية سجل تاريخي.
 
 ## v2.47.1 — Financial integrity and automation hardening (review candidate)
 
