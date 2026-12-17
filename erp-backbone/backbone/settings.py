@@ -4,6 +4,7 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 
 from .compatibility import compatible_modules, extension_manifests
+from .manifest_loader import load_builtin_manifests, merge_manifests
 
 def app_mode(default):
     mode = os.getenv("ERP_APP_MODE", default).strip().lower()
@@ -40,8 +41,13 @@ _generated = sorted(
 )
 ERP_EXTENSION_APPS = tuple(dict.fromkeys((*ERP_EXTENSION_APPS, *_generated)))
 ERP_EXTENSION_MANIFESTS = dict(extension_manifests(MODULES_DIR, ERP_EXTENSION_APPS))
-_compatible_extensions = compatible_modules(ERP_EXTENSION_MANIFESTS)
-ERP_COMPATIBLE_EXTENSION_APPS = tuple(key for key in ERP_EXTENSION_APPS if key in _compatible_extensions)
+_builtin_manifests = load_builtin_manifests(BASE_DIR)
+try:
+    _all_manifests = merge_manifests(_builtin_manifests, ERP_EXTENSION_MANIFESTS)
+except ValueError as exc:
+    raise ImproperlyConfigured(str(exc)) from None
+_compatible_modules = compatible_modules(_all_manifests)
+ERP_COMPATIBLE_EXTENSION_APPS = tuple(key for key in ERP_EXTENSION_APPS if key in _compatible_modules)
 ERP_EXTENSION_OPEN_RECORDS = {"helpdesk": "helpdesk.lifecycle.open_tickets", "manufacturing": "manufacturing.lifecycle.open_orders", "projects": "projects.lifecycle.open_projects"}
 ERP_EXTENSION_HOOKS = {
     "timesheet_transition":"projects.time.transition",

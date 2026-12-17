@@ -1,24 +1,12 @@
-import json
 from django.conf import settings
 from .models import ModuleState
 from .compatibility import PLATFORM_VERSION, RELEASE_VERSION, compatibility_issue, compatible_modules, effective_modules
+from .manifest_loader import MANIFEST_FILES, load_builtin_manifests, merge_manifests
 
-MANIFEST_FILES = ["backbone/core_manifest.json"] + [
-    f"modules/{package}/manifest.json"
-    for package in ("assets", "workorders", "purchasing", "inventory", "accounting", "sales", "hr", "crm", "supply")
-] + [
-    "modules/purchasing/suppliers_manifest.json",
-    "modules/purchasing/purchase_orders_manifest.json",
-    "modules/accounting/supplier_invoices_manifest.json",
-    "modules/sales/customers_manifest.json",
-    "modules/hr/payroll_manifest.json",
-]
-MANIFESTS = {}
-for path in MANIFEST_FILES:
-    manifest = json.loads((settings.BASE_DIR / path).read_text())
-    MANIFESTS[manifest["id"]] = manifest
-
-MANIFESTS.update(settings.ERP_EXTENSION_MANIFESTS)
+MANIFESTS = merge_manifests(
+    load_builtin_manifests(settings.BASE_DIR, MANIFEST_FILES),
+    settings.ERP_EXTENSION_MANIFESTS,
+)
 
 MODULE_ACCESS = {
     "hr": (MANIFESTS["hr"]["permissions"], ...),

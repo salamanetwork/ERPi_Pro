@@ -20,6 +20,8 @@ class Command(BaseCommand):
         metadata={}
         for key,m in MANIFESTS.items():
             register(m,metadata)
+            missing=sorted(set(m.get('required_dependencies',[]))-MANIFESTS.keys())
+            if missing:raise CommandError(f"{key}: missing required dependencies: {', '.join(missing)}")
             d=settings.BASE_DIR/owners.get(key,f"modules/{key}")
             if not m.get('sop_guides'):raise CommandError(key+': missing SOP')
             if not(any(d.glob('test*.py')) or any(d.glob('tests/test*.py')) or key in shared and (settings.BASE_DIR/shared[key]).is_file()):raise CommandError(key+': missing tests')
