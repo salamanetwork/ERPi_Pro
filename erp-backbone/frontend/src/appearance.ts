@@ -45,14 +45,26 @@ export function useAppearance(workspace: Ref<Workspace | undefined>, dark: Ref<b
   }, { immediate: true, flush: 'sync' })
 
   const current = computed(() => preview.value ?? saved.value)
-  watch([current, dark, () => workspace.value?.theme], ([options, systemDark, theme]) => {
-    const root = document.documentElement.dataset
+  watch([current, dark, () => workspace.value?.theme, () => workspace.value?.username], ([options, systemDark, theme, username]) => {
+    const html = document.documentElement
+    const root = html.dataset
+    if (!username) {
+      const fallback = systemDark ? 'dark' : 'light'
+      root.theme = fallback
+      root.palette = 'Default'
+      root.density = 'Comfortable'
+      root.accent = 'Default'
+      html.style.colorScheme = fallback
+      return
+    }
     const mode = options.palette === 'Default' ? theme : options.palette.toLowerCase()
-    root.theme = !mode || mode === 'system' ? (systemDark ? 'dark' : 'light')
+    const resolvedTheme = !mode || mode === 'system' ? (systemDark ? 'dark' : 'light')
       : ['snow', 'light'].includes(mode) ? 'light' : 'dark'
+    root.theme = resolvedTheme
     root.palette = options.palette
     root.density = options.density
     root.accent = options.accent
+    html.style.colorScheme = resolvedTheme
   }, { immediate: true, deep: true })
 
   function persist() {

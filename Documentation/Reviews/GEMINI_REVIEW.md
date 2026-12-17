@@ -99,3 +99,49 @@
   - تكرار طلبات `/api/workspace`.
 - **حالة `TEST-001` إلى `TEST-004`:** `VERIFIED` (أُبقيت الإدخالات التاريخية أعلاه كما هي لحفظ تسلسل المراجعة).
 - **مرجع الجلسة:** [2026-12-17-03](../Sessions/2026-12-17-03.md).
+
+## 2026-12-17 — v2.48.1 Unified Theme Engine & Visual Consistency Hardening
+
+- **الفرع:** `feature/v2.48.0-visual-experience`
+- **الالتزام الأساسي:** `c0936bf` (تعديلات غير ملتزمة للمراجعة قبل أي التزام أو دمج)
+- **البنود المغطاة:** `UI-002`، `UI-003`، `UI-004`، `UI-005`، `UI-006`.
+- **الملفات المعدّلة:**
+  1. `erp-backbone/frontend/src/appearance.ts` — ضبط `html.style.colorScheme` وتصفير السمات عند تسجيل الخروج مع الحفاظ على `erpi:applications:v1:<username>`.
+  2. `erp-backbone/frontend/src/appearance.css` — ترقية أولوية اللوحات إلى `:root[data-theme][data-palette="..."]` وإضافة تعريفات كاملة ومستقلة لـ `Snow`, `Midnight`, `Graphite`, `Ocean`, `Emerald`, `Executive` وألوان التمييز عالية التباين.
+  3. `erp-backbone/frontend/src/style.css` — توحيد مجموعة المتغيرات الدلالية الكاملة وإزالة التكرارات (`--chart-secondary`, `--dashboard-welcome`) وتنظيف القيم الاحتياطية الثابتة (`--accent`, `--muted`, `--separator`, `--overlay`, `--shadow-md/lg`).
+  4. `erp-backbone/frontend/src/iam.css` — استبدال ألوان الأسطح والنصوص وشارات الحالة (`.iam-status`) بالمتغيرات الدلالية.
+  5. `erp-backbone/frontend/src/DashboardChart.vue` — مزامنة الرسوم والتلميحات مع `--chart-primary`, `--chart-secondary`, `--tooltip-bg`, `--tooltip-text` ومراقبة `data-theme`, `data-palette`, `data-accent`.
+  6. `erp-backbone/frontend/src/PlannerPage.vue` — إعطاء الأولوية لـ `data-theme` في `isDark`، وإلغاء اللوحتين المعزولتين `.pl-root.pl-dark`/`.pl-light` لصالح متغيرات النظام الموحد، وتنظيف ألوان الأزرار والشارات والنوافذ مع إبقاء ألوان المستخدمين التجارية.
+  7. `erp-backbone/modules/internal_messaging/ui/ModulePage.vue` — ربط `--line`, `--panel`, `--accent` بالمتغيرات الدلالية وتنظيف خلفيات النوافذ والشارات.
+  8. `erp-backbone/modules/work_groups/ui/ModulePage.vue` — ربط `--line`, `--panel`, `--accent` بالمتغيرات الدلالية وتنظيف الشارات والظلال.
+  9. `erp-backbone/frontend/src/UnifiedNoticeHost.vue` — ربط النوافذ والتنبيهات والأزرار بالمتغيرات الدلالية.
+  10. `erp-backbone/frontend/src/RichTextEditor.vue` — ربط `--line`, `--panel`, `--accent` وألوان المحرر وشريط الأدوات بالمتغيرات الدلالية.
+  11. `Documentation/Guidance/THEME_SYSTEM.md` (جديد) — دليل حوكمة نظام المظهر وقائمة التحقق البصري.
+  12. `Documentation/Logs/CORRECTNESS_LOG.md` — توثيق `UI-002` إلى `UI-006`.
+- **التحقق المنفّذ فعلياً:**
+  - **تدقيق الألوان الثابتة الأولي:** 19 ملفاً، 717 تطابقاً (باستثناء `locales/`).
+  - **فحص التباين الآلي (WCAG AA via Python):** 0 إخفاقات (`< 4.5:1`) عبر اللوحات الـ 7 (`Default`, `Snow`, `Midnight`, `Graphite`, `Ocean`, `Emerald`, `Executive`) في الوضعين الفاتح والداكن.
+- **حالة التحقق:** `BUILD VERIFIED / PENDING VISUAL ACCEPTANCE` — نجح تشغيل `npm run build` على بيئة أحمد في WSL2:
+  - `check:i18n`: `2,608` مفاتيح عبر `14` لغة، `77` موضوع مساعدة، `259` شرح حقل.
+  - `vue-tsc --noEmit`: صفر أخطاء.
+  - `vite build`: `906` وحدات في `33.53s` (مع تحذير الحجم المعروف مسبقاً لـ `index-Djmu_kU4.js` `529.01 kB`).
+  - المتبقي قبل الإغلاق النهائي (`VERIFIED`): الفحص البصري الحي في المتصفح لجميع اللوحات (`Default`, `System`, `Midnight`, `Snow`, `Graphite`, `Ocean`, `Emerald`, `Executive`) في الوضعين العربي (`RTL`) والإنجليزي (`LTR`).
+- **الاستثناءات/المتبقي:** `company-logo` و`company-preview img` (`background: white;` للشعارات)، وألوان اللوحات والتصنيفات المخصصة من المستخدم في `PlannerPage.vue`، وقالب الطباعة HTML في `AccountingPage.vue` (أسطر 1718–1728).
+
+### Final Theme Hardening Pass (2026-12-17)
+- **`PlannerPage.vue`:** إزالة `isDark` المحسوبة غير التفاعلية واستبدالها بـ `class="pl-root"` لوراثة المتغيرات الدلالية حياً دون إعادة تحميل أو remount.
+- **الحدود المتاحة (Accessible Borders):** إضافة `--border-subtle`, `--border-strong`, `--input-border`, `--input-border-hover`, `--input-border-focus` في `style.css` وجميع اللوحات الـ 6 في `appearance.css` وتطبيقها على الحقول التفاعلية. جميع قياسات تباين `--input-border` ضد `--field-bg` تحقق `>= 3.0:1` (`3.63:1` – `4.93:1`، وhover `5.74:1` – `7.22:1`، صفر إخفاقات).
+- **استكمال تدقيق `UI-006`:**
+  - `TrainingCenter.vue`: استبدال جميع ألوان Lightbox الداكنة الثابتة بالمتغيرات الدلالية.
+  - `modules/pos/ui/ModulePage.vue`: استبدال ألوان الأسطح والأزرار والتنبيهات والحقول والجداول والنوافذ بالمتغيرات الدلالية.
+  - `AccountingPage.vue`: استبدال `var(--border, #d1d5db)` و`var(--border, #cbd5e1)` مع إبقاء قالب الطباعة (Class D).
+  - `backbone/scaffold/page.vue.tpl`: خالٍ تماماً من الألوان الثابتة (`0` تطابقات).
+- **العناصر المنقولة (`Teleport`):** كلٌّ من `CommandPalette.vue` و`TrainingCenter.vue` يستخدم `<Teleport to="body">` ويرث متغيرات `:root` تلقائياً.
+- **سكريبت الانحدار:** إنشاء `erp-backbone/frontend/scripts/check-theme.mjs` (بدون تبعيات خارجية) للتحقق من اللوحات والأولوية والتباين وانتقالات `Snow→Ocean`, `Ocean→Emerald`, `Executive→Graphite` وسلوك `System`/`Escape`/العزل لكل مستخدم.
+- **التنسيق:** حفظ نهايات الأسطر `LF` وترميز `UTF-8` في جميع الملفات المعدّلة (0 ملفات `CRLF`).
+- **حالة القبول:** `PENDING VISUAL ACCEPTANCE` — يُرجى تشغيل `node scripts/check-theme.mjs && npm run build` في WSL2 ثم إتمام الفحص البصري في المتصفح.
+- **???? WSL2 ?????? (`2026-12-17`):**
+  - `git diff --check`: ???? ??? ????? `LF`.
+  - `npm run build`: ???? (`check:i18n` `2608?14`? `vue-tsc --noEmit`? `vite build` `906` ????? ?? `37.58s`).
+  - `node scripts/check-theme.mjs`: `Theme regression checks PASSED (7 palettes, WCAG AA text >= 4.5:1 & input borders >= 3.0:1).`
+  - ??????: `BUILD & REGRESSION VERIFIED ? PENDING VISUAL ACCEPTANCE`.

@@ -28,8 +28,10 @@ function draw() {
   const ink = styles.getPropertyValue('--ink').trim()
   const muted = styles.getPropertyValue('--muted').trim()
   const border = styles.getPropertyValue('--border').trim()
-  const primary = styles.getPropertyValue('--primary').trim()
+  const primary = styles.getPropertyValue('--chart-primary').trim() || styles.getPropertyValue('--primary').trim()
   const secondary = styles.getPropertyValue('--chart-secondary').trim()
+  const tooltipBg = styles.getPropertyValue('--tooltip-bg').trim() || styles.getPropertyValue('--surface-elevated').trim()
+  const tooltipText = styles.getPropertyValue('--tooltip-text').trim() || ink
   const number = new Intl.NumberFormat(locale.value, {notation: 'compact', maximumFractionDigits: 1})
   const series = props.series
   const axisLabels = series[0]?.points.map(p => p.label) ?? []
@@ -48,7 +50,15 @@ function draw() {
     color: [primary, secondary], textStyle: {color: ink, fontFamily: styles.fontFamily},
     animation: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     aria: {enabled: true, decal: {show: true}, label: {description: props.title + '. ' + t('Open the chart data table for values and reports.')}},
-    tooltip: {trigger: gauge || props.kind === 'bar' ? 'item' : 'axis', renderMode: 'richText', confine: true, formatter: tooltip},
+    tooltip: {
+      trigger: gauge || props.kind === 'bar' ? 'item' : 'axis',
+      renderMode: 'richText',
+      confine: true,
+      backgroundColor: tooltipBg,
+      borderColor: border,
+      textStyle: {color: tooltipText},
+      formatter: tooltip,
+    },
     ...(gauge ? {} : {
       legend: {show: legend, bottom: 0, textStyle: {color: ink}},
       grid: {top: 12, bottom: legend ? 54 : 32, left: 8, right: 8, containLabel: true},
@@ -96,7 +106,7 @@ onMounted(() => {
   })
   observer.observe(surface.value)
   themeObserver = new MutationObserver(scheduleDraw)
-  themeObserver.observe(document.documentElement, {attributes:true,attributeFilter:['data-theme']})
+  themeObserver.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme', 'data-palette', 'data-accent']})
 })
 watch(() => [props.series, props.theme, locale.value], scheduleDraw, {flush:'post'})
 onBeforeUnmount(() => {

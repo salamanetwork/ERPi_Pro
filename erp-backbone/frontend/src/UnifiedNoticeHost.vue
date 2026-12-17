@@ -74,7 +74,7 @@ import {
 .un-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(2, 6, 23, 0.72);
+  background: var(--overlay);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -83,11 +83,11 @@ import {
 .un-modal {
   width: 480px;
   max-width: 94vw;
-  background: #0f172a;
-  color: #f8fafc;
+  background: var(--dialog-bg);
+  color: var(--ink);
   border-radius: 12px;
-  border: 2px solid #38bdf8;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
+  border: 2px solid var(--info);
+  box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
 .un-modal-header {
@@ -95,8 +95,8 @@ import {
   justify-content: space-between;
   align-items: center;
   padding: 14px 18px;
-  background: rgba(255, 255, 255, 0.04);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface-nested);
+  border-bottom: 1px solid var(--separator);
 }
 .un-title-group {
   display: flex;
@@ -106,7 +106,7 @@ import {
 .un-title-group h3 {
   margin: 0;
   font-size: 16px;
-  color: #f8fafc;
+  color: var(--ink);
 }
 .un-badge {
   font-size: 11px;
@@ -118,7 +118,7 @@ import {
 .un-close-x {
   background: none;
   border: none;
-  color: #94a3b8;
+  color: var(--muted);
   font-size: 20px;
   cursor: pointer;
   line-height: 1;
@@ -130,7 +130,7 @@ import {
   gap: 10px;
 }
 .un-raw-box {
-  background: rgba(0, 0, 0, 0.38);
+  background: var(--subtle);
   padding: 7px 10px;
   border-radius: 6px;
   font-size: 13px;
@@ -139,33 +139,33 @@ import {
   gap: 8px;
 }
 .un-raw-label {
-  color: #94a3b8;
+  color: var(--muted);
 }
 .un-explanation {
   margin: 0;
   font-size: 14px;
   line-height: 1.6;
-  color: #f1f5f9;
+  color: var(--ink);
 }
 .un-hint {
-  background: rgba(56, 189, 248, 0.1);
-  border-inline-start: 3px solid #38bdf8;
+  background: var(--info-bg);
+  border-inline-start: 3px solid var(--info);
   padding: 8px 12px;
   border-radius: 6px;
   font-size: 13px;
-  color: #bae6fd;
+  color: var(--info);
 }
 .un-modal-footer {
   padding: 12px 18px;
-  background: rgba(255, 255, 255, 0.03);
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface-nested);
+  border-top: 1px solid var(--separator);
   display: flex;
   justify-content: space-between;
   align-items: center;
 }
 .un-btn-primary {
-  background: #38bdf8;
-  color: #0f172a;
+  background: var(--primary);
+  color: var(--button-text);
   border: none;
   padding: 8px 16px;
   border-radius: 7px;
@@ -173,9 +173,9 @@ import {
   cursor: pointer;
 }
 .un-btn-secondary {
-  background: #334155;
-  color: #f8fafc;
-  border: none;
+  background: var(--surface-elevated);
+  color: var(--ink);
+  border: 1px solid var(--border);
   padding: 6px 12px;
   border-radius: 7px;
   font-size: 12px;
@@ -195,12 +195,12 @@ import {
   pointer-events: auto;
 }
 .un-toast-card {
-  background: #0f172a;
-  color: #f8fafc;
+  background: var(--dialog-bg);
+  color: var(--ink);
   border-radius: 10px;
-  border: 2px solid #38bdf8;
+  border: 2px solid var(--info);
   padding: 12px 14px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85);
+  box-shadow: var(--shadow-lg);
   cursor: pointer;
   display: flex;
   flex-direction: column;
@@ -219,16 +219,16 @@ import {
 }
 .un-toast-code {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--muted);
 }
 .un-toast-desc {
   font-size: 13px;
-  color: #f8fafc;
+  color: var(--ink);
   line-height: 1.45;
 }
 .un-toast-hint {
   font-size: 12px;
-  color: #7dd3fc;
+  color: var(--info);
 }
 .un-error,
 .un-fault {
