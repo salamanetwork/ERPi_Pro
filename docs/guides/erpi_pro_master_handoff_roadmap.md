@@ -2,6 +2,8 @@
 
 > **Latest verified release:** [v2.48.1](../checkpoints/CHECKPOINT_V2_48_1.md) — master, PR #2, 11776ed.
 
+> **Next scope:** [خطة مساحة العمل v2.49.0](../../Documentation/Roadmap/WORKSPACE_V2_49_0.md)
+
 > **Release history:** v2.47.0 (2026-12-16) — Scheduled Automation, Signed HMAC-SHA256 Webhooks, Unified Customer/Supplier/Employee Self-Service Portal, and Multi-Format Custom Financial Report Builder (JSON/CSV/XLSX/PDF). See AI_HANDOFF.md and docs/releases/RELEASE_NOTES_V2_47_0.md.
 ## Certified Release — `v2.46.0` (2026-12-16)
 - **Executive BI & Workflow Automation Delivered:** Added `bi_analytics` (liquidity KPIs, 30/60/90-day cash flow forecasting across AR/AP/IFRS 16 leases, site benchmarking, threshold alerts, CSV export) and `automation` (safe JSON predicate rule engine, idempotent event dispatcher with loop guard, dry-run/live simulator, execution audit logs) with full Vue 3 UI pages (`902` Vite modules, `2,569` synchronized keys across `14` locales, `6/6` module unit tests passing).
