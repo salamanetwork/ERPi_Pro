@@ -7,6 +7,7 @@ case "$mode" in
     --all|--backend|--frontend) ;;
     *) dev_fail "Usage: bash dev_check.sh [--all|--backend|--frontend]" ;;
 esac
+python3 scripts/sync_version.py --check
 if [[ $mode != --frontend ]]; then
     (
         dev_load
