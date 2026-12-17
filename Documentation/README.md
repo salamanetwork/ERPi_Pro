@@ -7,6 +7,8 @@
 3. اتبع [قواعد العمل](Guidance/PROJECT_RULES.md) و[معايير الكود](Guidance/CODING_STANDARDS.md). تحقّق من [البيئة](Environment/ENVIRONMENT.md) و[قاعدة البيانات](Environment/DATABASE_TOPOLOGY.md) قبل [التشغيل](Environment/RUNBOOK.md).
 4. سجّل [المراجعة](Reviews/README.md) ثم انسخ [قالب الجلسة](Sessions/TEMPLATE.md) باسم جديد وحدّث رابط آخر جلسة.
 
+للفحص والتشغيل من المصدر اتبع [بيئة التطوير المحلية](Environment/LOCAL_DEVELOPMENT.md).
+
 ## أين أسجّل المعلومة؟
 
 | الموضوع | المرجع |
