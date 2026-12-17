@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { accents, defaults, densities, palettes, type useAppearance } from './appearance'
 import type { Workspace } from './api'
 import { locale, t } from './i18n'
@@ -9,6 +9,7 @@ import { groups, screenVisible } from './navigation'
 const props = defineProps<{ workspace: Workspace, reports?: string, studio: ReturnType<typeof useAppearance> }>()
 const { favorites, recent, saved, preview, storageError, save, toggle } = props.studio
 const route = useRoute()
+const router = useRouter()
 const dragging = ref('')
 const drawer = ref<HTMLDialogElement>()
 const filters = ['All apps', 'Favorites', 'Recent'] as const
@@ -52,7 +53,13 @@ function commit() {
   if (preview.value) save(preview.value)
   drawer.value?.close()
 }
-onMounted(() => { if (route.query.appearance === '1') open() })
+onMounted(() => {
+  if (route.query.appearance !== '1') return
+  open()
+  const query = { ...route.query }
+  delete query.appearance
+  void router.replace({ path: route.path, query, hash: route.hash })
+})
 onBeforeUnmount(() => { preview.value = undefined })
 </script>
 
