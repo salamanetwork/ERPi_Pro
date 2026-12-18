@@ -16,6 +16,7 @@ import { visibleScreen } from './navigation'
 import CommandPalette from './CommandPalette.vue'
 import UnifiedNoticeHost from './UnifiedNoticeHost.vue'
 import { notify } from './useUnifiedNotice'
+import { WorkspaceTabBar, createWorkspaceNavigationCoordinator, createWorkspaceTabs, provideWorkspaceTabs, workspaceTabsEnabled } from './workspace'
 
 const ProfilePage = defineAsyncComponent(() => import('./ProfilePage.vue'))
 const ModuleCatalog = defineAsyncComponent(() => import('./ModuleCatalog.vue'))
@@ -63,7 +64,46 @@ const router = useRouter()
 const route = useRoute()
 const workspace = ref<Workspace>()
 const workspaceRefresh = ref(0)
+const workspaceTabs = createWorkspaceTabs({
+  canAccessTab: tab => {
+    if (!workspace.value) return false
+    if (tab.screenId) return visibleScreen(workspace.value, tab.screenId)
+    return ['home', 'profile', 'notifications', 'inbox', 'settings', 'search'].includes(tab.routeName)
+  },
+  translate: t,
+  pickLocalized: map => localizedText(map, locale.value),
+  isEnabled: () => workspaceTabsEnabled.value,
+})
+provideWorkspaceTabs(workspaceTabs)
+watch(() => workspace.value?.username, nextUser => {
+  resetWorkspaceRefreshState()
+  if (!nextUser) {
+    workspaceTabs.clearAllTabs()
+    workspaceTabs.setContextScope(null)
+  } else {
+    workspaceTabs.setContextScope({ username: nextUser, siteId: null })
+    workspaceTabs.reconcilePermissions()
+  }
+})
+watch(() => workspace.value?.permissions, () => { if (workspace.value) workspaceTabs.reconcilePermissions() }, { deep: true })
+watch(() => workspace.value?.modules, () => { if (workspace.value) workspaceTabs.reconcilePermissions() }, { deep: true })
 
+const workspaceNavCoordinator = createWorkspaceNavigationCoordinator({
+  controller: workspaceTabs,
+  router,
+  canAccessTab: tab => {
+    if (!workspace.value) return false
+    if (tab.screenId) return visibleScreen(workspace.value, tab.screenId)
+    return ['home', 'profile', 'notifications', 'inbox', 'settings', 'search'].includes(tab.routeName)
+  },
+  getFallbackPath: () => (workspace.value && visibleScreen(workspace.value, 'workspace') ? '/' : '/profile'),
+})
+function onTabActivate(tab: { key: string }) {
+  void workspaceNavCoordinator.activateTabWithRouter(tab.key)
+}
+function onTabClosed(_keys: string[], nextKey: string | null) {
+  void workspaceNavCoordinator.navigateAfterClose(nextKey)
+}
 function onWorkspaceLink(event: MouseEvent) {
   if (route.name === 'home' && event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
     workspaceRefresh.value++
@@ -318,16 +358,51 @@ watch(() => route.fullPath, () => {
   if (mobileNav.value) setMenu(false)
   if (modalHelp.value) setHelp(false)
   studio.visited(route.path, route.query.tab === 'plans')
-  if (workspace.value) void refreshWorkspace()
+  if (workspace.value && !workspaceTabsEnabled.value) void refreshWorkspace(true)
 })
 
-async function refreshWorkspace() {
+let workspaceRefreshPromise: Promise<void> | null = null
+let workspaceRefreshUser = ''
+let workspaceRefreshEpoch = 0
+let workspaceLastFetchedAt = 0
+const WORKSPACE_REFRESH_MIN_INTERVAL_MS = 5000
+
+function resetWorkspaceRefreshState() {
+  workspaceRefreshEpoch++
+  workspaceRefreshPromise = null
+  workspaceRefreshUser = ''
+  workspaceLastFetchedAt = 0
+}
+
+async function refreshWorkspace(force = true) {
   const current = workspace.value
-  try {
-    const updated = await api<Workspace>('/workspace')
-    if (workspace.value === current) workspace.value = updated
-  }
-  catch (reason) { error.value = message(reason) }
+  if (!current) return
+  const user = current.username
+  if (!force && Date.now() - workspaceLastFetchedAt < WORKSPACE_REFRESH_MIN_INTERVAL_MS && workspaceRefreshUser === user) return
+  if (!force && workspaceRefreshPromise && workspaceRefreshUser === user) return workspaceRefreshPromise
+  const epoch = ++workspaceRefreshEpoch
+  workspaceRefreshUser = user
+  const request = (async () => {
+    try {
+      const updated = await api<Workspace>('/workspace')
+      if (epoch === workspaceRefreshEpoch && workspace.value?.username === user && updated.username === user) {
+        workspace.value = updated
+        workspaceLastFetchedAt = Date.now()
+      }
+    }
+    catch (reason) {
+      if (epoch === workspaceRefreshEpoch && workspace.value?.username === user) {
+        error.value = message(reason)
+      }
+    }
+    finally {
+      if (epoch === workspaceRefreshEpoch) {
+        workspaceRefreshPromise = null
+      }
+    }
+  })()
+  workspaceRefreshPromise = request
+  return request
 }
 
 async function load() {
@@ -347,6 +422,8 @@ async function load() {
 }
 
 function expired() {
+  resetWorkspaceRefreshState()
+  workspaceTabs.clearAllTabs()
   workspace.value = undefined
   challenge.value = undefined
   error.value = 'Your session ended. Sign in again.'
@@ -412,6 +489,8 @@ function cancelVerification() {
 function signOut() {
   void run(async () => {
     await api('/logout', 'POST', {})
+    resetWorkspaceRefreshState()
+    workspaceTabs.clearAllTabs()
     workspace.value = undefined
     username.value = ''
     await router.replace('/')
@@ -586,6 +665,12 @@ function savePreferences() {
             <bdi>{{ workspace.display_name }}</bdi>
           </RouterLink><button class="secondary" type="button" :disabled="busy" @click="signOut">{{ t('Sign out') }}</button></div>
       </header>
+      <WorkspaceTabBar
+        v-if="workspaceTabsEnabled"
+        :controller="workspaceTabs"
+        @activate="onTabActivate"
+        @closed="onTabClosed"
+      />
       <main class="main-content"><PageGuidance v-if="page !== 'applications'"/>
         <RouterLink v-if="inboxBack && visibleScreen(workspace, 'inbox')" class="button secondary inbox-back" :to="inboxBack">‹ {{ t('Back to Inbox') }}</RouterLink>
         <p v-if="error" class="alert" role="alert">{{ t(error) }}</p>

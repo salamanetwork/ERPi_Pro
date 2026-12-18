@@ -2606,5 +2606,15 @@
   "Mint": "Menta",
   "Purple": "Morado",
   "Rose": "Rosa",
-  "Amber": "Ámbar"
+  "Amber": "Ámbar",
+  "Close tab": "Cerrar pesta?a",
+  "Continue Editing": "Seguir editando",
+  "Discard Changes": "Descartar cambios",
+  "Maximum open tabs reached. Close an existing tab to open another.": "Se alcanz? el m?ximo de pesta?as abiertas. Cierra una pesta?a existente para abrir otra.",
+  "Multi-tab workspace is currently disabled.": "El espacio de trabajo con pesta?as est? desactivado actualmente.",
+  "Some tabs have unsaved changes. Review them before discarding.": "Algunas pesta?as tienen cambios sin guardar. Rev?salas antes de descartarlas.",
+  "This screen is not yet supported in multi-tab mode.": "Esta pantalla a?n no es compatible con el modo de varias pesta?as.",
+  "This tab has unsaved changes. Discard them and close?": "Esta pesta?a tiene cambios sin guardar. ?Descartarlos y cerrar?",
+  "Unsaved changes": "Cambios sin guardar",
+  "Workspace tabs": "Pesta?as del espacio de trabajo"
 }

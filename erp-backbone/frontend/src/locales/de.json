@@ -2606,5 +2606,15 @@
   "Mint": "Minze",
   "Purple": "Violett",
   "Rose": "Rosa",
-  "Amber": "Bernstein"
+  "Amber": "Bernstein",
+  "Close tab": "Tab schlie?en",
+  "Continue Editing": "Weiter bearbeiten",
+  "Discard Changes": "?nderungen verwerfen",
+  "Maximum open tabs reached. Close an existing tab to open another.": "Maximale Anzahl offener Tabs erreicht. Schlie?en Sie einen vorhandenen Tab, um einen neuen zu ?ffnen.",
+  "Multi-tab workspace is currently disabled.": "Der Multi-Tab-Arbeitsbereich ist derzeit deaktiviert.",
+  "Some tabs have unsaved changes. Review them before discarding.": "Einige Tabs enthalten ungespeicherte ?nderungen. Bitte vor dem Verwerfen pr?fen.",
+  "This screen is not yet supported in multi-tab mode.": "Diese Ansicht wird im Multi-Tab-Modus noch nicht unterst?tzt.",
+  "This tab has unsaved changes. Discard them and close?": "Dieser Tab enth?lt ungespeicherte ?nderungen. Verwerfen und schlie?en?",
+  "Unsaved changes": "Ungespeicherte ?nderungen",
+  "Workspace tabs": "Arbeitsbereichs-Tabs"
 }

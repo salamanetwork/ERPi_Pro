@@ -2606,5 +2606,15 @@
   "Mint": "Nane",
   "Purple": "Mor",
   "Rose": "Pembe",
-  "Amber": "Kehribar"
+  "Amber": "Kehribar",
+  "Close tab": "Sekmeyi kapat",
+  "Continue Editing": "D?zenlemeye devam et",
+  "Discard Changes": "De?i?ikliklerden vazge?",
+  "Maximum open tabs reached. Close an existing tab to open another.": "A??k sekme s?n?r?na ula??ld?. Ba?ka bir tane a?mak i?in mevcut bir sekmeyi kapat?n.",
+  "Multi-tab workspace is currently disabled.": "?ok sekmeli ?al??ma alan? ?u anda devre d???.",
+  "Some tabs have unsaved changes. Review them before discarding.": "Baz? sekmelerde kaydedilmemi? de?i?iklikler var. Vazge?meden ?nce g?zden ge?irin.",
+  "This screen is not yet supported in multi-tab mode.": "Bu ekran hen?z ?ok sekmeli modda desteklenmiyor.",
+  "This tab has unsaved changes. Discard them and close?": "Bu sekmede kaydedilmemi? de?i?iklikler var. Vazge?ip kapat?ls?n m??",
+  "Unsaved changes": "Kaydedilmemi? de?i?iklikler",
+  "Workspace tabs": "?al??ma alan? sekmeleri"
 }

@@ -2606,5 +2606,15 @@
   "Mint": "Mint",
   "Purple": "Purple",
   "Rose": "Rose",
-  "Amber": "Amber"
+  "Amber": "Amber",
+  "Close tab": "Close tab",
+  "Continue Editing": "Continue Editing",
+  "Discard Changes": "Discard Changes",
+  "Maximum open tabs reached. Close an existing tab to open another.": "Maximum open tabs reached. Close an existing tab to open another.",
+  "Multi-tab workspace is currently disabled.": "Multi-tab workspace is currently disabled.",
+  "Some tabs have unsaved changes. Review them before discarding.": "Some tabs have unsaved changes. Review them before discarding.",
+  "This screen is not yet supported in multi-tab mode.": "This screen is not yet supported in multi-tab mode.",
+  "This tab has unsaved changes. Discard them and close?": "This tab has unsaved changes. Discard them and close?",
+  "Unsaved changes": "Unsaved changes",
+  "Workspace tabs": "Workspace tabs"
 }

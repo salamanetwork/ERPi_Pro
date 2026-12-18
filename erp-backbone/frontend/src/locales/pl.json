@@ -2606,5 +2606,15 @@
   "Mint": "Miętowy",
   "Purple": "Fioletowy",
   "Rose": "Różowy",
-  "Amber": "Bursztynowy"
+  "Amber": "Bursztynowy",
+  "Close tab": "Zamknij kart?",
+  "Continue Editing": "Kontynuuj edycj?",
+  "Discard Changes": "Odrzu? zmiany",
+  "Maximum open tabs reached. Close an existing tab to open another.": "Osi?gni?to maksymaln? liczb? otwartych kart. Zamknij istniej?c? kart?, aby otworzy? kolejn?.",
+  "Multi-tab workspace is currently disabled.": "Obszar roboczy z wieloma kartami jest obecnie wy??czony.",
+  "Some tabs have unsaved changes. Review them before discarding.": "Niekt?re karty maj? niezapisane zmiany. Przejrzyj je przed odrzuceniem.",
+  "This screen is not yet supported in multi-tab mode.": "Ten ekran nie jest jeszcze obs?ugiwany w trybie wielu kart.",
+  "This tab has unsaved changes. Discard them and close?": "Ta karta zawiera niezapisane zmiany. Odrzuci? je i zamkn???",
+  "Unsaved changes": "Niezapisane zmiany",
+  "Workspace tabs": "Karty obszaru roboczego"
 }

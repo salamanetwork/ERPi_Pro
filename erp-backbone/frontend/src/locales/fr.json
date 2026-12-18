@@ -2606,5 +2606,15 @@
   "Mint": "Menthe",
   "Purple": "Violet",
   "Rose": "Rose",
-  "Amber": "Ambre"
+  "Amber": "Ambre",
+  "Close tab": "Fermer l'onglet",
+  "Continue Editing": "Continuer la modification",
+  "Discard Changes": "Ignorer les modifications",
+  "Maximum open tabs reached. Close an existing tab to open another.": "Nombre maximal d'onglets ouverts atteint. Fermez un onglet existant pour en ouvrir un autre.",
+  "Multi-tab workspace is currently disabled.": "L'espace de travail multi-onglets est actuellement d?sactiv?.",
+  "Some tabs have unsaved changes. Review them before discarding.": "Certains onglets contiennent des modifications non enregistr?es. V?rifiez-les avant de les ignorer.",
+  "This screen is not yet supported in multi-tab mode.": "Cet ?cran n'est pas encore pris en charge en mode multi-onglets.",
+  "This tab has unsaved changes. Discard them and close?": "Cet onglet contient des modifications non enregistr?es. Les ignorer et fermer ?",
+  "Unsaved changes": "Modifications non enregistr?es",
+  "Workspace tabs": "Onglets de l'espace de travail"
 }
